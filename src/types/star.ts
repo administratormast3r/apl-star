@@ -46,7 +46,7 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { key: 'manage_kelas', label: 'Lihat Data Kelas', description: 'Melihat daftar rombongan belajar dan wali kelas.' },
   { key: 'manage_settings', label: 'Pengaturan Sekolah, Logo, TTD & DB', description: 'Atur GPS, logo, banner, TTD barcode, Fonnte, link Spreadsheet & Backup/Restore.' },
   { key: 'manage_users', label: 'Manajemen User & Hak Akses', description: 'Kelola akun 7 peran, reset password, dan matriks izin.' },
-  { key: 'take_attendance', label: 'Absen 3 Langkah (GPS+QR+Wajah)', description: 'Melakukan presensi masuk dan pulang mandiri.' },
+  { key: 'take_attendance', label: 'Presensi Area Sekolah (Lokasi + Barcode)', description: 'Cek lokasi di area sekolah dan tunjukkan barcode untuk di-scan petugas.' },
   { key: 'absen_manual', label: 'Absen Manual Kelas', description: 'Mencatat kehadiran manual jika HP siswa terkendala.' },
   { key: 'fast_qr_mapel', label: 'Mode Cepat Scan QR Mapel', description: 'Memindai QR siswa satu per satu pada jam pelajaran.' },
   { key: 'approve_izin_siswa', label: 'Approve Izin/Sakit Kelas', description: 'Menyetujui atau menolak pengajuan izin siswa.' },
@@ -177,6 +177,7 @@ export interface SheetPresensi {
   Jarak_Meter: number;
   Metode: string;
   Mata_Pelajaran?: string;
+  Dicatat_Oleh?: string;
 }
 
 export interface SheetIzin {
@@ -202,6 +203,10 @@ export interface SheetSettingSekolah {
   Jam_Batas_Terlambat: string;
   Jam_Pulang_Min: string;
   Fonnte_Configured: boolean;
+  Admin_Passcode_Configured?: boolean;
+  Admin_Passcode_Mode?: 'env' | 'default' | 'custom' | 'disabled';
+  Jwt_Configured?: boolean;
+  Jwt_Mode?: 'env' | 'custom' | 'default';
   Spreadsheet_URL: string;
   Apps_Script_URL: string;
   Logo_Sekolah_URL: string;
@@ -210,8 +215,6 @@ export interface SheetSettingSekolah {
   NIP_Kepsek: string;
   Nama_WKS: string;
   NIP_WKS: string;
-  Nama_Walas_Default: string;
-  NIP_Walas_Default: string;
   TTD_Barcode_Aktif: boolean;
   Alamat_Sekolah: string;
   Auto_Sync_Interval_Min: number;
@@ -265,3 +268,10 @@ export interface OfflineAttendancePayload {
   Foto_Bukti_URL: string;
   Metode: string;
 }
+
+export function formatNisn(raw: unknown): string {
+  const clean = String(raw || '').trim().replace(/\D/g, '');
+  if (!clean) return '';
+  return clean.padStart(10, '0').slice(-10);
+}
+

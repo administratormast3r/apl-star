@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
+  CalendarCheck2,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -18,6 +19,8 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileBarChart2,
   FileSpreadsheet,
   FolderArchive,
@@ -34,7 +37,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Unlink,
   Upload,
   Users,
   X,
@@ -42,7 +44,6 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { FULL_GOOGLE_APPS_SCRIPT } from '../../lib/apps-script-source';
 import {
-  exportDatabaseExcelWorkbook,
   exportGuruTemplateExcel,
   exportKartuSiswaMassalPDF,
   exportKelasTemplateExcel,
@@ -53,6 +54,7 @@ import { sendWhatsAppViaServer } from '../../lib/fonnte';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSION_CATALOG,
+  type AttendanceStatus,
   type GuruRole,
   type PermissionKey,
   type PublicUser,
@@ -77,7 +79,7 @@ interface AdminDashboardProps {
   onNavigate?: (tabId: string) => void;
 }
 
-type SheetSectionTab = 'koneksi' | 'script' | 'fonnte';
+type SheetSectionTab = 'koneksi' | 'fonnte';
 
 const ALL_ROLES: UserRole[] = ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'];
 
@@ -113,14 +115,14 @@ async function resizeImageToDataUrl(
   }
 }
 
-export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpenDocs, onNavigate }) => {
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpenDocs: _onOpenDocs, onNavigate }) => {
   const { apiFetch, token, user, refreshMe, refreshAuthStatus, triggerSync, syncBusy } = useAuth();
 
   const sheetSectionKey = `star_sheet_section_${user?.Username || 'admin'}`;
   const [sheetSection, setSheetSection] = useState<SheetSectionTab>(() => {
     try {
       const saved = localStorage.getItem(sheetSectionKey) as SheetSectionTab | null;
-      if (saved && ['koneksi', 'script', 'fonnte'].includes(saved)) {
+      if (saved && ['koneksi', 'fonnte'].includes(saved)) {
         return saved;
       }
     } catch {
@@ -151,26 +153,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [siswaList, setSiswaList] = useState<SheetSiswa[]>([]);
   const [guruList, setGuruList] = useState<SheetGuru[]>([]);
   const [kelasList, setKelasList] = useState<SheetKelas[]>([]);
+  const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
   const [userList, setUserList] = useState<PublicUser[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppLog[]>([]);
   const [setting, setSetting] = useState<SheetSettingSekolah | null>(null);
   const [rolePermsDraft, setRolePermsDraft] = useState<Record<UserRole, PermissionKey[]>>(DEFAULT_ROLE_PERMISSIONS);
   const [selectedPermRole, setSelectedPermRole] = useState<UserRole>('Walas');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [copiedScript, setCopiedScript] = useState(false);
-  const [showScriptCode, setShowScriptCode] = useState(false);
 
   // Forms state
   const [samplePass, setSamplePass] = useState('');
   const [sampleBusy, setSampleBusy] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
-  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
-  const [disconnectBusy, setDisconnectBusy] = useState(false);
   const [newSiswa, setNewSiswa] = useState({
     NISN: '',
     Nama: '',
-    Kelas: 'XII-1',
+    Kelas: 'X.A',
     No_HP_Ortu: '',
   });
   const [newGuru, setNewGuru] = useState({
@@ -248,6 +247,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     NewPassword: string;
   } | null>(null);
   const [resetTarget, setResetTarget] = useState<{ username: string; password: string } | null>(null);
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showFonnteToken, setShowFonnteToken] = useState(false);
+  const [showRestorePass, setShowRestorePass] = useState(false);
+  const [showSamplePass, setShowSamplePass] = useState(false);
+  const [showNewUserPass, setShowNewUserPass] = useState(false);
+  const [showEditUserPass, setShowEditUserPass] = useState(false);
+
+  // User selection & bulk edit states (Pengaturan User)
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [bulkUserRole, setBulkUserRole] = useState<'' | UserRole>('');
+  const [bulkUserPass, setBulkUserPass] = useState('');
+
+  // Siswa page - User Accounts table state
+  const [siswaUserQuery, setSiswaUserQuery] = useState('');
+  const [siswaUserRoleFilter, setSiswaUserRoleFilter] = useState<'ALL' | 'Siswa' | 'Ortu'>('ALL');
+  const [siswaUserSort, setSiswaUserSort] = useState<{
+    field: 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait';
+    dir: 'asc' | 'desc';
+  }>({ field: 'Username', dir: 'asc' });
+  const [selectedSiswaUserIds, setSelectedSiswaUserIds] = useState<string[]>([]);
+  const [bulkSiswaUserPass, setBulkSiswaUserPass] = useState('');
+
+  // Guru page - User Accounts table state
+  const [guruUserQuery, setGuruUserQuery] = useState('');
+  const [guruUserRoleFilter, setGuruUserRoleFilter] = useState<'ALL' | 'Walas' | 'Guru_Mapel' | 'WKS' | 'Kepsek'>('ALL');
+  const [guruUserSort, setGuruUserSort] = useState<{
+    field: 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait';
+    dir: 'asc' | 'desc';
+  }>({ field: 'Username', dir: 'asc' });
+  const [selectedGuruUserIds, setSelectedGuruUserIds] = useState<string[]>([]);
+  const [bulkGuruUserRole, setBulkGuruUserRole] = useState<'' | UserRole>('');
+  const [bulkGuruUserPass, setBulkGuruUserPass] = useState('');
 
   // 3-Angle Face Enrollment Modal State
   const [enrollSiswa, setEnrollSiswa] = useState<SheetSiswa | null>(null);
@@ -255,25 +286,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [anglePreviews, setAnglePreviews] = useState<Array<string>>(['', '', '']);
   const [enrollingBusy, setEnrollingBusy] = useState(false);
 
-  // Fonnte Settings State
+  // Fonnte & Server Security Settings State
   const [fonnteTokenInput, setFonnteTokenInput] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
   const [testWaHp, setTestWaHp] = useState('');
   const [testWaMsg, setTestWaMsg] = useState(
     'Uji koneksi WhatsApp STAR - Kedisiplinan yang Terdata dengan Presisi.'
   );
 
-  // Restore Database State
+  // Dashboard Attendance Table Filters & Edit Modal State
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const [presensiQuery, setPresensiQuery] = useState('');
+  const [presensiKelasFilter, setPresensiKelasFilter] = useState('ALL');
+  const [presensiStatusFilter, setPresensiStatusFilter] = useState('ALL');
+  const [presensiDateFilter, setPresensiDateFilter] = useState('');
+  const [editPresensiTarget, setEditPresensiTarget] = useState<{
+    ID: string;
+    Nama: string;
+    Kelas: string;
+    Tanggal: string;
+    Status: AttendanceStatus;
+    Jam_Masuk: string;
+    Jam_Pulang: string;
+    Metode: string;
+  } | null>(null);
+  const [editPresensiBusy, setEditPresensiBusy] = useState(false);
+
+  // Backup & Restore + Google Apps Script Viewer State
   const [restoreDefaultPass, setRestoreDefaultPass] = useState('');
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreResult, setRestoreResult] = useState<Record<string, number> | null>(null);
+  const [showBackupScript, setShowBackupScript] = useState(true);
+  const [copiedScript, setCopiedScript] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
-      const [sum, sis, gur, kls, usr, setg, logs] = await Promise.all([
+      const [sum, sis, gur, kls, pres, usr, setg, logs] = await Promise.all([
         apiFetch<typeof summary>('/api/dashboard/summary'),
         apiFetch<SheetSiswa[]>('/api/siswa'),
         apiFetch<SheetGuru[]>('/api/guru'),
         apiFetch<SheetKelas[]>('/api/kelas'),
+        apiFetch<SheetPresensi[]>('/api/presensi'),
         apiFetch<PublicUser[]>('/api/users'),
         apiFetch<SheetSettingSekolah>('/api/settings'),
         apiFetch<WhatsAppLog[]>('/api/notifications/logs'),
@@ -282,6 +335,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setSiswaList(sis);
       setGuruList(gur);
       setKelasList(kls);
+      setPresensiList(pres);
       setUserList(usr);
       setSetting(setg);
       setRolePermsDraft(setg.Role_Permissions || DEFAULT_ROLE_PERMISSIONS);
@@ -689,32 +743,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   };
 
-  const handleDisconnectDatabase = async () => {
-    setDisconnectBusy(true);
-    try {
-      const res = await apiFetch<{ message: string; settings: SheetSettingSekolah }>(
-        '/api/setup/database/disconnect',
-        { method: 'POST', body: JSON.stringify({}) }
-      );
-      setSetting(res.settings);
-      setDisconnectConfirmOpen(false);
-      await Promise.all([refreshMe(), refreshAuthStatus()]);
-      setNotice({
-        type: 'ok',
-        text: res.message || 'Koneksi ke database Google Spreadsheet berhasil diputuskan.',
-      });
-    } catch (err) {
-      setNotice({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal memutuskan koneksi database.',
-      });
-    } finally {
-      setDisconnectBusy(false);
-    }
-  };
-
   const handleSaveFonnte = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSecurityBusy(true);
     try {
       const updated = await apiFetch<SheetSettingSekolah>('/api/settings', {
         method: 'PUT',
@@ -725,6 +756,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setNotice({ type: 'ok', text: 'Token Fonnte berhasil disimpan secara aman di server.' });
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan token Fonnte.' });
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleClearFonnte = async () => {
+    setSecurityBusy(true);
+    try {
+      const updated = await apiFetch<SheetSettingSekolah>('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ Clear_Fonnte_Token: true }),
+      });
+      setSetting(updated);
+      setFonnteTokenInput('');
+      setNotice({ type: 'ok', text: 'Token Fonnte berhasil dihapus dari server.' });
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus token Fonnte.' });
+    } finally {
+      setSecurityBusy(false);
     }
   };
 
@@ -754,6 +804,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat user.' });
+    }
+  };
+
+  const handleBulkGenerateAllUsers = async () => {
+    try {
+      const res = await apiFetch<{ message: string; createdCount: number }>('/api/users/bulk-generate-all', {
+        method: 'POST',
+      });
+      setNotice({ type: 'ok', text: res.message });
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun pengguna.' });
+    }
+  };
+
+  const handleBulkGenerateSiswaUsers = async () => {
+    try {
+      const res = await apiFetch<{ message: string; createdCount: number }>('/api/users/bulk-generate-siswa', {
+        method: 'POST',
+      });
+      setNotice({ type: 'ok', text: res.message });
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun Siswa & Ortu.' });
+    }
+  };
+
+  const handleBulkGenerateGuruUsers = async () => {
+    try {
+      const res = await apiFetch<{ message: string; createdCount: number }>('/api/users/bulk-generate-guru', {
+        method: 'POST',
+      });
+      setNotice({ type: 'ok', text: res.message });
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun Guru & Walas.' });
+    }
+  };
+
+  const handleBulkUpdateUsers = async (
+    usernames: string[],
+    updates: { Role?: UserRole; newPassword?: string },
+    onDone?: () => void
+  ) => {
+    if (usernames.length === 0) return;
+    if (!updates.Role && (!updates.newPassword || updates.newPassword.length < 6)) {
+      setNotice({ type: 'err', text: 'Pilih Role baru atau masukkan Password baru minimal 6 karakter.' });
+      return;
+    }
+    try {
+      const res = await apiFetch<{ updated: number; message: string }>('/api/users/bulk-update', {
+        method: 'PUT',
+        body: JSON.stringify({ usernames, updates }),
+      });
+      setNotice({ type: 'ok', text: res.message });
+      onDone?.();
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memperbarui akun secara massal.' });
+    }
+  };
+
+  const handleBulkDeleteUsers = async (usernames: string[], onDone?: () => void) => {
+    if (usernames.length === 0) return;
+    try {
+      const res = await apiFetch<{ deleted: number; message: string }>('/api/users/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ usernames }),
+      });
+      setNotice({ type: 'ok', text: res.message });
+      onDone?.();
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus akun terpilih.' });
     }
   };
 
@@ -841,39 +965,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   };
 
-  const handleDownloadDatabaseExcel = async () => {
+  const handleCopyGoogleScript = async () => {
     try {
-      const data = await apiFetch<{
-        Users: PublicUser[];
-        Siswa: SheetSiswa[];
-        Guru: SheetGuru[];
-        Presensi: SheetPresensi[];
-        Izin: SheetIzin[];
-        Setting_Sekolah: SheetSettingSekolah;
-        Pelanggaran: SheetPelanggaran[];
-      }>('/api/backup');
-      const fileName = exportDatabaseExcelWorkbook(data);
-      setNotice({
-        type: 'ok',
-        text: `File Excel database 7-Sheet (${fileName}) berhasil diunduh. Unggah ke Google Drive -> Buka dengan Google Sheets.`,
-      });
-    } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mengekspor Excel database.' });
+      await navigator.clipboard.writeText(FULL_GOOGLE_APPS_SCRIPT);
+      setCopiedScript(true);
+      setNotice({ type: 'ok', text: 'Script Google Apps Script berhasil disalin ke clipboard.' });
+      setTimeout(() => setCopiedScript(false), 2500);
+    } catch {
+      setNotice({ type: 'err', text: 'Gagal menyalin otomatis. Silakan blok dan salin teks script secara manual.' });
     }
   };
 
-  const handleTriggerAlpaCheck = async () => {
+  const handleSaveEditKehadiran = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editPresensiTarget) return;
+    setEditPresensiBusy(true);
     try {
-      const res = await apiFetch<{ alpaCount: number; notificationsSent: number }>('/api/cron/check-alpa', {
-        method: 'POST',
-      });
-      setNotice({
-        type: 'ok',
-        text: `Pengecekan 08:00 selesai: ${res.alpaCount} siswa dicatat Alpa, ${res.notificationsSent} notifikasi WA dikirim.`,
-      });
+      const res = await apiFetch<{ presensi: SheetPresensi; message: string }>(
+        `/api/presensi/${encodeURIComponent(editPresensiTarget.ID)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            Status: editPresensiTarget.Status,
+            Jam_Masuk: editPresensiTarget.Jam_Masuk,
+            Jam_Pulang: editPresensiTarget.Jam_Pulang,
+            Metode: editPresensiTarget.Metode,
+          }),
+        }
+      );
+      setPresensiList((prev) => prev.map((p) => (p.ID === res.presensi.ID ? res.presensi : p)));
+      setNotice({ type: 'ok', text: res.message });
+      setEditPresensiTarget(null);
       await loadAll();
     } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menjalankan cek alpa.' });
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memperbarui data kehadiran.' });
+    } finally {
+      setEditPresensiBusy(false);
     }
   };
 
@@ -886,12 +1013,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Sinkronisasi gagal.' });
       await loadAll();
     }
-  };
-
-  const handleCopyScript = async () => {
-    await navigator.clipboard.writeText(FULL_GOOGLE_APPS_SCRIPT);
-    setCopiedScript(true);
-    setTimeout(() => setCopiedScript(false), 2500);
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -970,7 +1091,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   };
 
-  const classGroups = Array.from(new Set([...kelasList.map((k) => k.Nama_Kelas), ...siswaList.map((s) => s.Kelas)])).sort();
+  const getGuruId = (g: SheetGuru) =>
+    g.NIP?.trim() ? g.NIP.trim() : `NAMA::${g.Nama_Guru.trim()}`;
+
+  const classGroups = Array.from(
+    new Set([
+      ...kelasList.map((k) => k.Nama_Kelas),
+      ...siswaList.map((s) => s.Kelas),
+      ...presensiList.map((p) => p.Kelas),
+    ])
+  )
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+
+  const filteredDashboardPresensi = useMemo(() => {
+    const q = presensiQuery.trim().toLowerCase();
+    return presensiList.filter((p) => {
+      if (presensiKelasFilter !== 'ALL' && p.Kelas !== presensiKelasFilter) return false;
+      if (presensiStatusFilter !== 'ALL' && p.Status !== presensiStatusFilter) return false;
+      if (presensiDateFilter && p.Tanggal !== presensiDateFilter) return false;
+      if (q) {
+        const hay = `${p.Nama} ${p.NISN} ${p.Kelas} ${p.Status} ${p.Metode} ${p.Mata_Pelajaran || ''} ${p.Tanggal}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [presensiList, presensiQuery, presensiKelasFilter, presensiStatusFilter, presensiDateFilter]);
 
   const sortedFilteredSiswa = useMemo(() => {
     const q = siswaQuery.trim().toLowerCase();
@@ -1020,7 +1166,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     const enriched = kelasList.map((k) => {
       const members = siswaList.filter((s) => s.Kelas.toLowerCase() === k.Nama_Kelas.toLowerCase());
       const walas = guruList.find(
-        (g) => g.NIP === k.Wali_Kelas_NIP || g.Kelas_Wali.toLowerCase() === k.Nama_Kelas.toLowerCase()
+        (g) =>
+          (k.Wali_Kelas_NIP && (g.NIP === k.Wali_Kelas_NIP || g.Nama_Guru === k.Wali_Kelas_NIP)) ||
+          g.Kelas_Wali.toLowerCase() === k.Nama_Kelas.toLowerCase()
       );
       return {
         ...k,
@@ -1070,6 +1218,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       return userSort.dir === 'asc' ? cmp : -cmp;
     });
   }, [userList, userQuery, userSort]);
+
+  const sortedFilteredSiswaUsers = useMemo(() => {
+    const q = siswaUserQuery.trim().toLowerCase();
+    const list = userList.filter((u) => {
+      if (u.Role !== 'Siswa' && u.Role !== 'Ortu') return false;
+      if (siswaUserRoleFilter !== 'ALL' && u.Role !== siswaUserRoleFilter) return false;
+      if (
+        q &&
+        !u.Username.toLowerCase().includes(q) &&
+        !u.Nama_Lengkap.toLowerCase().includes(q) &&
+        !(u.NISN_NIP_Terkait || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      const va = (a[siswaUserSort.field] || '').toLowerCase();
+      const vb = (b[siswaUserSort.field] || '').toLowerCase();
+      const cmp = va.localeCompare(vb, 'id', { numeric: true });
+      return siswaUserSort.dir === 'asc' ? cmp : -cmp;
+    });
+  }, [userList, siswaUserQuery, siswaUserRoleFilter, siswaUserSort]);
+
+  const sortedFilteredGuruUsers = useMemo(() => {
+    const q = guruUserQuery.trim().toLowerCase();
+    const list = userList.filter((u) => {
+      if (u.Role !== 'Walas' && u.Role !== 'Guru_Mapel' && u.Role !== 'WKS' && u.Role !== 'Kepsek') return false;
+      if (guruUserRoleFilter !== 'ALL' && u.Role !== guruUserRoleFilter) return false;
+      if (
+        q &&
+        !u.Username.toLowerCase().includes(q) &&
+        !u.Nama_Lengkap.toLowerCase().includes(q) &&
+        !(u.NISN_NIP_Terkait || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      const va = (a[guruUserSort.field] || '').toLowerCase();
+      const vb = (b[guruUserSort.field] || '').toLowerCase();
+      const cmp = va.localeCompare(vb, 'id', { numeric: true });
+      return guruUserSort.dir === 'asc' ? cmp : -cmp;
+    });
+  }, [userList, guruUserQuery, guruUserRoleFilter, guruUserSort]);
 
   const cardCls =
     'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5';
@@ -1196,93 +1390,184 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
           {summary && <WeeklyAttendanceChart days={summary.weeklyChart} />}
 
-          {/* Quick Actions: Otomasi & Database Spreadsheet + Pintasan Pengaturan */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div className={`${cardCls} space-y-3`}>
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Otomasi &amp; Database Google Spreadsheet
-                </h3>
-                {setting?.Spreadsheet_URL && (
-                  <a
-                    href={setting.Spreadsheet_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition whitespace-nowrap"
+          {/* Tabel Kehadiran Siswa dengan Filter Lengkap */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#1E3A8A] dark:text-[#D4AF37]">
+                    <CalendarCheck2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Tabel Kehadiran Siswa
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Menampilkan {Math.min(filteredDashboardPresensi.length, 100)} dari{' '}
+                      {filteredDashboardPresensi.length} catatan{' '}
+                      {presensiDateFilter ? `(Tanggal ${presensiDateFilter})` : '(Semua Tanggal)'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPresensiDateFilter((prev) => (prev === todayISO ? '' : todayISO))
+                    }
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      presensiDateFilter === todayISO
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
+                        : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
                   >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    <span>Buka Google Spreadsheet</span>
-                  </a>
-                )}
+                    {presensiDateFilter === todayISO ? 'Tampilkan Semua Tanggal' : 'Hari Ini Saja'}
+                  </button>
+                  {(presensiQuery ||
+                    presensiKelasFilter !== 'ALL' ||
+                    presensiStatusFilter !== 'ALL' ||
+                    presensiDateFilter) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPresensiQuery('');
+                        setPresensiKelasFilter('ALL');
+                        setPresensiStatusFilter('ALL');
+                        setPresensiDateFilter('');
+                      }}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                    >
+                      Reset Filter
+                    </button>
+                  )}
+                </div>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Jalankan cek Alpa pukul 08:00, unduh file Excel untuk Google Drive, atau kirim/tarik data Spreadsheet.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleTriggerAlpaCheck}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-600 transition"
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                <div className="relative lg:col-span-2">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={presensiQuery}
+                    onChange={(e) => setPresensiQuery(e.target.value)}
+                    placeholder="Cari nama siswa, NISN, kelas, atau metode..."
+                    className={`w-full ${inputCls} pl-9`}
+                  />
+                </div>
+                <select
+                  value={presensiKelasFilter}
+                  onChange={(e) => setPresensiKelasFilter(e.target.value)}
+                  aria-label="Filter Kelas Kehadiran"
+                  className={inputCls}
                 >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  Cek Alpa 08:00 &amp; WA
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadDatabaseExcel()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition"
+                  <option value="ALL">Semua Kelas ({classGroups.length})</option>
+                  {classGroups.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={presensiStatusFilter}
+                  onChange={(e) => setPresensiStatusFilter(e.target.value)}
+                  aria-label="Filter Status Kehadiran"
+                  className={inputCls}
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  Excel Database
-                </button>
-                <button
-                  type="button"
-                  disabled={syncBusy}
-                  onClick={() => void handleSyncSheets('ensureAndPush')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#172e6e] transition disabled:opacity-50"
-                >
-                  <CloudUpload className="h-3.5 w-3.5" />
-                  Kirim Data
-                </button>
-                <button
-                  type="button"
-                  disabled={syncBusy}
-                  onClick={() => void handleSyncSheets('pull')}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition disabled:opacity-50"
-                >
-                  <CloudDownload className="h-3.5 w-3.5 text-emerald-600" />
-                  Tarik Data
-                </button>
+                  <option value="ALL">Semua Status</option>
+                  <option value="Hadir">Hadir</option>
+                  <option value="Terlambat">Terlambat</option>
+                  <option value="Izin">Izin</option>
+                  <option value="Sakit">Sakit</option>
+                  <option value="Alpa">Alpa</option>
+                </select>
+                <input
+                  type="date"
+                  value={presensiDateFilter}
+                  onChange={(e) => setPresensiDateFilter(e.target.value)}
+                  aria-label="Filter Tanggal Kehadiran"
+                  className={inputCls}
+                />
               </div>
             </div>
 
-            <div className={`${cardCls} space-y-3`}>
-              <div className="flex items-center gap-2">
-                <Database className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Pengaturan Data Percobaan, Reset &amp; Panduan
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Untuk memuat Data Percobaan di seluruh halaman atau mereset seluruh data kembali ke 0 (kecuali akun pengguna), buka menu <strong>Pengaturan</strong>.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => onNavigate?.('pengaturan')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172e6e] transition"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#D4AF37]" />
-                  <span>Pengaturan &amp; Data Percobaan</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenDocs}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E3A8A] dark:border-[#D4AF37] px-4 py-2 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-[#1E3A8A]/5 transition"
-                >
-                  Buku Panduan
-                </button>
-              </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Tanggal</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">NISN</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Nama Siswa</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Kelas</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Masuk / Pulang</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Status</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Metode</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredDashboardPresensi.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                        Belum ada catatan kehadiran siswa yang cocok dengan filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDashboardPresensi.slice(0, 100).map((p, idx) => {
+                      const statusBadge =
+                        p.Status === 'Hadir'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : p.Status === 'Terlambat'
+                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                            : p.Status === 'Alpa'
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300';
+                      return (
+                        <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{p.Tanggal}</td>
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{p.NISN}</td>
+                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
+                          <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
+                            {p.Kelas}
+                          </td>
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">
+                            {p.Jam_Masuk || '-'} / {p.Jam_Pulang || '-'}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusBadge}`}>
+                              {p.Status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                            {p.Mata_Pelajaran ? `${p.Metode} (${p.Mata_Pelajaran})` : p.Metode}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditPresensiTarget({
+                                  ID: p.ID,
+                                  Nama: p.Nama,
+                                  Kelas: p.Kelas,
+                                  Tanggal: p.Tanggal,
+                                  Status: p.Status,
+                                  Jam_Masuk: p.Jam_Masuk || '-',
+                                  Jam_Pulang: p.Jam_Pulang || '',
+                                  Metode: p.Metode || '',
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              <span>Edit</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1324,6 +1609,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   Cetak QR Kartu Massal (PDF)
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => void handleBulkGenerateSiswaUsers()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 transition"
+              >
+                <Users className="h-4 w-4" />
+                Generate Akun Siswa &amp; Ortu
+              </button>
             </div>
           </div>
 
@@ -1332,9 +1625,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <input
                 required
+                maxLength={10}
                 value={newSiswa.NISN}
-                onChange={(e) => setNewSiswa({ ...newSiswa, NISN: e.target.value })}
-                placeholder="NISN"
+                onChange={(e) => setNewSiswa({ ...newSiswa, NISN: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                placeholder="NISN (10 digit)"
                 className={inputCls}
               />
               <input
@@ -1586,11 +1880,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredSiswa.map((s) => {
+                {sortedFilteredSiswa.map((s, idx) => {
                   const checked = selectedSiswaIds.includes(s.NISN);
                   return (
                     <tr
-                      key={s.NISN}
+                      key={`${s.NISN}-${idx}`}
                       className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
                         checked ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
                       }`}
@@ -1679,6 +1973,266 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </tbody>
             </table>
           </div>
+
+          {/* TABEL KHUSUS AKUN PENGGUNA SISWA & ORANG TUA (BISA DIEDIT MASSAL) */}
+          <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <div className={`${cardCls} flex flex-wrap items-center justify-between gap-3`}>
+              <div className="flex items-center gap-2.5">
+                <Users className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Tabel Akun Pengguna Siswa &amp; Orang Tua
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Akun login aplikasi untuk Siswa (NISN) dan Orang Tua (ortu_NISN). Tersimpan terpisah di spreadsheet sheet <span className="font-semibold text-emerald-600">Users_Siswa</span> dan bisa diedit / reset massal.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleBulkGenerateSiswaUsers()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Generate Massal Akun Siswa &amp; Ortu</span>
+              </button>
+            </div>
+
+            {/* Filter & Search Bar */}
+            <div className={`${cardCls} flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
+              <div className="relative flex-1 min-w-0">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  value={siswaUserQuery}
+                  onChange={(e) => setSiswaUserQuery(e.target.value)}
+                  placeholder="Cari Username, Nama Lengkap, atau NISN Siswa/Ortu..."
+                  className={`w-full pl-9 ${inputCls}`}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Filter Role:</span>
+                <select
+                  value={siswaUserRoleFilter}
+                  onChange={(e) => setSiswaUserRoleFilter(e.target.value as 'ALL' | 'Siswa' | 'Ortu')}
+                  className={inputCls}
+                >
+                  <option value="ALL">Semua (Siswa &amp; Ortu)</option>
+                  <option value="Siswa">Hanya Siswa</option>
+                  <option value="Ortu">Hanya Orang Tua</option>
+                </select>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Urutkan:</span>
+                <select
+                  value={siswaUserSort.field}
+                  onChange={(e) =>
+                    setSiswaUserSort((prev) => ({
+                      ...prev,
+                      field: e.target.value as 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait',
+                    }))
+                  }
+                  className={inputCls}
+                >
+                  <option value="Username">Username</option>
+                  <option value="Nama_Lengkap">Nama Lengkap</option>
+                  <option value="Role">Role</option>
+                  <option value="NISN_NIP_Terkait">NISN Terkait</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSiswaUserSort((prev) => ({ ...prev, dir: prev.dir === 'asc' ? 'desc' : 'asc' }))
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  {siswaUserSort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+                  <span>{siswaUserSort.dir === 'asc' ? 'A-Z' : 'Z-A'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bulk Action Toolbar for Siswa Accounts */}
+            {selectedSiswaUserIds.length > 0 && (
+              <div className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-2 py-1 text-xs font-bold text-white">
+                    {selectedSiswaUserIds.length} Terpilih
+                  </span>
+                  <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                    Aksi massal untuk akun siswa / ortu yang dicentang:
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      placeholder="Password baru (min 6)..."
+                      value={bulkSiswaUserPass}
+                      onChange={(e) => setBulkSiswaUserPass(e.target.value)}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={bulkSiswaUserPass.length < 6}
+                      onClick={() =>
+                        void handleBulkUpdateUsers(
+                          selectedSiswaUserIds,
+                          { newPassword: bulkSiswaUserPass },
+                          () => {
+                            setSelectedSiswaUserIds([]);
+                            setBulkSiswaUserPass('');
+                          }
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>Reset Password Massal</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Yakin ingin menghapus ${selectedSiswaUserIds.length} akun siswa/ortu terpilih?`)) {
+                        void handleBulkDeleteUsers(selectedSiswaUserIds, () => setSelectedSiswaUserIds([]));
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus Massal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSiswaUserIds([])}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Table */}
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="px-3 py-3 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua akun siswa"
+                        checked={
+                          sortedFilteredSiswaUsers.length > 0 &&
+                          sortedFilteredSiswaUsers.every((u) => selectedSiswaUserIds.includes(u.Username))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedSiswaUserIds(sortedFilteredSiswaUsers.map((u) => u.Username));
+                          } else {
+                            setSelectedSiswaUserIds([]);
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                      />
+                    </th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Username</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Nama Lengkap</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Role</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">NISN Terkait</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">No. HP</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {sortedFilteredSiswaUsers.map((u) => {
+                    const checked = selectedSiswaUserIds.includes(u.Username);
+                    return (
+                      <tr
+                        key={u.Username}
+                        className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                      >
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedSiswaUserIds((prev) => [...prev, u.Username]);
+                              } else {
+                                setSelectedSiswaUserIds((prev) => prev.filter((id) => id !== u.Username));
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                          />
+                        </td>
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                          {u.Username}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                              u.Role === 'Siswa'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                : 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800'
+                            }`}
+                          >
+                            {u.Role === 'Siswa' ? 'Siswa' : 'Orang Tua'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
+                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditUserTarget({
+                                Username: u.Username,
+                                Nama_Lengkap: u.Nama_Lengkap,
+                                Role: u.Role,
+                                NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
+                                No_HP: u.No_HP || '',
+                                NewPassword: '',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setResetTarget({ username: u.Username, password: '' })}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" /> Reset
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (window.confirm(`Hapus akun ${u.Username}?`)) {
+                                await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                                await loadAll();
+                              }
+                            }}
+                            className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            aria-label={`Hapus ${u.Username}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {sortedFilteredSiswaUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                        Belum ada akun siswa &amp; orang tua. Klik tombol <strong>Generate Massal Akun Siswa &amp; Ortu</strong> di atas untuk membuat akun otomatis dari data siswa.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1708,6 +2262,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 Import Excel (.xlsx)
                 <input type="file" accept=".xlsx,.xls" onChange={handleImportGuruExcel} className="hidden" />
               </label>
+              <button
+                type="button"
+                onClick={() => void handleBulkGenerateGuruUsers()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 transition"
+              >
+                <Users className="h-4 w-4" />
+                Generate Akun Guru &amp; Walas
+              </button>
             </div>
           </div>
 
@@ -1715,10 +2277,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             <h4 className="text-sm font-bold text-slate-900 dark:text-white">Tambah / Perbarui Data Guru</h4>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <input
-                required
                 value={newGuru.NIP}
                 onChange={(e) => setNewGuru({ ...newGuru, NIP: e.target.value })}
-                placeholder="NIP"
+                placeholder="NIP (opsional)"
                 className={inputCls}
               />
               <input
@@ -1881,11 +2442,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       aria-label="Pilih semua guru"
                       checked={
                         sortedFilteredGuru.length > 0 &&
-                        sortedFilteredGuru.every((g) => selectedGuruIds.includes(g.NIP))
+                        sortedFilteredGuru.every((g) => selectedGuruIds.includes(getGuruId(g)))
                       }
                       onChange={(e) => {
                         if (e.target.checked) {
-                          setSelectedGuruIds(sortedFilteredGuru.map((g) => g.NIP));
+                          setSelectedGuruIds(sortedFilteredGuru.map((g) => getGuruId(g)));
                         } else {
                           setSelectedGuruIds([]);
                         }
@@ -1921,11 +2482,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredGuru.map((g) => {
-                  const checked = selectedGuruIds.includes(g.NIP);
+                {sortedFilteredGuru.map((g, idx) => {
+                  const guruId = getGuruId(g);
+                  const checked = selectedGuruIds.includes(guruId);
                   return (
                     <tr
-                      key={g.NIP}
+                      key={`${guruId}-${idx}`}
                       className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
                         checked ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
                       }`}
@@ -1936,13 +2498,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                           checked={checked}
                           onChange={(e) => {
                             setSelectedGuruIds((prev) =>
-                              e.target.checked ? [...prev, g.NIP] : prev.filter((id) => id !== g.NIP)
+                              e.target.checked ? [...prev, guruId] : prev.filter((id) => id !== guruId)
                             );
                           }}
                           className="h-4 w-4 rounded border-slate-300"
                         />
                       </td>
-                      <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{g.NIP}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{g.NIP || '-'}</td>
                       <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{g.Nama_Guru}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{g.Role_Guru}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{g.Kelas_Wali || '-'}</td>
@@ -1953,7 +2515,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                           type="button"
                           onClick={() =>
                             setNewGuru({
-                              NIP: g.NIP,
+                              NIP: g.NIP || '',
                               Nama_Guru: g.Nama_Guru,
                               Role_Guru: g.Role_Guru,
                               Kelas_Wali: g.Kelas_Wali || '',
@@ -1968,7 +2530,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/api/guru/${g.NIP}`, { method: 'DELETE' });
+                            await apiFetch(`/api/guru/${encodeURIComponent(guruId)}`, { method: 'DELETE' });
                             await loadAll();
                           }}
                           className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
@@ -1989,6 +2551,308 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* TABEL KHUSUS AKUN PENGGUNA GURU, WALI KELAS & PIMPINAN (BISA DIEDIT MASSAL) */}
+          <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+            <div className={`${cardCls} flex flex-wrap items-center justify-between gap-3`}>
+              <div className="flex items-center gap-2.5">
+                <Users className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Tabel Akun Pengguna Guru, Wali Kelas &amp; Pimpinan
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Akun login aplikasi untuk Guru Mapel, Walas, WKS, dan Kepsek. Tersimpan terpisah di spreadsheet sheet <span className="font-semibold text-emerald-600">Users_Guru</span> dan bisa diedit peran / reset password massal.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleBulkGenerateGuruUsers()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Generate Massal Akun Guru &amp; Walas</span>
+              </button>
+            </div>
+
+            {/* Filter & Search Bar */}
+            <div className={`${cardCls} flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
+              <div className="relative flex-1 min-w-0">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  value={guruUserQuery}
+                  onChange={(e) => setGuruUserQuery(e.target.value)}
+                  placeholder="Cari Username, Nama Guru, Role, atau NIP..."
+                  className={`w-full pl-9 ${inputCls}`}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Filter Role:</span>
+                <select
+                  value={guruUserRoleFilter}
+                  onChange={(e) => setGuruUserRoleFilter(e.target.value as 'ALL' | 'Walas' | 'Guru_Mapel' | 'WKS' | 'Kepsek')}
+                  className={inputCls}
+                >
+                  <option value="ALL">Semua Jabatan</option>
+                  <option value="Walas">Wali Kelas</option>
+                  <option value="Guru_Mapel">Guru Mapel</option>
+                  <option value="WKS">WKS Kesiswaan</option>
+                  <option value="Kepsek">Kepala Sekolah</option>
+                </select>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Urutkan:</span>
+                <select
+                  value={guruUserSort.field}
+                  onChange={(e) =>
+                    setGuruUserSort((prev) => ({
+                      ...prev,
+                      field: e.target.value as 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait',
+                    }))
+                  }
+                  className={inputCls}
+                >
+                  <option value="Username">Username</option>
+                  <option value="Nama_Lengkap">Nama Guru</option>
+                  <option value="Role">Role / Jabatan</option>
+                  <option value="NISN_NIP_Terkait">NIP Terkait</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setGuruUserSort((prev) => ({ ...prev, dir: prev.dir === 'asc' ? 'desc' : 'asc' }))
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  {guruUserSort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+                  <span>{guruUserSort.dir === 'asc' ? 'A-Z' : 'Z-A'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bulk Action Toolbar for Guru Accounts */}
+            {selectedGuruUserIds.length > 0 && (
+              <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/70 dark:bg-indigo-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-2 py-1 text-xs font-bold text-white">
+                    {selectedGuruUserIds.length} Terpilih
+                  </span>
+                  <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                    Aksi massal untuk akun guru terpilih:
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={bulkGuruUserRole}
+                      onChange={(e) => setBulkGuruUserRole(e.target.value as UserRole)}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                    >
+                      <option value="">-- Pilih Role Baru --</option>
+                      <option value="Walas">Wali Kelas</option>
+                      <option value="Guru_Mapel">Guru Mapel</option>
+                      <option value="WKS">WKS Kesiswaan</option>
+                      <option value="Kepsek">Kepala Sekolah</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!bulkGuruUserRole}
+                      onClick={() =>
+                        void handleBulkUpdateUsers(
+                          selectedGuruUserIds,
+                          { Role: bulkGuruUserRole as UserRole },
+                          () => {
+                            setSelectedGuruUserIds([]);
+                            setBulkGuruUserRole('');
+                          }
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
+                    >
+                      <span>Ubah Role</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="password"
+                      placeholder="Password baru (min 6)..."
+                      value={bulkGuruUserPass}
+                      onChange={(e) => setBulkGuruUserPass(e.target.value)}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={bulkGuruUserPass.length < 6}
+                      onClick={() =>
+                        void handleBulkUpdateUsers(
+                          selectedGuruUserIds,
+                          { newPassword: bulkGuruUserPass },
+                          () => {
+                            setSelectedGuruUserIds([]);
+                            setBulkGuruUserPass('');
+                          }
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>Reset Password</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Yakin ingin menghapus ${selectedGuruUserIds.length} akun guru terpilih?`)) {
+                        void handleBulkDeleteUsers(selectedGuruUserIds, () => setSelectedGuruUserIds([]));
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus Massal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGuruUserIds([])}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Table */}
+            <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="px-3 py-3 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua akun guru"
+                        checked={
+                          sortedFilteredGuruUsers.length > 0 &&
+                          sortedFilteredGuruUsers.every((u) => selectedGuruUserIds.includes(u.Username))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedGuruUserIds(sortedFilteredGuruUsers.map((u) => u.Username));
+                          } else {
+                            setSelectedGuruUserIds([]);
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                      />
+                    </th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Username</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Nama Guru / Pengguna</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Role</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">NIP Terkait</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">No. HP</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {sortedFilteredGuruUsers.map((u) => {
+                    const checked = selectedGuruUserIds.includes(u.Username);
+                    return (
+                      <tr
+                        key={u.Username}
+                        className={`transition ${checked ? 'bg-indigo-50/50 dark:bg-indigo-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                      >
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedGuruUserIds((prev) => [...prev, u.Username]);
+                              } else {
+                                setSelectedGuruUserIds((prev) => prev.filter((id) => id !== u.Username));
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                          />
+                        </td>
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                          {u.Username}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                              u.Role === 'Walas'
+                                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                                : u.Role === 'Guru_Mapel'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                : u.Role === 'WKS'
+                                ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                            }`}
+                          >
+                            {u.Role === 'Walas'
+                              ? 'Wali Kelas'
+                              : u.Role === 'Guru_Mapel'
+                              ? 'Guru Mapel'
+                              : u.Role === 'WKS'
+                              ? 'WKS Kesiswaan'
+                              : 'Kepala Sekolah'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
+                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditUserTarget({
+                                Username: u.Username,
+                                Nama_Lengkap: u.Nama_Lengkap,
+                                Role: u.Role,
+                                NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
+                                No_HP: u.No_HP || '',
+                                NewPassword: '',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setResetTarget({ username: u.Username, password: '' })}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" /> Reset
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (window.confirm(`Hapus akun ${u.Username}?`)) {
+                                await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                                await loadAll();
+                              }
+                            }}
+                            className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            aria-label={`Hapus ${u.Username}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {sortedFilteredGuruUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                        Belum ada akun guru &amp; walas. Klik tombol <strong>Generate Massal Akun Guru &amp; Walas</strong> di atas untuk membuat akun otomatis dari data guru.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -2029,7 +2893,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 required
                 value={newKelas.Nama_Kelas}
                 onChange={(e) => setNewKelas({ ...newKelas, Nama_Kelas: e.target.value })}
-                placeholder="Nama Kelas (XII-IPA-1)"
+                placeholder="Nama Kelas (contoh: X.A, XI.B, XII.C)"
                 className={inputCls}
               />
               <select
@@ -2048,11 +2912,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 className={`${inputCls} lg:col-span-2`}
               >
                 <option value="">-- Pilih Wali Kelas (Opsional) --</option>
-                {guruList.map((g) => (
-                  <option key={g.NIP} value={g.NIP}>
-                    {g.Nama_Guru} ({g.NIP})
-                  </option>
-                ))}
+                {guruList.map((g, idx) => {
+                  const val = g.NIP?.trim() || g.Nama_Guru.trim();
+                  return (
+                    <option key={`${getGuruId(g)}-${idx}`} value={val}>
+                      {g.NIP?.trim() ? `${g.Nama_Guru} (${g.NIP})` : g.Nama_Guru}
+                    </option>
+                  );
+                })}
               </select>
               <div className="flex gap-2 lg:col-span-2">
                 <input
@@ -2159,11 +3026,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     className={inputCls}
                   >
                     <option value="">Ubah Wali Kelas (opsional)</option>
-                    {guruList.map((g) => (
-                      <option key={g.NIP} value={g.NIP}>
-                        {g.Nama_Guru}
-                      </option>
-                    ))}
+                    {guruList.map((g, idx) => {
+                      const val = g.NIP?.trim() || g.Nama_Guru.trim();
+                      return (
+                        <option key={`${getGuruId(g)}-${idx}`} value={val}>
+                          {g.NIP?.trim() ? `${g.Nama_Guru} (${g.NIP})` : g.Nama_Guru}
+                        </option>
+                      );
+                    })}
                   </select>
                   <input
                     type="number"
@@ -2233,11 +3103,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredKelas.map((k) => {
+                {sortedFilteredKelas.map((k, idx) => {
                   const checked = selectedKelasIds.includes(k.Nama_Kelas);
                   return (
                     <tr
-                      key={k.Nama_Kelas}
+                      key={`${k.Nama_Kelas}-${idx}`}
                       className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
                         checked ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
                       }`}
@@ -2526,7 +3396,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </div>
 
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Ketiga identitas pejabat di bawah otomatis menghasilkan QR Barcode tanda tangan digital pada setiap dokumen PDF di halaman <strong>Laporan</strong> dan rekap kelas.
+                Identitas Kepala Sekolah dan Wakil Kepala Sekolah di bawah otomatis menghasilkan QR Barcode tanda tangan digital pada dokumen PDF di halaman <strong>Laporan</strong>, sedangkan Wali Kelas mengikuti data wali masing-masing kelas. Kolom NIP bersifat opsional.
               </p>
 
               <div className="space-y-3">
@@ -2542,7 +3412,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     <input
                       value={setting.NIP_Kepsek}
                       onChange={(e) => setSetting({ ...setting, NIP_Kepsek: e.target.value })}
-                      placeholder="NIP Kepala Sekolah"
+                      placeholder="NIP Kepala Sekolah (opsional)"
                       className={`${inputCls} font-mono`}
                     />
                   </div>
@@ -2560,27 +3430,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     <input
                       value={setting.NIP_WKS || ''}
                       onChange={(e) => setSetting({ ...setting, NIP_WKS: e.target.value })}
-                      placeholder="NIP Wakil Kepala Sekolah"
-                      className={`${inputCls} font-mono`}
-                    />
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
-                  <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                    3. Wali Kelas Default (Jika Laporan Lintas Kelas)
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      value={setting.Nama_Walas_Default || ''}
-                      onChange={(e) => setSetting({ ...setting, Nama_Walas_Default: e.target.value })}
-                      placeholder="Nama Wali Kelas Default"
-                      className={inputCls}
-                    />
-                    <input
-                      value={setting.NIP_Walas_Default || ''}
-                      onChange={(e) => setSetting({ ...setting, NIP_Walas_Default: e.target.value })}
-                      placeholder="NIP Wali Kelas"
+                      placeholder="NIP Wakil Kepala Sekolah (opsional)"
                       className={`${inputCls} font-mono`}
                     />
                   </div>
@@ -2598,13 +3448,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
         </form>
       )}
 
-      {/* ROUTE 2: SPREADSHEET URL, APPS SCRIPT, AUTO-SYNC & FONNTE */}
+      {/* ROUTE 2: SINKRONISASI DATABASE, AUTO-SYNC & FONNTE */}
       {activeTab === 'pengaturan-sheet' && setting && (
         <div className="space-y-6">
           <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
             {[
-              { id: 'koneksi' as const, label: 'Link Spreadsheet & Auto-Sync', icon: Database },
-              { id: 'script' as const, label: 'Script Google (Copy-Paste)', icon: Code2 },
+              { id: 'koneksi' as const, label: 'Database & Auto-Sync', icon: Database },
               { id: 'fonnte' as const, label: 'Fonnte WhatsApp API', icon: MessageSquare },
             ].map((item) => {
               const Icon = item.icon;
@@ -2630,52 +3479,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           {sheetSection === 'koneksi' && (
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
               <form onSubmit={handleSaveSettings} className={`lg:col-span-6 ${cardCls} space-y-4`}>
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Link Database Spreadsheet &amp; URL Apps Script
-                </h4>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Link Google Spreadsheet Database (atau Shortlink s.id)
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="url"
-                      value={setting.Spreadsheet_URL || ''}
-                      onChange={(e) => setSetting({ ...setting, Spreadsheet_URL: e.target.value })}
-                      placeholder="https://docs.google.com/spreadsheets/d/.../edit atau https://s.id/..."
-                      className={`w-full ${inputCls} font-mono`}
-                    />
-                    {setting.Spreadsheet_URL && (
-                      <a
-                        href={setting.Spreadsheet_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                        title="Buka Google Spreadsheet"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Buka</span>
-                      </a>
-                    )}
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Koneksi Database Otomatis &amp; Auto-Sync
+                  </h4>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Terhubung Otomatis</span>
+                  </span>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    URL Google Apps Script Web App (/exec atau Shortlink s.id)
-                  </label>
-                  <input
-                    type="url"
-                    value={setting.Apps_Script_URL}
-                    onChange={(e) => setSetting({ ...setting, Apps_Script_URL: e.target.value })}
-                    placeholder="https://script.google.com/macros/s/.../exec atau https://s.id/..."
-                    className={`w-full ${inputCls} font-mono`}
-                  />
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Mendukung link asli Google maupun tautan pendek HTTPS seperti s.id, bit.ly, atau tinyurl.com.
-                  </p>
-                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Database Google Spreadsheet dan layanan sinkronisasi sudah tertanam di server dan aktif otomatis sejak aplikasi dibuka tanpa perlu pengaturan tautan manual.
+                </p>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -2699,52 +3515,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </select>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] transition"
-                  >
-                    Simpan Link Spreadsheet &amp; Auto-Sync
-                  </button>
-                  {(setting.Spreadsheet_URL || setting.Apps_Script_URL) && (
-                    <button
-                      type="button"
-                      onClick={() => setDisconnectConfirmOpen((v) => !v)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition"
-                    >
-                      <Unlink className="h-3.5 w-3.5 shrink-0" />
-                      <span>Putuskan Koneksi ke Database</span>
-                    </button>
-                  )}
-                </div>
-
-                {disconnectConfirmOpen && (
-                  <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs space-y-2.5 text-rose-900 dark:text-rose-200">
-                    <p className="font-bold">Konfirmasi Putuskan Koneksi Database</p>
-                    <p className="leading-relaxed">
-                      Link Google Spreadsheet dan URL Apps Script akan dikosongkan. Data lokal di server sekolah tetap tersimpan aman, tetapi sinkronisasi otomatis ke Google Sheets dihentikan hingga Anda menghubungkan ulang.
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={disconnectBusy}
-                        onClick={() => void handleDisconnectDatabase()}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
-                      >
-                        <Unlink className="h-3.5 w-3.5" />
-                        <span>{disconnectBusy ? 'Memutuskan...' : 'Ya, Putuskan Koneksi'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={disconnectBusy}
-                        onClick={() => setDisconnectConfirmOpen(false)}
-                        className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100"
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] transition"
+                >
+                  Simpan Interval Auto-Sync
+                </button>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 text-xs space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -2772,14 +3548,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
               <div className={`lg:col-span-6 ${cardCls} space-y-4`}>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Sinkronisasi 7 Sheet &amp; Unduh Excel Database
+                  Sinkronisasi Database 7 Sheet
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Gunakan tombol <strong>1-Tombol Buat / Update Database Sheets</strong> untuk membentuk 7 sheet otomatis sekaligus mengirim data, atau unduh file Excel 7-Sheet untuk Google Drive.
+                  Gunakan tombol di bawah untuk mengirim data lokal ke Google Spreadsheet atau menarik data terbaru dari Spreadsheet.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {setting.Spreadsheet_URL ? (
+                  {setting.Spreadsheet_URL && (
                     <a
                       href={setting.Spreadsheet_URL}
                       target="_blank"
@@ -2789,25 +3565,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       <ExternalLink className="h-4 w-4 shrink-0" />
                       <span>Buka Google Spreadsheet Database</span>
                     </a>
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 px-4 py-2.5 text-center text-[11px] text-slate-500 dark:text-slate-400 sm:col-span-2">
-                      Isi &amp; simpan Link Google Spreadsheet di sebelah kiri untuk mengaktifkan tombol Buka Google Spreadsheet.
-                    </div>
                   )}
-
-                  <button
-                    type="button"
-                    disabled={syncBusy}
-                    onClick={() => void handleSyncSheets('ensureAndPush')}
-                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-2.5 text-xs font-bold text-[#11295B] hover:bg-[#c59f2e] disabled:opacity-50 transition sm:col-span-2"
-                  >
-                    <Sparkles className="h-4 w-4 shrink-0" />
-                    <span>
-                      {syncBusy
-                        ? 'Menyinkronkan Database...'
-                        : '1-Tombol: Buat / Update Database 7-Sheet Otomatis'}
-                    </span>
-                  </button>
 
                   <button
                     type="button"
@@ -2828,67 +3586,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     <CloudDownload className="h-4 w-4 shrink-0" />
                     <span>Tarik Data dari Spreadsheet</span>
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadDatabaseExcel()}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 transition sm:col-span-2"
-                  >
-                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
-                    <span>Download File Excel Database 7-Sheet (.xlsx) untuk Google Drive</span>
-                  </button>
                 </div>
               </div>
-            </div>
-          )}
-
-          {sheetSection === 'script' && (
-            <div className={`${cardCls} space-y-4`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Google Apps Script Lengkap (<code>Code.gs</code>) — Siap Copy-Paste
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Mendukung <code>setupSheets()</code> otomatis (termasuk standalone), <code>bulkUpsert</code>, tarik/kirim data, serta auto-cek Alpa 08:00.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowScriptCode((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition whitespace-nowrap"
-                  >
-                    {showScriptCode ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    <span>{showScriptCode ? 'Sembunyikan Script' : 'Tampilkan Script'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyScript()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A8A] dark:bg-[#D4AF37] px-4 py-2.5 text-xs font-semibold text-white dark:text-[#11295B] hover:bg-[#172e6e] transition whitespace-nowrap"
-                  >
-                    {copiedScript ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                    <span>{copiedScript ? 'Script Berhasil Disalin!' : 'Salin Script Google'}</span>
-                  </button>
-                </div>
-              </div>
-
-              <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                <li>Buka file Google Spreadsheet Anda &rarr; pilih <strong>Extensions &rarr; Apps Script</strong> (atau buat project baru di script.google.com).</li>
-                <li>Klik tombol <strong>Salin Script Google</strong> di atas lalu tempelkan menggantikan seluruh kode di editor Apps Script.</li>
-                <li>Klik <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>).</li>
-                <li>Tempel URL Web App (<code>/exec</code>) dan link Google Spreadsheet pada tab <strong>Link Spreadsheet &amp; Auto-Sync</strong>, lalu tekan <strong>Kirim Data</strong>.</li>
-              </ol>
-
-              {showScriptCode ? (
-                <pre className="max-h-[460px] overflow-auto rounded-xl bg-slate-950 p-4 text-xs text-emerald-300 font-mono leading-relaxed">
-                  {FULL_GOOGLE_APPS_SCRIPT}
-                </pre>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 text-center text-xs text-slate-600 dark:text-slate-300">
-                  Kode script disembunyikan agar layar tetap rapi. Klik <strong>Tampilkan Script</strong> di atas bila ingin meninjau, atau langsung klik <strong>Salin Script Google</strong>.
-                </div>
-              )}
             </div>
           )}
 
@@ -2912,20 +3611,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     Token disimpan secara aman di sisi server (tidak pernah dikirim ke browser). Digunakan untuk
                     notifikasi otomatis saat siswa hadir/terlambat, cek alpa 08:00, dan pengiriman rekap wali kelas.
                   </p>
-                  <input
-                    type="password"
-                    required
-                    value={fonnteTokenInput}
-                    onChange={(e) => setFonnteTokenInput(e.target.value)}
-                    placeholder="Masukkan API Token Fonnte Anda"
-                    className={`w-full ${inputCls} font-mono`}
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e]"
-                  >
-                    Simpan Token Fonnte
-                  </button>
+                  <div className="relative">
+                    <input
+                      type={showFonnteToken ? 'text' : 'password'}
+                      required
+                      value={fonnteTokenInput}
+                      onChange={(e) => setFonnteTokenInput(e.target.value)}
+                      placeholder="Masukkan API Token Fonnte Anda"
+                      className={`w-full pr-10 ${inputCls} font-mono`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFonnteToken((v) => !v)}
+                      aria-label={showFonnteToken ? 'Sembunyikan token' : 'Lihat token'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {showFonnteToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={securityBusy}
+                      className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                    >
+                      Simpan Token Fonnte
+                    </button>
+                    {setting?.Fonnte_Configured && (
+                      <button
+                        type="button"
+                        disabled={securityBusy}
+                        onClick={() => void handleClearFonnte()}
+                        className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/40 disabled:opacity-50"
+                      >
+                        Hapus Token
+                      </button>
+                    )}
+                  </div>
                 </form>
 
                 <form onSubmit={handleTestWa} className={`${cardCls} space-y-3`}>
@@ -2971,8 +3693,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {waLogs.map((l) => (
-                        <tr key={l.ID}>
+                      {waLogs.map((l, idx) => (
+                        <tr key={`${l.ID}-${idx}`}>
                           <td className="px-4 py-2.5 font-mono tabular-nums text-slate-500 dark:text-slate-400">
                             {l.Timestamp.slice(0, 16).replace('T', ' ')}
                           </td>
@@ -3033,14 +3755,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className="flex flex-col sm:flex-row gap-3">
                 <button
                   type="button"
-                  onClick={() => void handleDownloadDatabaseExcel()}
-                  className="inline-flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
-                >
-                  <FileSpreadsheet className="h-4 w-4 shrink-0" />
-                  <span>Backup Excel 7-Sheet (.xlsx)</span>
-                </button>
-                <button
-                  type="button"
                   onClick={handleBackupDownload}
                   className="inline-flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#172e6e] transition"
                 >
@@ -3069,13 +3783,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Password Default Akun Baru (Opsional, min. 6 karakter untuk user baru dari Excel)
                 </label>
-                <input
-                  type="password"
-                  value={restoreDefaultPass}
-                  onChange={(e) => setRestoreDefaultPass(e.target.value)}
-                  placeholder="Kosongkan jika menggunakan hash bawaan / akun sudah ada"
-                  className={`w-full ${inputCls}`}
-                />
+                <div className="relative">
+                  <input
+                    type={showRestorePass ? 'text' : 'password'}
+                    value={restoreDefaultPass}
+                    onChange={(e) => setRestoreDefaultPass(e.target.value)}
+                    placeholder="Kosongkan jika menggunakan hash bawaan / akun sudah ada"
+                    className={`w-full pr-10 ${inputCls}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRestorePass((v) => !v)}
+                    aria-label={showRestorePass ? 'Sembunyikan password' : 'Lihat password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showRestorePass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
 
               <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 p-6 text-center hover:border-[#1E3A8A] dark:hover:border-[#D4AF37] transition">
@@ -3125,15 +3849,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 Membuat contoh data lengkap untuk <strong>semua halaman</strong> (Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, Log Notifikasi WA, dan 7 role pengguna).
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={samplePass}
-                  onChange={(e) => setSamplePass(e.target.value)}
-                  placeholder="Password sementara akun percobaan (min 6 char)"
-                  className={`flex-1 min-w-[210px] ${inputCls}`}
-                />
+                <div className="relative flex-1 min-w-[210px]">
+                  <input
+                    type={showSamplePass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={samplePass}
+                    onChange={(e) => setSamplePass(e.target.value)}
+                    placeholder="Password sementara akun percobaan (min 6 char)"
+                    className={`w-full pr-10 ${inputCls}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSamplePass((v) => !v)}
+                    aria-label={showSamplePass ? 'Sembunyikan password' : 'Lihat password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showSamplePass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 <button
                   type="submit"
                   disabled={sampleBusy}
@@ -3190,6 +3924,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               )}
             </div>
           </div>
+
+          {/* Script Google Apps Script (Code.gs) di Menu Backup & Restore */}
+          <div className={`${cardCls} space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-100 dark:bg-blue-950/60 text-[#1E3A8A] dark:text-[#D4AF37]">
+                  <Code2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Script Google Apps Script (Database Spreadsheet)
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet (setup sheet, sinkronisasi REST API, JWT_Secret &amp; cek Alpa 08:00).
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBackupScript((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  {showBackupScript ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                  <span>{showBackupScript ? 'Sembunyikan Script' : 'Tampilkan Script'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyGoogleScript()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172e6e] dark:bg-[#D4AF37] dark:text-[#11295B] transition whitespace-nowrap"
+                >
+                  {copiedScript ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span>{copiedScript ? 'Script Berhasil Disalin!' : 'Salin Semua Script Google'}</span>
+                </button>
+              </div>
+            </div>
+
+            <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              <li>
+                Buka Google Spreadsheet Anda &rarr; menu <strong>Extensions &rarr; Apps Script</strong>.
+              </li>
+              <li>
+                Tempel script di bawah ke editor <code>Code.gs</code>, simpan, lalu jalankan fungsi{' '}
+                <code>setupSheets</code> untuk membuat atau memperbarui header kolom sheet secara otomatis.
+              </li>
+              <li>
+                Pilih <strong>Deploy &rarr; Manage deployments / New deployment &rarr; Web app</strong> (Execute as:{' '}
+                <em>Me</em>, Who has access: <em>Anyone</em>).
+              </li>
+            </ol>
+
+            {showBackupScript && (
+              <pre className="max-h-[420px] overflow-auto rounded-xl bg-slate-950 p-4 text-xs text-emerald-300 font-mono leading-relaxed">
+                {FULL_GOOGLE_APPS_SCRIPT}
+              </pre>
+            )}
+          </div>
         </div>
       )}
 
@@ -3208,14 +3999,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate?.('pengaturan-backup')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
-            >
-              <FolderArchive className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-              <span>Buka Backup &amp; Restore</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleBulkGenerateAllUsers()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition"
+              >
+                <Users className="h-4 w-4" />
+                <span>Generate Massal Akun (Siswa, Ortu, Walas, Mapel)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('pengaturan-backup')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700"
+              >
+                <FolderArchive className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                <span>Buka Backup &amp; Restore</span>
+              </button>
+            </div>
           </div>
 
           {/* Create New User */}
@@ -3229,15 +4030,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 placeholder="Username"
                 className={inputCls}
               />
-              <input
-                required
-                minLength={6}
-                type="password"
-                value={newUser.Password}
-                onChange={(e) => setNewUser({ ...newUser, Password: e.target.value })}
-                placeholder="Password (min 6)"
-                className={inputCls}
-              />
+              <div className="relative">
+                <input
+                  required
+                  minLength={6}
+                  type={showNewUserPass ? 'text' : 'password'}
+                  value={newUser.Password}
+                  onChange={(e) => setNewUser({ ...newUser, Password: e.target.value })}
+                  placeholder="Password (min 6)"
+                  className={`w-full pr-9 ${inputCls}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewUserPass((v) => !v)}
+                  aria-label={showNewUserPass ? 'Sembunyikan password' : 'Lihat password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  {showNewUserPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
               <select
                 value={newUser.Role}
                 onChange={(e) => setNewUser({ ...newUser, Role: e.target.value as UserRole })}
@@ -3324,13 +4135,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   placeholder="No. HP / WhatsApp"
                   className={inputCls}
                 />
-                <input
-                  type="password"
-                  value={editUserTarget.NewPassword}
-                  onChange={(e) => setEditUserTarget({ ...editUserTarget, NewPassword: e.target.value })}
-                  placeholder="Password Baru (opsional)"
-                  className={inputCls}
-                />
+                <div className="relative">
+                  <input
+                    type={showEditUserPass ? 'text' : 'password'}
+                    value={editUserTarget.NewPassword}
+                    onChange={(e) => setEditUserTarget({ ...editUserTarget, NewPassword: e.target.value })}
+                    placeholder="Password Baru (opsional)"
+                    className={`w-full pr-9 ${inputCls}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditUserPass((v) => !v)}
+                    aria-label={showEditUserPass ? 'Sembunyikan password' : 'Lihat password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showEditUserPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="flex gap-2">
                 <button
@@ -3359,7 +4180,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 Reset Password untuk {resetTarget.username}:
               </span>
               <input
-                type="password"
+                type={showResetPassword ? 'text' : 'password'}
                 required
                 minLength={6}
                 value={resetTarget.password}
@@ -3367,12 +4188,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 placeholder="Password baru (min 6 karakter)"
                 className={inputCls}
               />
+              <button
+                type="button"
+                onClick={() => setShowResetPassword((v) => !v)}
+                aria-label={showResetPassword ? 'Sembunyikan password' : 'Lihat password'}
+                title={showResetPassword ? 'Sembunyikan password' : 'Lihat password'}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              >
+                {showResetPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span>{showResetPassword ? 'Sembunyikan' : 'Lihat'}</span>
+              </button>
               <button type="submit" className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white">
                 Simpan Password
               </button>
               <button
                 type="button"
-                onClick={() => setResetTarget(null)}
+                onClick={() => {
+                  setResetTarget(null);
+                  setShowResetPassword(false);
+                }}
                 className="text-xs text-slate-600 dark:text-slate-300"
               >
                 Batal
@@ -3421,10 +4255,121 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             </div>
           </div>
 
+          {/* Bulk Action Toolbar for Master Users */}
+          {selectedUserIds.length > 0 && (
+            <div className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center justify-center rounded-lg bg-[#1E3A8A] px-2 py-1 text-xs font-bold text-white">
+                  {selectedUserIds.length} Terpilih
+                </span>
+                <span className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                  Aksi massal untuk akun terpilih:
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={bulkUserRole}
+                    onChange={(e) => setBulkUserRole(e.target.value as UserRole)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="">-- Ubah Role --</option>
+                    {ALL_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!bulkUserRole}
+                    onClick={() =>
+                      void handleBulkUpdateUsers(
+                        selectedUserIds,
+                        { Role: bulkUserRole as UserRole },
+                        () => {
+                          setSelectedUserIds([]);
+                          setBulkUserRole('');
+                        }
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
+                  >
+                    <span>Ubah Role</span>
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="password"
+                    placeholder="Password baru (min 6)..."
+                    value={bulkUserPass}
+                    onChange={(e) => setBulkUserPass(e.target.value)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={bulkUserPass.length < 6}
+                    onClick={() =>
+                      void handleBulkUpdateUsers(
+                        selectedUserIds,
+                        { newPassword: bulkUserPass },
+                        () => {
+                          setSelectedUserIds([]);
+                          setBulkUserPass('');
+                        }
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Reset Password</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Yakin ingin menghapus ${selectedUserIds.length} akun terpilih?`)) {
+                      void handleBulkDeleteUsers(selectedUserIds, () => setSelectedUserIds([]));
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Hapus Massal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedUserIds([])}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
                 <tr>
+                  <th className="px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua pengguna"
+                      checked={
+                        sortedFilteredUsers.length > 0 &&
+                        sortedFilteredUsers.every((u) => selectedUserIds.includes(u.Username))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedUserIds(sortedFilteredUsers.map((u) => u.Username));
+                        } else {
+                          setSelectedUserIds([]);
+                        }
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                    />
+                  </th>
                   {[
                     { key: 'Username' as const, label: 'Username' },
                     { key: 'Nama_Lengkap' as const, label: 'Nama Lengkap' },
@@ -3452,55 +4397,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredUsers.map((u) => (
-                  <tr key={u.Username} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                      {u.Username}
-                    </td>
-                    <td className="px-4 py-3">{u.Nama_Lengkap}</td>
-                    <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
-                      {u.Role}
-                    </td>
-                    <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
-                    <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
-                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditUserTarget({
-                            Username: u.Username,
-                            Nama_Lengkap: u.Nama_Lengkap,
-                            Role: u.Role,
-                            NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
-                            No_HP: u.No_HP || '',
-                            NewPassword: '',
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" /> Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setResetTarget({ username: u.Username, password: '' })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" /> Reset
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
-                          await loadAll();
-                        }}
-                        className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                        aria-label={`Hapus ${u.Username}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {sortedFilteredUsers.map((u, idx) => {
+                  const checked = selectedUserIds.includes(u.Username);
+                  return (
+                    <tr
+                      key={`${u.Username}-${idx}`}
+                      className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                    >
+                      <td className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedUserIds((prev) => [...prev, u.Username]);
+                            } else {
+                              setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
+                            }
+                          }}
+                          className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                        />
+                      </td>
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                        {u.Username}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
+                      <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
+                        {u.Role}
+                      </td>
+                      <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
+                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditUserTarget({
+                              Username: u.Username,
+                              Nama_Lengkap: u.Nama_Lengkap,
+                              Role: u.Role,
+                              NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
+                              No_HP: u.No_HP || '',
+                              NewPassword: '',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setResetTarget({ username: u.Username, password: '' })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" /> Reset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (window.confirm(`Hapus akun ${u.Username}?`)) {
+                              await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                              await loadAll();
+                            }
+                          }}
+                          className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          aria-label={`Hapus ${u.Username}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -3591,6 +4558,107 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               })}
             </div>
           </div>
+        </div>
+      )}
+      {editPresensiTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditKehadiran}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Edit Kehadiran Siswa (Admin)</h3>
+                <p className="text-[11px] text-[#FCD34D]">
+                  {editPresensiTarget.Nama} ({editPresensiTarget.Kelas}) · {editPresensiTarget.Tanggal}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditPresensiTarget(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Status Kehadiran
+                </label>
+                <select
+                  value={editPresensiTarget.Status}
+                  onChange={(e) =>
+                    setEditPresensiTarget({
+                      ...editPresensiTarget,
+                      Status: e.target.value as AttendanceStatus,
+                    })
+                  }
+                  className={`w-full ${inputCls}`}
+                >
+                  <option value="Hadir">Hadir</option>
+                  <option value="Terlambat">Terlambat</option>
+                  <option value="Izin">Izin</option>
+                  <option value="Sakit">Sakit</option>
+                  <option value="Alpa">Alpa</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Jam Masuk (HH:MM / -)
+                  </label>
+                  <input
+                    value={editPresensiTarget.Jam_Masuk}
+                    onChange={(e) =>
+                      setEditPresensiTarget({ ...editPresensiTarget, Jam_Masuk: e.target.value })
+                    }
+                    className={`w-full ${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Jam Pulang (HH:MM / -)
+                  </label>
+                  <input
+                    value={editPresensiTarget.Jam_Pulang}
+                    onChange={(e) =>
+                      setEditPresensiTarget({ ...editPresensiTarget, Jam_Pulang: e.target.value })
+                    }
+                    className={`w-full ${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Metode / Keterangan
+                </label>
+                <input
+                  value={editPresensiTarget.Metode}
+                  onChange={(e) =>
+                    setEditPresensiTarget({ ...editPresensiTarget, Metode: e.target.value })
+                  }
+                  className={`w-full ${inputCls}`}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditPresensiTarget(null)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={editPresensiBusy}
+                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                >
+                  {editPresensiBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
     </div>

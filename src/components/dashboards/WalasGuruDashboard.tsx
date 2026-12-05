@@ -105,6 +105,13 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   const [mapelStatusFilter, setMapelStatusFilter] = useState<string>('ALL');
   const [mapelSearchQuery, setMapelSearchQuery] = useState('');
 
+  // Pengajuan Izin Guru / Staf (ke Kepala Sekolah)
+  const [izinGuruOpen, setIzinGuruOpen] = useState(false);
+  const [izinGuruJenis, setIzinGuruJenis] = useState<'Izin' | 'Sakit'>('Izin');
+  const [izinGuruDurasi, setIzinGuruDurasi] = useState(1);
+  const [izinGuruAlasan, setIzinGuruAlasan] = useState('');
+  const [izinGuruBusy, setIzinGuruBusy] = useState(false);
+
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -130,13 +137,10 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     setIzinList(izn);
     setSetting(setg);
 
-    if (sis.length > 0 && !selectedKelas) {
-      setSelectedKelas(guru?.Kelas_Wali || sis[0].Kelas);
+    if (sis.length > 0) {
+      setSelectedKelas((prev) => prev || guru?.Kelas_Wali || sis[0].Kelas);
     }
-    if (sis.length > 0 && !manualNisn) {
-      setManualNisn(sis[0].NISN);
-    }
-  }, [apiFetch, guru, manualNisn, selectedKelas]);
+  }, [apiFetch, guru]);
 
   useEffect(() => {
     void loadAll();
@@ -144,7 +148,16 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
 
   const classOptions = Array.from(new Set(siswaList.map((s) => s.Kelas))).sort();
   const activeKelas = selectedKelas || guru?.Kelas_Wali || classOptions[0] || '';
-  const filteredSiswa = activeKelas ? siswaList.filter((s) => s.Kelas === activeKelas) : siswaList;
+  const filteredSiswa = useMemo(
+    () => (activeKelas ? siswaList.filter((s) => s.Kelas === activeKelas) : siswaList),
+    [siswaList, activeKelas]
+  );
+
+  useEffect(() => {
+    if (filteredSiswa.length > 0 && !filteredSiswa.some((s) => s.NISN === manualNisn)) {
+      setManualNisn(filteredSiswa[0].NISN);
+    }
+  }, [filteredSiswa, manualNisn]);
   const monthPresensi = presensiList.filter(
     (p) => p.Tanggal.startsWith(selectedMonth) && (!activeKelas || p.Kelas === activeKelas)
   );
@@ -166,17 +179,23 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
 
   const filteredIzinKelas = useMemo(() => {
     const q = izinQuery.trim().toLowerCase();
-    return izinList.filter((izn) => {
-      if (izinStatusFilter !== 'ALL' && izn.Status_Approve !== izinStatusFilter) return false;
-      if (izinJenisFilter !== 'ALL' && izn.Jenis !== izinJenisFilter) return false;
-      if (izinDateFilter && izn.Tanggal !== izinDateFilter) return false;
-      if (q) {
-        const hay = `${izn.Nama} ${izn.NISN} ${izn.Alasan} ${izn.Jenis}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return izinList
+      .filter((izn) => izn.Tipe_Pemohon !== 'Guru')
+      .filter((izn) => {
+        if (izinStatusFilter !== 'ALL' && izn.Status_Approve !== izinStatusFilter) return false;
+        if (izinJenisFilter !== 'ALL' && izn.Jenis !== izinJenisFilter) return false;
+        if (izinDateFilter && izn.Tanggal !== izinDateFilter) return false;
+        if (q) {
+          const hay = `${izn.Nama} ${izn.NISN} ${izn.Alasan} ${izn.Jenis}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
   }, [izinList, izinQuery, izinStatusFilter, izinJenisFilter, izinDateFilter]);
+
+  const myGuruIzinList = useMemo(() => {
+    return izinList.filter((izn) => izn.Tipe_Pemohon === 'Guru');
+  }, [izinList]);
 
   const mapelRecordsAll = useMemo(() => {
     return presensiList.filter((p) => Boolean(p.Mata_Pelajaran) || p.Metode.toLowerCase().includes('mapel'));
@@ -312,6 +331,32 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     await loadAll();
   };
 
+  const handleSubmitIzinGuru = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!izinGuruAlasan.trim()) return;
+    setIzinGuruBusy(true);
+    try {
+      await apiFetch('/api/izin', {
+        method: 'POST',
+        body: JSON.stringify({
+          Jenis: izinGuruJenis,
+          Durasi_Hari: izinGuruDurasi,
+          Alasan: izinGuruAlasan.trim(),
+          Kelas: guru?.Kelas_Wali || 'Guru/Staf',
+        }),
+      });
+      setIzinGuruAlasan('');
+      setIzinGuruDurasi(1);
+      setIzinGuruOpen(false);
+      setNotice('Pengajuan izin guru berhasil dikirim ke Kepala Sekolah untuk persetujuan.');
+      await loadAll();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal mengirim pengajuan izin guru.');
+    } finally {
+      setIzinGuruBusy(false);
+    }
+  };
+
   const handleDownloadExcel = () => {
     if (!setting) return;
     const file = exportRekapExcel({
@@ -332,6 +377,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
       kelas: activeKelas || 'Kelas',
       bulanLabel: selectedMonth,
       waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
+      waliKelasNip: guru?.NIP || '',
       rows: rekapRows,
     });
     setLastExportedFile(file);
@@ -472,7 +518,130 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
             </div>
           )}
 
+          <div className="rounded-2xl border border-[#1E3A8A]/20 bg-gradient-to-r from-[#1E3A8A]/10 via-[#D4AF37]/15 to-emerald-500/10 p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Petugas Piket Presensi Area Sekolah Hari Ini?
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                Gunakan scanner sekolah untuk memindai barcode presensi siswa yang telah tiba di area sekolah.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('scan-gerbang')}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#172e6e] shadow-sm transition"
+            >
+              <QrCode className="h-4 w-4 text-[#D4AF37]" />
+              <span>Buka Scan Barcode Sekolah &rarr;</span>
+            </button>
+          </div>
+
           {summary && <WeeklyAttendanceChart days={summary.weeklyChart} />}
+
+          {/* Pengajuan Izin Guru / Staf (ke Kepala Sekolah) */}
+          <div className={`${cardCls} space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Pengajuan Izin / Sakit Guru (Persetujuan Kepala Sekolah)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Ajukan izin dinas, keperluan keluarga, atau sakit agar tercatat resmi oleh Kepala Sekolah.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIzinGuruOpen((v) => !v)}
+                className="rounded-xl border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 px-3.5 py-2 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:opacity-90"
+              >
+                {izinGuruOpen ? 'Tutup Form Izin' : '+ Ajukan Izin Guru'}
+              </button>
+            </div>
+
+            {izinGuruOpen && (
+              <form
+                onSubmit={handleSubmitIzinGuru}
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-3"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Jenis
+                    </label>
+                    <select
+                      value={izinGuruJenis}
+                      onChange={(e) => setIzinGuruJenis(e.target.value as 'Izin' | 'Sakit')}
+                      className={`w-full ${inputCls}`}
+                    >
+                      <option value="Izin">Izin</option>
+                      <option value="Sakit">Sakit</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Durasi (Hari)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={14}
+                      value={izinGuruDurasi}
+                      onChange={(e) => setIzinGuruDurasi(Math.max(1, Number(e.target.value) || 1))}
+                      className={`w-full ${inputCls} tabular-nums`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Keterangan / Alasan
+                    </label>
+                    <input
+                      required
+                      value={izinGuruAlasan}
+                      onChange={(e) => setIzinGuruAlasan(e.target.value)}
+                      placeholder="Mis. Rapat Dinas / Sakit..."
+                      className={`w-full ${inputCls}`}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={izinGuruBusy}
+                    className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                  >
+                    {izinGuruBusy ? 'Mengirim...' : 'Kirim Pengajuan ke Kepsek'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {myGuruIzinList.length > 0 && (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800 pt-2">
+                {myGuruIzinList.slice(0, 5).map((g, idx) => (
+                  <div key={`${g.ID}-${idx}`} className="flex items-center justify-between gap-2 py-2 text-xs">
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        {g.Jenis} ({g.Durasi_Hari} hari) · {g.Tanggal}
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">{g.Alasan}</p>
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        g.Status_Approve === 'Disetujui'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : g.Status_Approve === 'Ditolak'
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {g.Status_Approve}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -493,8 +662,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                   onChange={(e) => setManualNisn(e.target.value)}
                   className={`${inputCls} py-2.5`}
                 >
-                  {filteredSiswa.map((s) => (
-                    <option key={s.NISN} value={s.NISN}>
+                  {filteredSiswa.map((s, idx) => (
+                    <option key={`${s.NISN}-${idx}`} value={s.NISN}>
                       {s.Nama} ({s.NISN})
                     </option>
                   ))}
@@ -604,8 +773,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredKelasPresensi.slice(0, 60).map((p) => (
-                      <tr key={p.ID} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                    filteredKelasPresensi.slice(0, 60).map((p, idx) => (
+                      <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                         <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
                         <td className="px-4 py-3 font-mono tabular-nums">
@@ -729,7 +898,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
               continuous
               title={`Mode Cepat Scan QR — ${selectedMapel}`}
               subtitle="Scan kartu QR siswa satu per satu di pintu atau ruang kelas secara otomatis."
-              onDecoded={(text) => void handleFastQrScan(text, 'Hadir')}
+              onDecoded={(text) => void handleFastQrScan(text, quickMapelStatus)}
             />
 
             <div className={cardCls}>
@@ -754,10 +923,10 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                 </select>
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
-                {filteredSiswa.map((s) => {
+                {filteredSiswa.map((s, idx) => {
                   const rec = mapelTodayStatusMap.get(s.NISN);
                   return (
-                    <div key={s.NISN} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                    <div key={`${s.NISN}-${idx}`} className="flex items-center justify-between gap-2 py-2.5 text-xs">
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900 dark:text-white truncate">{s.Nama}</p>
                         <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -889,8 +1058,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredMapelTable.slice(0, 100).map((p) => (
-                      <tr key={p.ID} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                    filteredMapelTable.slice(0, 100).map((p, idx) => (
+                      <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                         <td className="px-4 py-3 font-mono tabular-nums">{p.NISN}</td>
                         <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
@@ -989,8 +1158,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {rekapRows.map((r) => (
-                  <tr key={r.nisn}>
+                {rekapRows.map((r, idx) => (
+                  <tr key={`${r.nisn}-${idx}`}>
                     <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{r.nama}</td>
                     <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                       {r.hadir}
@@ -1092,8 +1261,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
           </div>
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredIzinKelas.map((izn) => (
-              <div key={izn.ID} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs">
+            {filteredIzinKelas.map((izn, idx) => (
+              <div key={`${izn.ID}-${idx}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs">
                 <div>
                   <p className="font-bold text-slate-900 dark:text-white">
                     {izn.Nama} — {izn.Jenis} ({izn.Durasi_Hari} Hari)

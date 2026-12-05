@@ -29,13 +29,17 @@ interface ScanResultItem {
   nama: string;
   kelas: string;
   jam: string;
+  jamMasuk?: string;
+  jamPulang?: string;
+  mode: 'masuk' | 'pulang';
   status: AttendanceStatus;
   waStatus?: string;
   alreadyRecorded?: boolean;
 }
 
-export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNavigate }) => {
+export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
   const { apiFetch, user, guru } = useAuth();
+  const [scanMode, setScanMode] = useState<'masuk' | 'pulang'>('masuk');
   const [scanResult, setScanResult] = useState<ScanResultItem | null>(null);
   const [sessionLogs, setSessionLogs] = useState<ScanResultItem[]>([]);
   const [manualInput, setManualInput] = useState('');
@@ -48,6 +52,12 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScannedCodeRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
+  const processingRef = useRef(false);
+  const scanModeRef = useRef<'masuk' | 'pulang'>(scanMode);
+
+  useEffect(() => {
+    scanModeRef.current = scanMode;
+  }, [scanMode]);
 
   // Live clock
   useEffect(() => {
@@ -66,12 +76,45 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
     return () => clearInterval(interval);
   }, []);
 
+  // Load today's scanned school-area records so navigating tabs doesn't clear the log
+  useEffect(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    let active = true;
+    void apiFetch<SheetPresensi[]>(`/api/presensi?tanggal=${today}`)
+      .then((rows) => {
+        if (!active) return;
+        const dailyRows = rows
+          .filter((r) => !r.Mata_Pelajaran && r.Jam_Masuk && r.Jam_Masuk !== '-')
+          .map<ScanResultItem>((r) => ({
+            id: r.ID,
+            nisn: r.NISN,
+            nama: r.Nama,
+            kelas: r.Kelas,
+            jam: r.Jam_Pulang && r.Jam_Pulang !== '-' ? r.Jam_Pulang : r.Jam_Masuk,
+            jamMasuk: r.Jam_Masuk,
+            jamPulang: r.Jam_Pulang && r.Jam_Pulang !== '-' ? r.Jam_Pulang : undefined,
+            mode: r.Jam_Pulang && r.Jam_Pulang !== '-' ? 'pulang' : 'masuk',
+            status: r.Status,
+            waStatus: 'Tercatat',
+          }));
+        setSessionLogs(dailyRows);
+      })
+      .catch(() => {
+        // ignore initial load error
+      });
+    return () => {
+      active = false;
+    };
+  }, [apiFetch]);
+
   // Audio feedback using Web Audio API
   const playBeep = useCallback(
     (type: 'success' | 'warn' | 'error') => {
       if (!soundEnabled) return;
       try {
-        const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioContextClass =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioContextClass) return;
         const ctx = new AudioContextClass();
         const osc = ctx.createOscillator();
@@ -112,18 +155,21 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
   const processBarcode = useCallback(
     async (code: string) => {
       const trimmed = code.trim();
-      if (!trimmed || processing) return;
+      if (!trimmed || processingRef.current) return;
+
+      const activeMode = scanModeRef.current;
 
       // Debounce duplicate scans within 3 seconds
       const now = Date.now();
       if (
-        lastScannedCodeRef.current.code === trimmed &&
+        lastScannedCodeRef.current.code === `${activeMode}:${trimmed}` &&
         now - lastScannedCodeRef.current.time < 3000
       ) {
         return;
       }
-      lastScannedCodeRef.current = { code: trimmed, time: now };
+      lastScannedCodeRef.current = { code: `${activeMode}:${trimmed}`, time: now };
 
+      processingRef.current = true;
       setProcessing(true);
       setErrorMessage('');
 
@@ -136,7 +182,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
           message: string;
         }>('/api/presensi/scan-gerbang', {
           method: 'POST',
-          body: JSON.stringify({ barcodeOrNisn: trimmed }),
+          body: JSON.stringify({ barcodeOrNisn: trimmed, mode: activeMode }),
         });
 
         const item: ScanResultItem = {
@@ -144,7 +190,13 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
           nisn: resp.siswa.NISN,
           nama: resp.siswa.Nama,
           kelas: resp.siswa.Kelas,
-          jam: resp.presensi.Jam_Masuk || '-',
+          jam: (activeMode === 'pulang' ? resp.presensi.Jam_Pulang : resp.presensi.Jam_Masuk) || '-',
+          jamMasuk: resp.presensi.Jam_Masuk,
+          jamPulang:
+            resp.presensi.Jam_Pulang && resp.presensi.Jam_Pulang !== '-'
+              ? resp.presensi.Jam_Pulang
+              : undefined,
+          mode: activeMode,
           status: resp.presensi.Status,
           waStatus: resp.waLog?.Status,
           alreadyRecorded: resp.alreadyRecorded,
@@ -161,13 +213,31 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
         playBeep('error');
         setErrorMessage(err instanceof Error ? err.message : 'Gagal memproses barcode siswa.');
       } finally {
+        processingRef.current = false;
         setProcessing(false);
       }
     },
-    [apiFetch, playBeep, processing]
+    [apiFetch, playBeep]
   );
 
-  // Initialize Camera Scanner
+  const processBarcodeRef = useRef(processBarcode);
+  useEffect(() => {
+    processBarcodeRef.current = processBarcode;
+  }, [processBarcode]);
+
+  // Initialize Camera Scanner cleanly (stable ref prevents restarting camera mid-scan or mode switch)
+  const stopCamera = useCallback(async () => {
+    try {
+      if (scannerRef.current && scannerRef.current.isScanning) {
+        await scannerRef.current.stop();
+      }
+    } catch {
+      // ignore
+    } finally {
+      setCameraActive(false);
+    }
+  }, []);
+
   const startCamera = useCallback(async () => {
     try {
       setErrorMessage('');
@@ -177,6 +247,11 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
 
       if (!scannerRef.current) {
         scannerRef.current = new Html5Qrcode(scannerId);
+      }
+
+      if (scannerRef.current.isScanning) {
+        setCameraActive(true);
+        return;
       }
 
       const cameras = await Html5Qrcode.getCameras();
@@ -202,7 +277,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
           aspectRatio: 1.0,
         },
         (decodedText) => {
-          void processBarcode(decodedText);
+          void processBarcodeRef.current(decodedText);
         },
         () => {
           // Frame scan error (normal during camera stream)
@@ -216,18 +291,6 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
           ? `Gagal mengakses kamera: ${err.message}`
           : 'Gagal membuka kamera perangkat.'
       );
-    }
-  }, [processBarcode]);
-
-  const stopCamera = useCallback(async () => {
-    try {
-      if (scannerRef.current && scannerRef.current.isScanning) {
-        await scannerRef.current.stop();
-      }
-    } catch {
-      // ignore
-    } finally {
-      setCameraActive(false);
     }
   }, []);
 
@@ -271,10 +334,10 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold text-[#FCD34D] backdrop-blur-xs">
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Petugas Presensi Gerbang Sekolah</span>
+              <span>Petugas Presensi Area Sekolah</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-              Scan Barcode / QR Siswa (Gerbang)
+              Scan Barcode / QR Siswa (Area Sekolah)
             </h2>
             <p className="text-xs text-blue-200">
               Petugas Berjaga: <strong className="text-white">{officerName}</strong> ({officerRole})
@@ -299,6 +362,42 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
               {soundEnabled ? <Volume2 className="h-5 w-5 text-emerald-300" /> : <VolumeX className="h-5 w-5 text-slate-300" />}
             </button>
           </div>
+        </div>
+
+        {/* Mode Selector for Officer (WKS / Walas / Guru) */}
+        <div className="mt-4 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3 relative z-10">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-blue-200">Mode Presensi:</span>
+            <div className="inline-flex rounded-xl bg-black/25 p-1">
+              <button
+                type="button"
+                onClick={() => setScanMode('masuk')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  scanMode === 'masuk'
+                    ? 'bg-[#D4AF37] text-[#11295B] shadow-sm'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                Absen Masuk (Pagi)
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanMode('pulang')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  scanMode === 'pulang'
+                    ? 'bg-[#D4AF37] text-[#11295B] shadow-sm'
+                    : 'text-white/80 hover:text-white'
+                }`}
+              >
+                Absen Pulang (Sore)
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-blue-200">
+            {scanMode === 'masuk'
+              ? 'Mencatat jam masuk di area sekolah & kirim WA Hadir/Terlambat'
+              : 'Mencatat jam kepulangan siswa & kirim WA Pulang'}
+          </p>
         </div>
       </div>
 
@@ -325,7 +424,15 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
                     {cameraActive ? 'Kamera Siap' : 'Kamera Mati'}
                   </span>
                 </span>
-                {!cameraActive && (
+                {cameraActive ? (
+                  <button
+                    type="button"
+                    onClick={() => void stopCamera()}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                  >
+                    Matikan
+                  </button>
+                ) : (
                   <button
                     type="button"
                     onClick={() => void startCamera()}
@@ -349,7 +456,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
             </div>
 
             <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
-              Arahkan kamera ke <strong>QR Code / Barcode Kartu Siswa</strong> atau layar HP siswa yang sudah tiba di depan gerbang.
+              Arahkan kamera ke <strong>QR Code / Barcode Kartu Siswa</strong> atau layar HP siswa yang sudah tiba di area sekolah.
             </p>
 
             {/* Manual NISN Fallback Input */}
@@ -415,7 +522,11 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
                     }`}
                   />
                   <span className="text-xs font-bold uppercase tracking-wider">
-                    {scanResult.alreadyRecorded ? 'Sudah Presensi Sebelumnya' : 'Presensi Berhasil Dicatat'}
+                    {scanResult.alreadyRecorded
+                      ? 'Sudah Presensi Sebelumnya'
+                      : scanResult.mode === 'pulang'
+                        ? 'Presensi Pulang Dicatat'
+                        : 'Presensi Masuk Dicatat'}
                   </span>
                 </div>
                 <span
@@ -439,7 +550,9 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
 
                 <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                   <div className="rounded-xl bg-white/60 dark:bg-black/20 p-2.5">
-                    <p className="text-[10px] opacity-75">Waktu Masuk</p>
+                    <p className="text-[10px] opacity-75">
+                      {scanResult.mode === 'pulang' ? 'Waktu Pulang' : 'Waktu Masuk'}
+                    </p>
                     <p className="text-base font-mono font-bold tabular-nums">
                       {scanResult.jam} WIB
                     </p>
@@ -454,7 +567,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
                 </div>
 
                 <p className="text-[11px] opacity-80 pt-1">
-                  Dicatat oleh Petugas Gerbang: <strong>{officerName}</strong> ({officerRole})
+                  Dicatat oleh Petugas Sekolah: <strong>{officerName}</strong> ({officerRole})
                 </p>
               </div>
             </div>
@@ -473,7 +586,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
           {/* Officer Session Stats */}
           <div className="grid grid-cols-3 gap-3">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 text-center">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Discan Sesi Ini</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Tercatat Hari Ini</p>
               <p className="text-2xl font-extrabold text-[#1E3A8A] dark:text-[#D4AF37] tabular-nums mt-0.5">
                 {sessionLogs.length}
               </p>
@@ -499,7 +612,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Riwayat Siswa yang Berhasil Discan Petugas ({sessionLogs.length})
+              Riwayat Siswa yang Discan Hari Ini ({sessionLogs.length})
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Presensi otomatis sinkron ke Spreadsheet &amp; terkirim ke WhatsApp Orang Tua
@@ -524,7 +637,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
                 <th className="px-3.5 py-2.5 font-semibold">NISN</th>
                 <th className="px-3.5 py-2.5 font-semibold">Nama Siswa</th>
                 <th className="px-3.5 py-2.5 font-semibold">Kelas</th>
-                <th className="px-3.5 py-2.5 font-semibold">Waktu Masuk</th>
+                <th className="px-3.5 py-2.5 font-semibold">Masuk / Pulang</th>
                 <th className="px-3.5 py-2.5 font-semibold">Status</th>
                 <th className="px-3.5 py-2.5 font-semibold">WhatsApp Ortu</th>
               </tr>
@@ -542,7 +655,8 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
                     {log.kelas}
                   </td>
                   <td className="px-3.5 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                    {log.jam} WIB
+                    {log.jamMasuk || log.jam} WIB
+                    {log.jamPulang ? ` / ${log.jamPulang} WIB` : ''}
                   </td>
                   <td className="px-3.5 py-2.5 whitespace-nowrap">
                     <span
@@ -567,7 +681,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = ({ onNaviga
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                     {sessionLogs.length === 0
-                      ? 'Belum ada siswa yang discan pada sesi ini. Mulai arahkan kamera ke barcode siswa.'
+                      ? 'Belum ada siswa yang discan hari ini. Mulai arahkan kamera ke barcode siswa.'
                       : 'Tidak ada data siswa yang cocok dengan kata kunci pencarian.'}
                   </td>
                 </tr>

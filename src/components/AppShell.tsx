@@ -85,10 +85,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'rekap-tingkat', label: 'Rekap Per Tingkat', icon: ClipboardList, roles: ['Kepsek'], group: 'main' },
   { id: 'izin-guru', label: 'Approve Izin Guru', icon: FileCheck2, roles: ['Kepsek'], permission: 'approve_izin_guru', group: 'main' },
 
-  // Scan Barcode Gerbang (Petugas: WKS, Walas, Guru_Mapel, Admin)
+  // Scan Barcode Area Sekolah (Petugas: WKS, Walas, Guru_Mapel, Admin)
   {
     id: 'scan-gerbang',
-    label: 'Scan Barcode Gerbang',
+    label: 'Scan Barcode Sekolah',
     icon: QrCode,
     roles: ['WKS', 'Walas', 'Guru_Mapel', 'Admin'],
     group: 'main',
@@ -142,7 +142,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     id: 'pengaturan-sheet',
-    label: 'Spreadsheet & Fonnte',
+    label: 'Database & Fonnte',
     icon: Database,
     roles: ['Admin'],
     group: 'settings',
@@ -279,7 +279,7 @@ export const AppShell: React.FC = () => {
 
   const logoSrc = settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO;
 
-  const handleTransferData = async (direction: 'ensureAndPush' | 'pull') => {
+  const handleTransferData = async (direction: 'push' | 'pull') => {
     try {
       const res = await triggerSync(direction);
       setTopSyncNotice(res.message);
@@ -585,7 +585,7 @@ export const AppShell: React.FC = () => {
                 <button
                   type="button"
                   disabled={syncBusy}
-                  onClick={() => void handleTransferData('ensureAndPush')}
+                  onClick={() => void handleTransferData('push')}
                   title="Kirim Data ke Database Spreadsheet"
                   aria-label="Kirim Data ke Database Spreadsheet"
                   className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#1E3A8A]/25 dark:border-[#D4AF37]/40 bg-[#1E3A8A] dark:bg-[#D4AF37] text-white dark:text-[#11295B] hover:opacity-95 disabled:opacity-50 transition"
@@ -605,8 +605,8 @@ export const AppShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Gerbang (Petugas Presensi)"
-                  aria-label="Scan Barcode Gerbang"
+                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
+                  aria-label="Scan Barcode Area Sekolah"
                   className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'scan-gerbang'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
@@ -681,8 +681,8 @@ export const AppShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Gerbang (Petugas Presensi)"
-                  aria-label="Scan Barcode Gerbang"
+                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
+                  aria-label="Scan Barcode Area Sekolah"
                   className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'scan-gerbang'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
@@ -742,8 +742,8 @@ export const AppShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Gerbang (Petugas Presensi)"
-                  aria-label="Scan Barcode Gerbang"
+                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
+                  aria-label="Scan Barcode Area Sekolah"
                   className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'scan-gerbang'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
@@ -818,8 +818,8 @@ export const AppShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Gerbang (Petugas Presensi)"
-                  aria-label="Scan Barcode Gerbang"
+                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
+                  aria-label="Scan Barcode Area Sekolah"
                   className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'scan-gerbang'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'

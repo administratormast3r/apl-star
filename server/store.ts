@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -15,7 +16,13 @@ import {
   type UserRole,
   type WhatsAppLog,
 } from '../src/types/star.ts';
-import { hashPassword } from './auth.ts';
+import { hashPassword, verifyPassword } from './auth.ts';
+
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbw3feN_nJIiU2vvfvtmSs4XLXvfPELhc6gDa84TW5Pn7pSRpsDxMOGURiZx4fXgvmbC/exec';
+export const DEFAULT_SPREADSHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
+export const DEFAULT_ADMIN_PASSCODE = '123456';
 
 export interface StarDatabase {
   Users: SheetUser[];
@@ -31,6 +38,10 @@ export interface StarDatabase {
 
 interface ServerSecretStore {
   fonnteToken: string;
+  jwtSecret?: string;
+  jwtMode?: 'custom' | 'default';
+  adminPasscodeHash?: string;
+  adminPasscodeMode?: 'default' | 'custom' | 'disabled';
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -63,31 +74,51 @@ const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Jam_Batas_Terlambat: '07:00',
   Jam_Pulang_Min: '15:00',
   Fonnte_Configured: Boolean(cleanEnvValue(process.env.FONNTE_TOKEN)),
-  Spreadsheet_URL: cleanEnvValue(process.env.SPREADSHEET_URL),
-  Apps_Script_URL: cleanEnvValue(process.env.APPS_SCRIPT_URL),
+  Admin_Passcode_Configured: true,
+  Admin_Passcode_Mode: cleanEnvValue(process.env.ADMIN_PASSCODE) ? 'env' : 'default',
+  Jwt_Configured: true,
+  Jwt_Mode: cleanEnvValue(process.env.JWT_SECRET) ? 'env' : 'default',
+  Spreadsheet_URL: cleanEnvValue(process.env.SPREADSHEET_URL) || DEFAULT_SPREADSHEET_URL,
+  Apps_Script_URL: cleanEnvValue(process.env.APPS_SCRIPT_URL) || DEFAULT_APPS_SCRIPT_URL,
   Logo_Sekolah_URL: '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg',
   Banner_Sekolah_URL: '/src/assets/images/school_banner_tarakanita_1796395716030.jpg',
   Nama_Kepsek: 'Dr. Yohanes Adi Wijaya, M.Pd.',
   NIP_Kepsek: '197504122001121003',
   Nama_WKS: 'Maria Magdalena Sari, S.Pd.',
   NIP_WKS: '198108202006042011',
-  Nama_Walas_Default: 'Ignatius Budi Santoso, S.Si.',
-  NIP_Walas_Default: '198703152010011008',
   TTD_Barcode_Aktif: true,
   Alamat_Sekolah: 'Jl. Pulo Raya IV No. 17, Kebayoran Baru, Jakarta Selatan',
   Auto_Sync_Interval_Min: 5,
   Last_Sync_At: '',
   Last_Sync_Status: 'Belum',
-  Last_Sync_Message: 'Belum tersinkron ke Google Spreadsheet',
+  Last_Sync_Message: 'Siap sinkron ke Google Spreadsheet default sekolah.',
   Role_Permissions: cloneDefaultPermissions(),
 };
+
+export const DEFAULT_SCHOOL_CLASSES: SheetKelas[] = [
+  { Nama_Kelas: 'X.A', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'X.B', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'X.C', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'X.D', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'X.E', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XI.A', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XI.B', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XI.C', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XI.D', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XI.E', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XII.A', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XII.B', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XII.C', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XII.D', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  { Nama_Kelas: 'XII.E', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+];
 
 function createEmptyDb(): StarDatabase {
   return {
     Users: [],
     Siswa: [],
     Guru: [],
-    Kelas: [],
+    Kelas: DEFAULT_SCHOOL_CLASSES.map((k) => ({ ...k })),
     Presensi: [],
     Izin: [],
     Setting_Sekolah: {
@@ -108,32 +139,98 @@ function ensureDataDir(): void {
   }
 }
 
+function dedupeByKey<T>(items: T[], getKey: (item: T) => string): T[] {
+  const map = new Map<string, T>();
+  for (const item of items) {
+    const k = getKey(item);
+    if (!k) continue;
+    map.set(k, item);
+  }
+  return Array.from(map.values());
+}
+
+function getGuruIdentityKey(g: { NIP?: string; Nama_Guru?: string }): string {
+  const nip = String(g.NIP || '').trim();
+  if (nip) return `NIP:${nip}`;
+  const nama = String(g.Nama_Guru || '').trim().toLowerCase();
+  return nama ? `NAMA:${nama}` : '';
+}
+
 export function getDb(): StarDatabase {
   if (dbCache) {
+    if (!dbCache.Setting_Sekolah.Spreadsheet_URL?.trim()) {
+      dbCache.Setting_Sekolah.Spreadsheet_URL = DEFAULT_SETTINGS.Spreadsheet_URL;
+    }
+    if (!dbCache.Setting_Sekolah.Apps_Script_URL?.trim()) {
+      dbCache.Setting_Sekolah.Apps_Script_URL = DEFAULT_SETTINGS.Apps_Script_URL;
+    }
     dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+    dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
+    dbCache.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
+    dbCache.Setting_Sekolah.Jwt_Configured = true;
+    dbCache.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
     return dbCache;
   }
   ensureDataDir();
+  let healedOnLoad = false;
   if (fs.existsSync(DB_FILE)) {
     try {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<StarDatabase>;
+      const parsedSettings = { ...(parsed.Setting_Sekolah || {}) } as Record<string, unknown>;
+      if ('Nama_Walas_Default' in parsedSettings || 'NIP_Walas_Default' in parsedSettings) {
+        delete parsedSettings.Nama_Walas_Default;
+        delete parsedSettings.NIP_Walas_Default;
+        healedOnLoad = true;
+      }
+
+      const rawUsers = Array.isArray(parsed.Users) ? parsed.Users : [];
+      const rawSiswa = Array.isArray(parsed.Siswa) ? parsed.Siswa : [];
+      const rawGuru = Array.isArray(parsed.Guru) ? parsed.Guru : [];
+      const rawKelas = Array.isArray(parsed.Kelas) ? parsed.Kelas : [];
+      const rawPresensi = Array.isArray(parsed.Presensi) ? parsed.Presensi : [];
+      const rawIzin = Array.isArray(parsed.Izin) ? parsed.Izin : [];
+      const rawPelanggaran = Array.isArray(parsed.Pelanggaran) ? parsed.Pelanggaran : [];
+
+      const dedupedUsers = dedupeByKey(rawUsers, (u) => String(u.Username || '').trim().toLowerCase());
+      const dedupedSiswa = dedupeByKey(rawSiswa, (s) => String(s.NISN || '').trim());
+      const dedupedGuru = dedupeByKey(rawGuru, getGuruIdentityKey);
+      const dedupedKelas = dedupeByKey(rawKelas, (k) => String(k.Nama_Kelas || '').trim().toLowerCase());
+      const dedupedPresensi = dedupeByKey(rawPresensi, (p) => String(p.ID || '').trim());
+      const dedupedIzin = dedupeByKey(rawIzin, (i) => String(i.ID || '').trim());
+      const dedupedPelanggaran = dedupeByKey(rawPelanggaran, (p) => String(p.ID || '').trim());
+
+      if (
+        dedupedUsers.length !== rawUsers.length ||
+        dedupedSiswa.length !== rawSiswa.length ||
+        dedupedGuru.length !== rawGuru.length ||
+        dedupedKelas.length !== rawKelas.length ||
+        dedupedPresensi.length !== rawPresensi.length ||
+        dedupedIzin.length !== rawIzin.length ||
+        dedupedPelanggaran.length !== rawPelanggaran.length
+      ) {
+        healedOnLoad = true;
+      }
+
+      const typedSettings = parsedSettings as Partial<SheetSettingSekolah>;
       dbCache = {
-        Users: Array.isArray(parsed.Users) ? parsed.Users : [],
-        Siswa: Array.isArray(parsed.Siswa) ? parsed.Siswa : [],
-        Guru: Array.isArray(parsed.Guru) ? parsed.Guru : [],
-        Kelas: Array.isArray(parsed.Kelas) ? parsed.Kelas : [],
-        Presensi: Array.isArray(parsed.Presensi) ? parsed.Presensi : [],
-        Izin: Array.isArray(parsed.Izin) ? parsed.Izin : [],
+        Users: dedupedUsers,
+        Siswa: dedupedSiswa,
+        Guru: dedupedGuru,
+        Kelas: dedupedKelas,
+        Presensi: dedupedPresensi,
+        Izin: dedupedIzin,
         Setting_Sekolah: {
           ...DEFAULT_SETTINGS,
-          ...(parsed.Setting_Sekolah || {}),
+          ...typedSettings,
+          Spreadsheet_URL: typedSettings.Spreadsheet_URL?.trim() || DEFAULT_SETTINGS.Spreadsheet_URL,
+          Apps_Script_URL: typedSettings.Apps_Script_URL?.trim() || DEFAULT_SETTINGS.Apps_Script_URL,
           Role_Permissions: {
             ...cloneDefaultPermissions(),
-            ...(parsed.Setting_Sekolah?.Role_Permissions || {}),
+            ...(typedSettings.Role_Permissions || {}),
           },
         },
-        Pelanggaran: Array.isArray(parsed.Pelanggaran) ? parsed.Pelanggaran : [],
+        Pelanggaran: dedupedPelanggaran,
         WhatsAppLogs: Array.isArray(parsed.WhatsAppLogs) ? parsed.WhatsAppLogs : [],
       };
       syncDerivedKelas(dbCache);
@@ -144,6 +241,13 @@ export function getDb(): StarDatabase {
     dbCache = createEmptyDb();
   }
   dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+  dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
+  dbCache.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
+  dbCache.Setting_Sekolah.Jwt_Configured = true;
+  dbCache.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
+  if (healedOnLoad) {
+    saveDb(dbCache);
+  }
   return dbCache;
 }
 
@@ -165,7 +269,7 @@ export function syncDerivedKelas(db: StarDatabase): void {
       const item: SheetKelas = {
         Nama_Kelas: namaKelas,
         Tingkat: inferTingkat(namaKelas),
-        Wali_Kelas_NIP: walas?.NIP || '',
+        Wali_Kelas_NIP: walas ? walas.NIP || walas.Nama_Guru : '',
         Kapasitas: 36,
       };
       db.Kelas.push(item);
@@ -177,17 +281,18 @@ export function syncDerivedKelas(db: StarDatabase): void {
     if (!namaKelas) continue;
     const key = namaKelas.toLowerCase();
     const existing = existingMap.get(key);
+    const walasRef = g.NIP || g.Nama_Guru;
     if (!existing) {
       const item: SheetKelas = {
         Nama_Kelas: namaKelas,
         Tingkat: inferTingkat(namaKelas),
-        Wali_Kelas_NIP: g.NIP,
+        Wali_Kelas_NIP: walasRef,
         Kapasitas: 36,
       };
       db.Kelas.push(item);
       existingMap.set(key, item);
-    } else if (!existing.Wali_Kelas_NIP) {
-      existing.Wali_Kelas_NIP = g.NIP;
+    } else if (!existing.Wali_Kelas_NIP && walasRef) {
+      existing.Wali_Kelas_NIP = walasRef;
     }
   }
 }
@@ -195,45 +300,187 @@ export function syncDerivedKelas(db: StarDatabase): void {
 export function saveDb(nextDb?: StarDatabase): void {
   ensureDataDir();
   const target = nextDb || getDb();
+  if (!target.Setting_Sekolah.Spreadsheet_URL?.trim()) {
+    target.Setting_Sekolah.Spreadsheet_URL = DEFAULT_SETTINGS.Spreadsheet_URL;
+  }
+  if (!target.Setting_Sekolah.Apps_Script_URL?.trim()) {
+    target.Setting_Sekolah.Apps_Script_URL = DEFAULT_SETTINGS.Apps_Script_URL;
+  }
   target.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+  target.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
+  target.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
+  target.Setting_Sekolah.Jwt_Configured = true;
+  target.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
   dbCache = target;
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(target, null, 2), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
 }
 
-export function getFonnteToken(): string {
-  const envToken = cleanEnvValue(process.env.FONNTE_TOKEN);
-  if (envToken) {
-    return envToken;
-  }
-  if (secretCache) {
-    return secretCache.fonnteToken;
-  }
+function readSecrets(): ServerSecretStore {
+  if (secretCache) return secretCache;
   ensureDataDir();
   if (fs.existsSync(SECRET_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(SECRET_FILE, 'utf-8')) as Partial<ServerSecretStore>;
-      secretCache = { fonnteToken: typeof parsed.fonnteToken === 'string' ? parsed.fonnteToken : '' };
-      return secretCache.fonnteToken;
+      secretCache = {
+        fonnteToken: typeof parsed.fonnteToken === 'string' ? parsed.fonnteToken : '',
+        jwtSecret: typeof parsed.jwtSecret === 'string' ? parsed.jwtSecret : undefined,
+        jwtMode: parsed.jwtMode === 'custom' ? 'custom' : parsed.jwtMode === 'default' ? 'default' : undefined,
+        adminPasscodeHash: typeof parsed.adminPasscodeHash === 'string' ? parsed.adminPasscodeHash : undefined,
+        adminPasscodeMode:
+          parsed.adminPasscodeMode === 'default' ||
+          parsed.adminPasscodeMode === 'custom' ||
+          parsed.adminPasscodeMode === 'disabled'
+            ? parsed.adminPasscodeMode
+            : undefined,
+      };
+      return secretCache;
     } catch {
       secretCache = { fonnteToken: '' };
     }
   } else {
     secretCache = { fonnteToken: '' };
   }
-  return secretCache.fonnteToken;
+  return secretCache;
 }
 
-export function setFonnteToken(token: string): void {
+function writeSecrets(next: ServerSecretStore): void {
   ensureDataDir();
-  secretCache = { fonnteToken: token.trim() };
+  secretCache = next;
   const tmpFile = `${SECRET_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(secretCache, null, 2), 'utf-8');
   fs.renameSync(tmpFile, SECRET_FILE);
+}
+
+export function getFonnteToken(): string {
+  const secrets = readSecrets();
+  if (secrets.fonnteToken) {
+    return secrets.fonnteToken;
+  }
+  return cleanEnvValue(process.env.FONNTE_TOKEN);
+}
+
+export function setFonnteToken(token: string): void {
+  const secrets = readSecrets();
+  writeSecrets({ ...secrets, fonnteToken: token.trim() });
   const db = getDb();
   db.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
   saveDb(db);
+}
+
+export function getJwtSecretMode(): 'env' | 'custom' | 'default' {
+  const secrets = readSecrets();
+  if (secrets.jwtMode === 'custom' && secrets.jwtSecret) return 'custom';
+  if (cleanEnvValue(process.env.JWT_SECRET)) return 'env';
+  return 'default';
+}
+
+export function getJwtSecret(): string {
+  const secrets = readSecrets();
+  if (secrets.jwtMode === 'custom' && secrets.jwtSecret) {
+    return secrets.jwtSecret;
+  }
+  const envJwt = cleanEnvValue(process.env.JWT_SECRET);
+  if (envJwt) {
+    return envJwt;
+  }
+  if (secrets.jwtSecret) {
+    return secrets.jwtSecret;
+  }
+  const generatedDefault = crypto.randomBytes(32).toString('hex');
+  writeSecrets({ ...secrets, jwtSecret: generatedDefault, jwtMode: 'default' });
+  return generatedDefault;
+}
+
+export function setJwtSecret(customSecret: string): void {
+  const secrets = readSecrets();
+  const trimmed = customSecret.trim();
+  if (!trimmed) {
+    const generatedDefault = crypto.randomBytes(32).toString('hex');
+    writeSecrets({ ...secrets, jwtSecret: generatedDefault, jwtMode: 'default' });
+  } else {
+    writeSecrets({ ...secrets, jwtSecret: trimmed, jwtMode: 'custom' });
+  }
+  if (dbCache) {
+    dbCache.Setting_Sekolah.Jwt_Configured = true;
+    dbCache.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
+  }
+}
+
+function ensureDefaultAdminPasscode(): ServerSecretStore {
+  const secrets = readSecrets();
+  if (cleanEnvValue(process.env.ADMIN_PASSCODE)) return secrets;
+  if (secrets.adminPasscodeMode !== 'disabled' && !secrets.adminPasscodeHash) {
+    const next: ServerSecretStore = {
+      ...secrets,
+      adminPasscodeHash: hashPassword(DEFAULT_ADMIN_PASSCODE),
+      adminPasscodeMode: 'default',
+    };
+    writeSecrets(next);
+    return next;
+  }
+  return secrets;
+}
+
+export function getAdminPasscodeMode(): 'env' | 'default' | 'custom' | 'disabled' {
+  if (cleanEnvValue(process.env.ADMIN_PASSCODE)) return 'env';
+  const secrets = ensureDefaultAdminPasscode();
+  if (secrets.adminPasscodeMode) return secrets.adminPasscodeMode;
+  return secrets.adminPasscodeHash ? 'custom' : 'disabled';
+}
+
+export function hasAdminPasscode(): boolean {
+  if (cleanEnvValue(process.env.ADMIN_PASSCODE)) return true;
+  const secrets = ensureDefaultAdminPasscode();
+  return secrets.adminPasscodeMode !== 'disabled' && Boolean(secrets.adminPasscodeHash);
+}
+
+export function setAdminPasscode(passcode: string): void {
+  const secrets = readSecrets();
+  const trimmed = passcode.trim();
+  if (!trimmed) {
+    const next: ServerSecretStore = { ...secrets, adminPasscodeMode: 'disabled' };
+    delete next.adminPasscodeHash;
+    writeSecrets(next);
+  } else {
+    writeSecrets({
+      ...secrets,
+      adminPasscodeHash: hashPassword(trimmed),
+      adminPasscodeMode: trimmed === DEFAULT_ADMIN_PASSCODE ? 'default' : 'custom',
+    });
+  }
+  if (dbCache) {
+    dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
+    dbCache.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
+    saveDb(dbCache);
+  }
+}
+
+export function resetAdminPasscodeDefault(): void {
+  setAdminPasscode(DEFAULT_ADMIN_PASSCODE);
+}
+
+export function verifyAdminPasscode(candidate: string): boolean {
+  if (!candidate) return false;
+  const secrets = ensureDefaultAdminPasscode();
+  if (
+    secrets.adminPasscodeMode !== 'disabled' &&
+    secrets.adminPasscodeHash &&
+    verifyPassword(candidate, secrets.adminPasscodeHash)
+  ) {
+    return true;
+  }
+  const envPass = cleanEnvValue(process.env.ADMIN_PASSCODE);
+  return Boolean(envPass && candidate === envPass);
+}
+
+export function getSettingSekolahForSheetsSync(): SheetSettingSekolah & { JWT_Secret: string } {
+  const db = getDb();
+  return {
+    ...db.Setting_Sekolah,
+    JWT_Secret: getJwtSecret(),
+  };
 }
 
 export function toPublicUser(user: SheetUser): PublicUser {
@@ -243,118 +490,203 @@ export function toPublicUser(user: SheetUser): PublicUser {
 
 export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>): {
   importedCounts: Record<string, number>;
+  sheetHasJwtSecret: boolean;
 } {
   const db = getDb();
   const importedCounts: Record<string, number> = {};
+  let sheetHasJwtSecret = false;
+
+  const rawUserList = [
+    ...(Array.isArray(sheetsData.Users) ? sheetsData.Users : []),
+    ...(Array.isArray(sheetsData.Users_Siswa) ? sheetsData.Users_Siswa : []),
+    ...(Array.isArray(sheetsData.Users_Guru) ? sheetsData.Users_Guru : []),
+  ];
+
+  if (rawUserList.length > 0) {
+    const validRoles = new Set<UserRole>(['Admin', 'Kepsek', 'WKS', 'Walas', 'Siswa', 'Ortu', 'Guru_Mapel']);
+    const existingUsersByUsername = new Map(
+      db.Users.map((u) => [u.Username.toLowerCase(), u])
+    );
+    const hydratedUsers: SheetUser[] = [];
+    for (const raw of rawUserList) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const username = String(r.Username || '').trim();
+      const role = String(r.Role || '').trim() as UserRole;
+      if (!username || !validRoles.has(role)) continue;
+      const prev = existingUsersByUsername.get(username.toLowerCase());
+      const rawHash = typeof r.Password_Hash === 'string' ? r.Password_Hash.trim() : '';
+      let passwordHash = '';
+      if (rawHash.includes(':') && rawHash.length > 24) {
+        passwordHash = rawHash;
+      } else if (rawHash.length >= 6) {
+        passwordHash = hashPassword(rawHash);
+      } else if (prev?.Password_Hash) {
+        passwordHash = prev.Password_Hash;
+      } else {
+        continue;
+      }
+      hydratedUsers.push({
+        Username: username,
+        Password_Hash: passwordHash,
+        Role: role,
+        NISN_NIP_Terkait: String(r.NISN_NIP_Terkait || '').trim(),
+        No_HP: String(r.No_HP || '').trim(),
+        Nama_Lengkap: String(r.Nama_Lengkap || username).trim(),
+      });
+    }
+    if (!hydratedUsers.some((u) => u.Role === 'Admin')) {
+      for (const prevAdmin of db.Users.filter((u) => u.Role === 'Admin')) {
+        hydratedUsers.unshift(prevAdmin);
+      }
+    }
+    if (hydratedUsers.length > 0) {
+      db.Users = dedupeByKey(hydratedUsers, (u) => u.Username.toLowerCase());
+      importedCounts.Users = db.Users.length;
+    }
+  }
 
   if (Array.isArray(sheetsData.Siswa) && sheetsData.Siswa.length > 0) {
-    db.Siswa = sheetsData.Siswa.map((raw) => {
-      const r = raw as Record<string, unknown>;
-      const nisn = String(r.NISN || '').trim();
-      return {
-        NISN: nisn,
-        Nama: String(r.Nama || '').trim(),
-        Kelas: String(r.Kelas || '').trim(),
-        No_HP_Ortu: String(r.No_HP_Ortu || '').trim(),
-        NISN_Ortu_Login: String(r.NISN_Ortu_Login || nisn).trim(),
-        Foto_Wajah_URL: String(r.Foto_Wajah_URL || ''),
-        Face_Descriptor_JSON: String(r.Face_Descriptor_JSON || ''),
-        QR_Code_Data: String(r.QR_Code_Data || `STAR:${nisn}`),
-      };
-    }).filter((s) => s.NISN);
+    db.Siswa = dedupeByKey(
+      sheetsData.Siswa.map((raw) => {
+        const r = raw as Record<string, unknown>;
+        const nisn = String(r.NISN || '').trim();
+        return {
+          NISN: nisn,
+          Nama: String(r.Nama || '').trim(),
+          Kelas: String(r.Kelas || '').trim(),
+          No_HP_Ortu: String(r.No_HP_Ortu || '').trim(),
+          NISN_Ortu_Login: String(r.NISN_Ortu_Login || nisn).trim(),
+          Foto_Wajah_URL: String(r.Foto_Wajah_URL || ''),
+          Face_Descriptor_JSON: String(r.Face_Descriptor_JSON || ''),
+          QR_Code_Data: String(r.QR_Code_Data || `STAR:${nisn}`),
+        };
+      }).filter((s) => s.NISN),
+      (s) => s.NISN
+    );
     importedCounts.Siswa = db.Siswa.length;
   }
 
   if (Array.isArray(sheetsData.Guru) && sheetsData.Guru.length > 0) {
-    db.Guru = sheetsData.Guru.map((raw) => {
-      const r = raw as Record<string, unknown>;
-      return {
-        NIP: String(r.NIP || '').trim(),
-        Nama_Guru: String(r.Nama_Guru || '').trim(),
-        Role_Guru: (String(r.Role_Guru || 'Mapel') as SheetGuru['Role_Guru']),
-        Kelas_Wali: String(r.Kelas_Wali || '').trim(),
-        Mata_Pelajaran: String(r.Mata_Pelajaran || '').trim(),
-        No_HP_Guru: String(r.No_HP_Guru || '').trim(),
-      };
-    }).filter((g) => g.NIP);
+    db.Guru = dedupeByKey(
+      sheetsData.Guru.map((raw) => {
+        const r = raw as Record<string, unknown>;
+        return {
+          NIP: String(r.NIP || '').trim(),
+          Nama_Guru: String(r.Nama_Guru || '').trim(),
+          Role_Guru: (String(r.Role_Guru || 'Mapel') as SheetGuru['Role_Guru']),
+          Kelas_Wali: String(r.Kelas_Wali || '').trim(),
+          Mata_Pelajaran: String(r.Mata_Pelajaran || '').trim(),
+          No_HP_Guru: String(r.No_HP_Guru || '').trim(),
+        };
+      }).filter((g) => g.Nama_Guru || g.NIP),
+      getGuruIdentityKey
+    );
     importedCounts.Guru = db.Guru.length;
   }
 
   if (Array.isArray(sheetsData.Kelas) && sheetsData.Kelas.length > 0) {
-    db.Kelas = sheetsData.Kelas.map((raw) => {
-      const r = raw as Record<string, unknown>;
-      return {
-        Nama_Kelas: String(r.Nama_Kelas || '').trim(),
-        Tingkat: String(r.Tingkat || 'X').trim(),
-        Wali_Kelas_NIP: String(r.Wali_Kelas_NIP || '').trim(),
-        Kapasitas: Number(r.Kapasitas) || 36,
-      };
-    }).filter((k) => k.Nama_Kelas);
+    db.Kelas = dedupeByKey(
+      sheetsData.Kelas.map((raw) => {
+        const r = raw as Record<string, unknown>;
+        return {
+          Nama_Kelas: String(r.Nama_Kelas || '').trim(),
+          Tingkat: String(r.Tingkat || 'X').trim(),
+          Wali_Kelas_NIP: String(r.Wali_Kelas_NIP || '').trim(),
+          Kapasitas: Number(r.Kapasitas) || 36,
+        };
+      }).filter((k) => k.Nama_Kelas),
+      (k) => k.Nama_Kelas.toLowerCase()
+    );
     importedCounts.Kelas = db.Kelas.length;
   }
 
   if (Array.isArray(sheetsData.Presensi) && sheetsData.Presensi.length > 0) {
-    db.Presensi = sheetsData.Presensi.map((raw, idx) => {
-      const r = raw as Record<string, unknown>;
-      return {
-        ID: String(r.ID || `PRS-PULL-${idx}`),
-        Tanggal: String(r.Tanggal || '').slice(0, 10),
-        NISN: String(r.NISN || '').trim(),
-        Nama: String(r.Nama || '').trim(),
-        Kelas: String(r.Kelas || '').trim(),
-        Jam_Masuk: String(r.Jam_Masuk || '-'),
-        Jam_Pulang: String(r.Jam_Pulang || ''),
-        Status: (String(r.Status || 'Hadir') as SheetPresensi['Status']),
-        Foto_Bukti_URL: String(r.Foto_Bukti_URL || ''),
-        Latitude: Number(r.Latitude) || db.Setting_Sekolah.Latitude_Sekolah,
-        Longitude: Number(r.Longitude) || db.Setting_Sekolah.Longitude_Sekolah,
-        Jarak_Meter: Number(r.Jarak_Meter) || 0,
-        Metode: String(r.Metode || 'Google Sheets'),
-      };
-    }).filter((p) => p.NISN && p.Tanggal);
+    db.Presensi = dedupeByKey(
+      sheetsData.Presensi.map((raw, idx) => {
+        const r = raw as Record<string, unknown>;
+        return {
+          ID: String(r.ID || `PRS-PULL-${idx}`),
+          Tanggal: String(r.Tanggal || '').slice(0, 10),
+          NISN: String(r.NISN || '').trim(),
+          Nama: String(r.Nama || '').trim(),
+          Kelas: String(r.Kelas || '').trim(),
+          Jam_Masuk: String(r.Jam_Masuk || '-'),
+          Jam_Pulang: String(r.Jam_Pulang || ''),
+          Status: (String(r.Status || 'Hadir') as SheetPresensi['Status']),
+          Foto_Bukti_URL: String(r.Foto_Bukti_URL || ''),
+          Latitude: Number(r.Latitude) || db.Setting_Sekolah.Latitude_Sekolah,
+          Longitude: Number(r.Longitude) || db.Setting_Sekolah.Longitude_Sekolah,
+          Jarak_Meter: Number(r.Jarak_Meter) || 0,
+          Metode: String(r.Metode || 'Google Sheets'),
+        };
+      }).filter((p) => p.NISN && p.Tanggal),
+      (p) => p.ID
+    );
     importedCounts.Presensi = db.Presensi.length;
   }
 
   if (Array.isArray(sheetsData.Izin) && sheetsData.Izin.length > 0) {
-    db.Izin = sheetsData.Izin.map((raw, idx) => {
-      const r = raw as Record<string, unknown>;
-      return {
-        ID: String(r.ID || `IZN-PULL-${idx}`),
-        Tanggal: String(r.Tanggal || '').slice(0, 10),
-        NISN: String(r.NISN || '').trim(),
-        Nama: String(r.Nama || '').trim(),
-        Kelas: String(r.Kelas || '').trim(),
-        Jenis: r.Jenis === 'Sakit' ? 'Sakit' : 'Izin',
-        Alasan: String(r.Alasan || ''),
-        Bukti_Foto_URL: String(r.Bukti_Foto_URL || ''),
-        Status_Approve: (String(r.Status_Approve || 'Pending') as SheetIzin['Status_Approve']),
-        Diapprove_Oleh: String(r.Diapprove_Oleh || ''),
-        Durasi_Hari: Number(r.Durasi_Hari) || 1,
-      };
-    });
+    db.Izin = dedupeByKey(
+      sheetsData.Izin.map((raw, idx) => {
+        const r = raw as Record<string, unknown>;
+        return {
+          ID: String(r.ID || `IZN-PULL-${idx}`),
+          Tanggal: String(r.Tanggal || '').slice(0, 10),
+          NISN: String(r.NISN || '').trim(),
+          Nama: String(r.Nama || '').trim(),
+          Kelas: String(r.Kelas || '').trim(),
+          Jenis: r.Jenis === 'Sakit' ? 'Sakit' : 'Izin',
+          Alasan: String(r.Alasan || ''),
+          Bukti_Foto_URL: String(r.Bukti_Foto_URL || ''),
+          Status_Approve: (String(r.Status_Approve || 'Pending') as SheetIzin['Status_Approve']),
+          Diapprove_Oleh: String(r.Diapprove_Oleh || ''),
+          Durasi_Hari: Number(r.Durasi_Hari) || 1,
+        };
+      }),
+      (i) => i.ID
+    );
     importedCounts.Izin = db.Izin.length;
   }
 
   if (Array.isArray(sheetsData.Pelanggaran) && sheetsData.Pelanggaran.length > 0) {
-    db.Pelanggaran = sheetsData.Pelanggaran.map((raw, idx) => {
-      const r = raw as Record<string, unknown>;
-      return {
-        ID: String(r.ID || `PLG-PULL-${idx}`),
-        Tanggal: String(r.Tanggal || '').slice(0, 10),
-        NISN: String(r.NISN || '').trim(),
-        Nama: String(r.Nama || '').trim(),
-        Kelas: String(r.Kelas || '').trim(),
-        Jenis_Pelanggaran: r.Jenis_Pelanggaran === 'Alpa' ? 'Alpa' : 'Terlambat',
-        Keterangan: String(r.Keterangan || ''),
-        Tindak_Lanjut: String(r.Tindak_Lanjut || ''),
-      };
-    });
+    db.Pelanggaran = dedupeByKey(
+      sheetsData.Pelanggaran.map((raw, idx) => {
+        const r = raw as Record<string, unknown>;
+        return {
+          ID: String(r.ID || `PLG-PULL-${idx}`),
+          Tanggal: String(r.Tanggal || '').slice(0, 10),
+          NISN: String(r.NISN || '').trim(),
+          Nama: String(r.Nama || '').trim(),
+          Kelas: String(r.Kelas || '').trim(),
+          Jenis_Pelanggaran: r.Jenis_Pelanggaran === 'Alpa' ? 'Alpa' : 'Terlambat',
+          Keterangan: String(r.Keterangan || ''),
+          Tindak_Lanjut: String(r.Tindak_Lanjut || ''),
+        };
+      }),
+      (p) => p.ID
+    );
     importedCounts.Pelanggaran = db.Pelanggaran.length;
+  }
+
+  if (Array.isArray(sheetsData.Setting_Sekolah) && sheetsData.Setting_Sekolah.length > 0) {
+    const rawSetting = sheetsData.Setting_Sekolah[0];
+    if (rawSetting && typeof rawSetting === 'object') {
+      const r = rawSetting as Record<string, unknown>;
+      const sheetJwt = typeof r.JWT_Secret === 'string' ? r.JWT_Secret.trim() : '';
+      if (sheetJwt.length >= 16) {
+        sheetHasJwtSecret = true;
+        const secrets = readSecrets();
+        if (!cleanEnvValue(process.env.JWT_SECRET) && secrets.jwtMode !== 'custom' && secrets.jwtSecret !== sheetJwt) {
+          writeSecrets({ ...secrets, jwtSecret: sheetJwt, jwtMode: 'default' });
+        }
+      }
+    }
   }
 
   syncDerivedKelas(db);
   saveDb(db);
-  return { importedCounts };
+  return { importedCounts, sheetHasJwtSecret };
 }
 
 export function restoreDatabaseFromBackup(payload: {
@@ -452,17 +784,12 @@ export function restoreDatabaseFromBackup(payload: {
     if (typeof s.Jam_Pulang_Min === 'string' && s.Jam_Pulang_Min.trim()) {
       nextSettings.Jam_Pulang_Min = s.Jam_Pulang_Min.trim();
     }
-    if (typeof s.Spreadsheet_URL === 'string' && s.Spreadsheet_URL.startsWith('https://docs.google.com/')) {
-      nextSettings.Spreadsheet_URL = s.Spreadsheet_URL.trim();
-    }
+    nextSettings.Spreadsheet_URL = dbAfter.Setting_Sekolah.Spreadsheet_URL || DEFAULT_SPREADSHEET_URL;
+    nextSettings.Apps_Script_URL = dbAfter.Setting_Sekolah.Apps_Script_URL || DEFAULT_APPS_SCRIPT_URL;
     if (typeof s.Nama_Kepsek === 'string' && s.Nama_Kepsek.trim()) nextSettings.Nama_Kepsek = s.Nama_Kepsek.trim();
     if (typeof s.NIP_Kepsek === 'string') nextSettings.NIP_Kepsek = s.NIP_Kepsek.trim();
     if (typeof s.Nama_WKS === 'string' && s.Nama_WKS.trim()) nextSettings.Nama_WKS = s.Nama_WKS.trim();
     if (typeof s.NIP_WKS === 'string') nextSettings.NIP_WKS = s.NIP_WKS.trim();
-    if (typeof s.Nama_Walas_Default === 'string' && s.Nama_Walas_Default.trim()) {
-      nextSettings.Nama_Walas_Default = s.Nama_Walas_Default.trim();
-    }
-    if (typeof s.NIP_Walas_Default === 'string') nextSettings.NIP_Walas_Default = s.NIP_Walas_Default.trim();
     if (typeof s.TTD_Barcode_Aktif === 'boolean') nextSettings.TTD_Barcode_Aktif = s.TTD_Barcode_Aktif;
     if (Number.isFinite(Number(s.Auto_Sync_Interval_Min)) && Number(s.Auto_Sync_Interval_Min) >= 0) {
       nextSettings.Auto_Sync_Interval_Min = Number(s.Auto_Sync_Interval_Min);
@@ -804,7 +1131,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Tanggal: isoDateDaysAgo(0),
       NISN: '0071234504',
       Nama: 'Angela Felicia Hartono',
-      Kelas: 'XII-IPA-1',
+      Kelas: 'XII.D',
       Jenis: 'Sakit',
       Alasan: 'Demam tinggi dan surat keterangan dokter terlampir.',
       Bukti_Foto_URL: '',
@@ -818,7 +1145,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Tanggal: isoDateDaysAgo(0),
       NISN: '0082234506',
       Nama: 'Veronika Michelle Tan',
-      Kelas: 'XI-IPS-1',
+      Kelas: 'XI.A',
       Jenis: 'Izin',
       Alasan: 'Mengikuti lomba olimpiade ekonomi tingkat provinsi selama 4 hari.',
       Bukti_Foto_URL: '',
@@ -832,7 +1159,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Tanggal: isoDateDaysAgo(0),
       NISN: '198703152010011008',
       Nama: 'Ignatius Budi Santoso, S.Si.',
-      Kelas: 'XII-IPA-1',
+      Kelas: 'XII.A',
       Jenis: 'Izin',
       Alasan: 'Pelatihan Kurikulum Nasional Dinas Pendidikan.',
       Bukti_Foto_URL: '',
@@ -846,7 +1173,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Tanggal: isoDateDaysAgo(1),
       NISN: '0071234501',
       Nama: 'Clara Anastasia Putri',
-      Kelas: 'XII-IPA-1',
+      Kelas: 'XII.A',
       Jenis: 'Izin',
       Alasan: 'Kegiatan lomba paduan suara sekolah tingkat wilayah.',
       Bukti_Foto_URL: '',
@@ -870,7 +1197,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Tanggal: isoDateDaysAgo(0),
       NISN: '0071234502',
       Nama: 'Gabriel Rafael Pratama',
-      Kelas: 'XII-IPA-1',
+      Kelas: 'XII.B',
       Jenis_Pelanggaran: 'Terlambat',
       Keterangan: 'Terlambat 3 hari berturut-turut melewati pukul 07:00 WIB.',
       Tindak_Lanjut: 'Perlu Teguran WA Orang Tua',
@@ -880,7 +1207,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Tanggal: isoDateDaysAgo(0),
       NISN: '0071234505',
       Nama: 'Dionisius Arga Nugroho',
-      Kelas: 'XII-IPA-1',
+      Kelas: 'XII.E',
       Jenis_Pelanggaran: 'Alpa',
       Keterangan: 'Tidak hadir tanpa keterangan 4 kali dalam minggu berjalan.',
       Tindak_Lanjut: 'Surat Panggilan Orang Tua',
@@ -954,16 +1281,19 @@ export function resetSchoolDataKeepUsers(): { preservedUsers: number; settings: 
     Users: preservedUsers,
     Siswa: [],
     Guru: [],
-    Kelas: [],
+    Kelas: DEFAULT_SCHOOL_CLASSES.map((k) => ({ ...k })),
     Presensi: [],
     Izin: [],
     Pelanggaran: [],
     WhatsAppLogs: [],
     Setting_Sekolah: {
       ...DEFAULT_SETTINGS,
-      Spreadsheet_URL: current.Setting_Sekolah.Spreadsheet_URL || '',
-      Apps_Script_URL: current.Setting_Sekolah.Apps_Script_URL || '',
+      Spreadsheet_URL: current.Setting_Sekolah.Spreadsheet_URL || DEFAULT_SPREADSHEET_URL,
+      Apps_Script_URL: current.Setting_Sekolah.Apps_Script_URL || DEFAULT_APPS_SCRIPT_URL,
       Fonnte_Configured: Boolean(getFonnteToken()),
+      Admin_Passcode_Configured: hasAdminPasscode(),
+      Jwt_Configured: true,
+      Jwt_Mode: getJwtSecretMode(),
       Last_Sync_At: '',
       Last_Sync_Status: 'Belum',
       Last_Sync_Message: 'Data sekolah telah direset ke 0 / Default (akun pengguna dipertahankan).',

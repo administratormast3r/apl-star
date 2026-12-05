@@ -91,7 +91,7 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   }, [siswa]);
 
   const today = new Date().toISOString().slice(0, 10);
-  const todayRecord = presensiList.find((p) => p.Tanggal === today) || null;
+  const todayRecord = presensiList.find((p) => p.Tanggal === today && !p.Mata_Pelajaran) || null;
   const hadirTotal = presensiList.filter((p) => p.Status === 'Hadir' || p.Status === 'Terlambat').length;
   const attendancePct =
     presensiList.length > 0 ? Math.round((hadirTotal / presensiList.length) * 100) : 100;
@@ -198,7 +198,11 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
             >
               <p className="text-xs font-semibold text-blue-100">Status Hari Ini</p>
               <p className="mt-1.5 text-xl font-extrabold">
-                {todayRecord ? `${todayRecord.Status} (${todayRecord.Jam_Masuk})` : 'Belum Absen'}
+                {todayRecord
+                  ? todayRecord.Jam_Masuk && todayRecord.Jam_Masuk !== '-'
+                    ? `${todayRecord.Status} (${todayRecord.Jam_Masuk})`
+                    : todayRecord.Status
+                  : 'Belum Absen'}
               </p>
               <p className="mt-1 text-[11px] text-blue-100">Lihat Riwayat &rarr;</p>
             </button>
@@ -246,7 +250,9 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
             userName={user?.Nama_Lengkap || 'Orang Tua'}
             quickStatText={
               todayRecord
-                ? `${todayRecord.Status} (${todayRecord.Jam_Masuk})`
+                ? todayRecord.Jam_Masuk && todayRecord.Jam_Masuk !== '-'
+                  ? `${todayRecord.Status} (${todayRecord.Jam_Masuk})`
+                  : todayRecord.Status
                 : 'Belum Presensi Hari Ini'
             }
           />
@@ -403,8 +409,8 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredRiwayat.map((p) => (
-                    <tr key={p.ID} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                  filteredRiwayat.map((p, idx) => (
+                    <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                       <td className="px-4 py-3 font-mono tabular-nums">{p.Jam_Masuk}</td>
                       <td className="px-4 py-3 font-mono tabular-nums">{p.Jam_Pulang || '-'}</td>
@@ -490,8 +496,8 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
           </form>
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-            {izinList.map((i) => (
-              <div key={i.ID} className="flex items-center justify-between px-5 py-3.5 text-xs">
+            {izinList.map((i, idx) => (
+              <div key={`${i.ID}-${idx}`} className="flex items-center justify-between px-5 py-3.5 text-xs">
                 <div>
                   <p className="font-bold text-slate-900 dark:text-white">
                     {i.Jenis} ({i.Durasi_Hari} hari) · {i.Tanggal}
@@ -552,8 +558,8 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
               Riwayat Notifikasi WhatsApp Fonnte
             </h3>
           </div>
-          {waLogs.map((l) => (
-            <div key={l.ID} className="px-5 py-4 text-xs space-y-1">
+          {waLogs.map((l, idx) => (
+            <div key={`${l.ID}-${idx}`} className="px-5 py-4 text-xs space-y-1">
               <div className="flex justify-between">
                 <span className="font-bold text-slate-900 dark:text-white">{l.Jenis}</span>
                 <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">

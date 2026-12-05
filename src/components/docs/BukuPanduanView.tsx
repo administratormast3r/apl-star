@@ -77,7 +77,7 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
   Admin: [
     { id: 'navigasi', label: '1. Login, Navigasi & Profil', icon: Smartphone },
     { id: 'master', label: '2. Siswa, Guru & Kelas (Bulk)', icon: Layers },
-    { id: 'absen', label: '3. Absen 3 Langkah & Edit', icon: ScanFace },
+    { id: 'absen', label: '3. Presensi Area Sekolah & Edit', icon: ScanFace },
     { id: 'laporan', label: '4. Laporan & 3 TTD Barcode', icon: FileBarChart2 },
     { id: 'roles', label: '5. 7 Peran & Backup/Restore', icon: ShieldCheck },
     { id: 'database', label: '6. Pengaturan, s.id & Spreadsheet', icon: Database },
@@ -109,7 +109,7 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
   ],
   Siswa: [
     { id: 'navigasi', label: '1. Login, Profil & Reset Sandi', icon: Smartphone },
-    { id: 'absen', label: '2. Presensi 3 Langkah / Wajah', icon: ScanFace },
+    { id: 'absen', label: '2. Presensi Area Sekolah & Barcode', icon: ScanFace },
     { id: 'siswa_riwayat', label: '3. Riwayat Kehadiran & Kartu QR', icon: CalendarCheck },
     { id: 'siswa_izin', label: '4. Ajukan Izin/Sakit & Laporan', icon: FileBarChart2 },
   ],
@@ -138,7 +138,7 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
   },
   {
     name: 'Setting_Sekolah',
-    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | Nama_Walas_Default | NIP_Walas_Default | TTD_Barcode_Aktif',
+    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif',
   },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
 ];
@@ -146,11 +146,10 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
 const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: string[] }>> = {
   Admin: [
     {
-      title: 'Login Admin, Shortlink s.id & Navigasi Side Menu / Top Bar',
+      title: 'Koneksi Database Otomatis, Login & Navigasi Side Menu / Top Bar',
       points: [
-        'Halaman Login menampilkan judul STAR (School of Tarakanita Attendance Record) dan tombol Setting Spreadsheet & Script (Admin) yang mendukung link penuh maupun shortlink (seperti s.id, bit.ly, tinyurl) untuk URL Spreadsheet dan URL Web App (/exec).',
-        'Di menu Pengaturan -> Spreadsheet, tersedia tombol Putuskan Koneksi Database bila ingin mengganti atau memutus koneksi sheet aktif.',
-        'Side menu dapat dilipat rapi (ikon tidak bertumpuk) dan menampilkan format "[Nama Sekolah] - STAR" beserta Status Database Sheet khusus Admin.',
+        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet dan Google Apps Script bawaan sekolah secara otomatis tanpa perlu memasukkan link atau script secara manual.',
+        'Side menu dapat dilipat rapi (ikon tidak bertumpuk) dan menampilkan identitas sekolah beserta status koneksi database.',
         'Klik Profil Pengguna di pojok kanan atas untuk Reset Password tanpa password lama, lengkap dengan tombol ikon Mata untuk melihat/menyembunyikan sandi.',
       ],
     },
@@ -170,10 +169,10 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Google Apps Script (Code.gs) & Integrasi WhatsApp Fonnte',
+      title: 'Sinkronisasi Database, Auto-Sync & Integrasi WhatsApp Fonnte',
       points: [
-        'Script Google disembunyikan secara default; klik Tampilkan Script atau Salin Semua Script Google untuk ditempel di Code.gs Apps Script.',
-        'Fungsi setupSheets() otomatis membuat Spreadsheet baru jika dijalankan mandiri tanpa error null getSheetByName.',
+        'Menu Database & Fonnte menyediakan tombol Kirim Data, Tarik Data, serta pengaturan interval Auto-Sync.',
+        'Token WhatsApp Fonnte, Admin Passcode darurat (default 123456), dan JWT Secret otomatis diatur di menu Pengaturan Admin.',
       ],
     },
   ],
@@ -304,11 +303,11 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Presensi 3 Langkah (GPS, Scan QR atau Scan Wajah Pengganti Barcode)',
+      title: 'Presensi Area Sekolah (GPS Lokasi, Barcode Siswa & Scan oleh Petugas)',
       points: [
-        'Langkah 1 (Lokasi GPS): Tekan Cek Lokasi Saya Sekarang saat berada di dalam radius sekolah.',
-        'Langkah 2 (Identifikasi Diri): Pindai QR Code Kartu Pelajar Anda. Jika lupa membawa kartu barcode, klik tombol Scan Wajah (Pengganti Barcode) atau hubungi Wali Kelas untuk absen manual.',
-        'Langkah 3 (Verifikasi Wajah): Arahkan wajah ke kamera depan untuk pencocokan biometrik dan penyimpanan presensi (mendukung Mode Offline saat sinyal lemah).',
+        'Langkah 1 (Lokasi Area Sekolah GPS): Siswa tiba di area sekolah dan menekan tombol Cek Lokasi / Absen Berdasarkan Lokasi (radius maks 150m dari titik sekolah).',
+        'Langkah 2 (Tunjukkan Barcode): Layar HP siswa otomatis menampilkan Barcode / QR Code Presensi Siswa. Tunjukkan layar ke Petugas Sekolah (WKS, Walas, atau Guru).',
+        'Langkah 3 (Di-scan Petugas): Petugas memindai barcode siswa menggunakan pemindai petugas. Presensi tercatat sah seketika, status Hadir/Terlambat otomatis tervalidasi, dan notifikasi WhatsApp terkirim ke Orang Tua.',
       ],
     },
     {
@@ -551,17 +550,15 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             {role === 'Admin' ? (
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  1. Aktivasi Database (Mendukung Shortlink s.id) &amp; Login Non-Admin
+                  1. Akses Database Otomatis &amp; Login Langsung
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
                   <li>
-                    Saat pertama kali dibuka, Admin menekan <strong>Setting Spreadsheet &amp; Script (Admin)</strong> di
-                    halaman Login. Link Google Spreadsheet dan URL Web App (<code>/exec</code>) dapat diisi link asli
-                    maupun shortlink aman seperti <code>https://s.id/...</code> atau <code>bit.ly</code>.
+                    Aplikasi STAR langsung terhubung ke database Google Spreadsheet sekolah begitu dibuka tanpa perlu
+                    memasukkan tautan database atau Google Apps Script secara manual.
                   </li>
                   <li>
-                    Setelah database terkoneksi, seluruh Siswa, Orang Tua, dan Guru dapat langsung login tanpa melihat
-                    atau mengatur link database sekolah.
+                    Seluruh Admin, Guru, Siswa, dan Orang Tua dapat langsung login menggunakan akun masing-masing.
                   </li>
                 </ul>
               </div>
@@ -658,34 +655,33 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           <div className="lg:col-span-6">
             <GuideImageCard
               src="/src/assets/images/guide_three_step_absen_1796306411806.jpg"
-              alt="Alur Presensi 3 Langkah GPS QR atau Wajah Pengganti Barcode"
-              caption="Alur 3 Langkah Presensi — Cek Lokasi GPS, Scan QR Kartu (atau opsi Scan Wajah Pengganti Barcode bila lupa kartu), dan Verifikasi Wajah."
+              alt="Alur Presensi Area Sekolah Lokasi GPS, Barcode Siswa, dan Scan Petugas"
+              caption="Alur Presensi Area Sekolah — Siswa cek lokasi di area sekolah, tunjukkan Barcode, dan di-scan oleh Petugas (WKS, Walas, atau Guru)."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Prosedur Presensi 3 Langkah &amp; Opsi Scan Wajah Pengganti Barcode
+              Prosedur Presensi Area Sekolah (GPS Lokasi + Tunjukkan Barcode + Scan Petugas)
             </h3>
             <ol className="list-decimal pl-5 space-y-2.5 text-xs">
               <li>
-                <strong>Langkah 1 — Verifikasi Lokasi GPS (Geofencing):</strong> Tekan{' '}
-                <em>Cek Lokasi Saya Sekarang</em>. Sistem menghitung jarak ke sekolah secara real-time dan menolak lokasi
+                <strong>Langkah 1 — Cek Lokasi di Area Sekolah (GPS Geofencing):</strong> Setibanya siswa di area sekolah, tekan{' '}
+                <em>Cek Lokasi di Area Sekolah</em>. Sistem menghitung jarak GPS secara real-time dan menolak lokasi
                 palsu (Fake GPS).
               </li>
               <li>
-                <strong>Langkah 2 — Scan QR Kartu ATAU Scan Wajah (Pengganti Barcode):</strong> Pindai QR Code{' '}
-                <code>STAR:NISN</code> pada Kartu Siswa. Jika lupa membawa kartu barcode, tekan tombol{' '}
-                <strong>Scan Wajah (Pengganti Barcode)</strong> untuk langsung lanjut ke verifikasi wajah, atau minta
-                Wali Kelas melakukan <em>Absen Manual</em>.
+                <strong>Langkah 2 — Tunjukkan Barcode ke Petugas:</strong> Setelah lokasi valid, layar siswa otomatis
+                menampilkan Barcode/QR <code>STAR:NISN</code>. Tunjukkan layar ke petugas sekolah yang berjaga (<strong>WKS, Walas, atau Guru</strong>).
               </li>
               <li>
-                <strong>Langkah 3 — Pengenalan Wajah Biometrik:</strong> Arahkan wajah ke kamera depan untuk pencocokan
-                otomatis. Metode presensi akan tercatat sebagai <code>GPS+QR+Wajah</code> atau{' '}
-                <code>GPS+Wajah (Tanpa Barcode)</code>.
+                <strong>Langkah 3 — Di-scan oleh Petugas Sekolah:</strong> Petugas membuka menu{' '}
+                <strong>Scan Barcode Sekolah</strong> dan memindai barcode siswa. Presensi langsung tercatat, status Hadir/Terlambat
+                otomatis tervalidasi, dan notifikasi WhatsApp terkirim ke orang tua. (Tersedia opsi darurat{' '}
+                <em>Scan Wajah Mandiri</em> apabila petugas sedang sibuk.)
               </li>
               <li>
-                <strong>Absen Pulang &amp; Mode Offline:</strong> Tab <em>Absen Pulang</em> aktif setelah jam pulang minimal.
-                Saat koneksi internet terputus, data disimpan di antrean perangkat dan otomatis terkirim saat online kembali.
+                <strong>Absen Pulang &amp; Mode Offline:</strong> Tab <em>Absen Pulang</em> aktif setelah jam pulang minimal
+                dan dapat di-scan petugas sekolah dalam mode Pulang. Saat koneksi terputus, data dapat disinkronkan saat online kembali.
               </li>
               {role === 'Admin' && (
                 <li>
@@ -1030,7 +1026,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <GuideImageCard
               src="/src/assets/images/guide_dashboard_export_1796306412409.jpg"
               alt="Dashboard Kepala Sekolah Grafik Mingguan dan Siswa Bermasalah"
-              caption="Dashboard Eksekutif Kepala Sekolah menampilkan tren mingguan, rekap per jurusan, dan daftar Siswa Bermasalah dengan filter lengkap."
+              caption="Dashboard Eksekutif Kepala Sekolah menampilkan tren mingguan, rekap per tingkat (X, XI, XII), dan daftar Siswa Bermasalah dengan filter lengkap."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -1044,7 +1040,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </li>
               <li>
                 <strong>Filter Halaman Siswa Bermasalah:</strong> Gunakan kotak pencarian <em>Nama / NISN</em>, dropdown{' '}
-                <strong>Semua Kelas</strong>, dan dropdown <strong>Kategori</strong> (Alpa &ge; 2x atau Terlambat &ge;
+                <strong>Semua Kelas</strong>, dan dropdown <strong>Kategori</strong> (Alpa &ge; 3x atau Terlambat &ge;
                 3x) untuk langsung menemukan siswa yang perlu pembinaan.
               </li>
               <li>

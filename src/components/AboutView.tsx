@@ -26,7 +26,7 @@ const ROLE_CAPABILITIES = [
   },
   {
     role: 'Kepala Sekolah (Kepsek)',
-    summary: 'Dashboard eksekutif grafik kehadiran real-time, rekap per jurusan, siswa bermasalah, persetujuan izin guru, serta unduh laporan resmi PDF ber-TTD Barcode.',
+    summary: 'Dashboard eksekutif grafik kehadiran real-time, rekap per tingkat (X, XI, XII), siswa bermasalah, persetujuan izin guru, serta unduh laporan resmi PDF ber-TTD Barcode.',
   },
   {
     role: 'Wakil Kepala Sekolah (WKS)',
@@ -42,7 +42,7 @@ const ROLE_CAPABILITIES = [
   },
   {
     role: 'Siswa',
-    summary: 'Presensi Masuk & Pulang 3 verifikasi (Geofencing GPS + Scan QR + Face Recognition), pengajuan izin/sakit dengan bukti foto, riwayat & kartu pelajar QR digital.',
+    summary: 'Presensi Masuk & Pulang di area sekolah (Cek Lokasi GPS + Tunjukkan Barcode + Scan Petugas, dengan opsi darurat Scan Wajah), pengajuan izin/sakit, riwayat & kartu QR digital.',
   },
   {
     role: 'Orang Tua / Wali',
@@ -159,7 +159,7 @@ export const AboutView: React.FC = () => {
                 {
                   icon: FileBarChart2,
                   title: 'Laporan Terpadu & 3 TTD Barcode',
-                  desc: 'Filter periode, kelas, jurusan, status; ekspor Excel & PDF resmi berkop logo sekolah beserta QR Barcode TTD Kepsek, WKS, dan Wali Kelas.',
+                  desc: 'Filter periode, kelas, dan status; ekspor Excel & PDF resmi berkop logo sekolah beserta QR Barcode TTD Kepsek, WKS, dan Wali Kelas.',
                 },
                 {
                   icon: Database,

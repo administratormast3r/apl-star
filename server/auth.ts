@@ -3,7 +3,18 @@ import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { PermissionKey, PublicUser, UserRole } from '../src/types/star.ts';
 
-const RUNTIME_JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const FALLBACK_RUNTIME_JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+let jwtSecretGetter: (() => string) | null = null;
+
+export function configureJwtSecretGetter(getter: () => string): void {
+  jwtSecretGetter = getter;
+}
+
+function getRuntimeJwtSecret(): string {
+  const resolved = jwtSecretGetter ? jwtSecretGetter() : FALLBACK_RUNTIME_JWT_SECRET;
+  return resolved || FALLBACK_RUNTIME_JWT_SECRET;
+}
+
 export const SESSION_COOKIE_NAME = 'star_session';
 
 export interface AuthTokenPayload {
@@ -42,11 +53,11 @@ export function signJwt(user: PublicUser): string {
     nisnNip: user.NISN_NIP_Terkait,
     nama: user.Nama_Lengkap,
   };
-  return jwt.sign(payload, RUNTIME_JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign(payload, getRuntimeJwtSecret(), { expiresIn: '7d' });
 }
 
 export function verifyJwt(token: string): AuthTokenPayload {
-  return jwt.verify(token, RUNTIME_JWT_SECRET) as AuthTokenPayload;
+  return jwt.verify(token, getRuntimeJwtSecret()) as AuthTokenPayload;
 }
 
 export function parseCookieHeader(cookieHeader?: string): Record<string, string> {

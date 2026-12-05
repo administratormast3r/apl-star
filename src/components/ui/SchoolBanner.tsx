@@ -11,7 +11,7 @@ const ROLE_SUBTITLE: Record<UserRole, string> = {
   WKS: 'Monitoring Kesiswaan, Kedisiplinan & Penanganan Cepat',
   Walas: 'Manajemen Kehadiran & Pembinaan Rombongan Belajar',
   Guru_Mapel: 'Presensi Cepat Mata Pelajaran & Scan Kartu QR',
-  Siswa: 'Portal Presensi Mandiri 3 Langkah & Portofolio Disiplin',
+  Siswa: 'Portal Presensi Area Sekolah (Lokasi & Barcode) & Portofolio Disiplin',
   Ortu: 'Pemantauan Kehadiran Putra-Putri Secara Real-Time',
 };
 

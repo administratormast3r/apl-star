@@ -105,12 +105,16 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   const filteredPresensi = useMemo(() => {
     const allowedNisn = new Set(filteredSiswa.map((s) => s.NISN));
     return presensiList.filter((p) => {
-      if (allowedNisn.size > 0 && !allowedNisn.has(p.NISN)) return false;
+      if ((siswaList.length > 0 || searchQuery.trim()) && !allowedNisn.has(p.NISN)) return false;
       if (selectedKelas !== 'ALL' && p.Kelas !== selectedKelas) return false;
-      if (selectedStatus !== 'ALL' && p.Status !== selectedStatus) return false;
+      if (selectedStatus === 'IZIN_SAKIT') {
+        if (p.Status !== 'Izin' && p.Status !== 'Sakit') return false;
+      } else if (selectedStatus !== 'ALL' && p.Status !== selectedStatus) {
+        return false;
+      }
       return true;
     });
-  }, [presensiList, filteredSiswa, selectedKelas, selectedStatus]);
+  }, [presensiList, filteredSiswa, siswaList.length, searchQuery, selectedKelas, selectedStatus]);
 
   const rekapRows = useMemo(
     () => buildRekapRows(filteredSiswa, filteredPresensi),
@@ -134,11 +138,11 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
       ? guruList.find((g) => g.Role_Guru === 'Walas' && g.Kelas_Wali === targetKelas)
       : undefined;
     return {
-      nama: match?.Nama_Guru || settings?.Nama_Walas_Default || (roleMode === 'Walas' ? user?.Nama_Lengkap : '') || 'Wali Kelas',
-      nip: match?.NIP || settings?.NIP_Walas_Default || '-',
+      nama: match?.Nama_Guru || (roleMode === 'Walas' ? user?.Nama_Lengkap : '') || 'Wali Kelas',
+      nip: match?.NIP || '',
       kelasLabel: selectedKelas === 'ALL' ? 'Semua Kelas' : selectedKelas,
     };
-  }, [selectedKelas, guru, guruList, settings, roleMode, user]);
+  }, [selectedKelas, guru, guruList, roleMode, user]);
 
   // Generate QR Barcode previews for the 3 officials
   useEffect(() => {
@@ -146,14 +150,14 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     let active = true;
     const stamp = new Date().toISOString().slice(0, 10);
     const kepsekName = settings.Nama_Kepsek || 'Kepala Sekolah';
-    const kepsekNip = settings.NIP_Kepsek || '-';
+    const kepsekNip = settings.NIP_Kepsek || '';
     const wksName = settings.Nama_WKS || 'Wakil Kepala Sekolah';
-    const wksNip = settings.NIP_WKS || '-';
+    const wksNip = settings.NIP_WKS || '';
 
     void Promise.all([
-      QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
-      QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
-      QRCode.toDataURL(`STAR-TTD|WALAS|${resolvedWalas.nama}|NIP:${resolvedWalas.nip}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
+      QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
+      QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
+      QRCode.toDataURL(`STAR-TTD|WALAS|${resolvedWalas.nama}|NIP:${resolvedWalas.nip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
     ]).then(([kepsek, wks, walas]) => {
       if (active) setQrSignatures({ kepsek, wks, walas });
     });
@@ -380,9 +384,9 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
 
         <button
           type="button"
-          onClick={() => setSelectedStatus(selectedStatus === 'Izin' ? 'ALL' : 'Izin')}
+          onClick={() => setSelectedStatus(selectedStatus === 'IZIN_SAKIT' ? 'ALL' : 'IZIN_SAKIT')}
           className={`text-left rounded-2xl p-4 transition border ${
-            selectedStatus === 'Izin'
+            selectedStatus === 'IZIN_SAKIT'
               ? 'border-sky-500 ring-2 ring-sky-500/30 bg-sky-600 text-white'
               : 'border-sky-200 dark:border-sky-900/60 bg-sky-50 dark:bg-sky-950/30 text-sky-900 dark:text-sky-100 hover:border-sky-400'
           }`}
@@ -477,7 +481,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                   </tr>
                 ) : (
                   rekapRows.map((row, idx) => (
-                    <tr key={row.nisn} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                    <tr key={`${row.nisn}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="py-2.5 pr-3 tabular-nums text-slate-500">{idx + 1}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{row.nisn}</td>
                       <td className="py-2.5 pr-3 font-semibold text-slate-900 dark:text-white">{row.nama}</td>
@@ -518,8 +522,8 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                     </td>
                   </tr>
                 ) : (
-                  filteredPresensi.slice(0, 120).map((p) => (
-                    <tr key={p.ID} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                  filteredPresensi.slice(0, 120).map((p, idx) => (
+                    <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.Tanggal}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.NISN}</td>
                       <td className="py-2.5 pr-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
@@ -585,30 +589,48 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {[
-            {
-              jabatan: 'Kepala Sekolah',
-              nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
-              nip: settings?.NIP_Kepsek || '-',
-              qr: qrSignatures.kepsek,
-              accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
-            },
-            {
-              jabatan: 'Wakil Kepala Sekolah',
-              nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
-              nip: settings?.NIP_WKS || '-',
-              qr: qrSignatures.wks,
-              accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
-            },
-            {
-              jabatan: `Wali Kelas (${resolvedWalas.kelasLabel})`,
-              nama: resolvedWalas.nama,
-              nip: resolvedWalas.nip,
-              qr: qrSignatures.walas,
-              accent: 'from-emerald-50 to-slate-50 dark:from-emerald-950/30 dark:to-slate-800/60 border-emerald-200 dark:border-emerald-900',
-            },
-          ].map((sig) => (
+        <div className={`grid grid-cols-1 md:grid-cols-${selectedKelas === 'ALL' ? '2' : '3'} gap-4`}>
+          {(selectedKelas === 'ALL'
+            ? [
+                {
+                  jabatan: 'Kepala Sekolah',
+                  nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
+                  nip: settings?.NIP_Kepsek || '',
+                  qr: qrSignatures.kepsek,
+                  accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
+                },
+                {
+                  jabatan: 'Wakil Kepala Sekolah',
+                  nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
+                  nip: settings?.NIP_WKS || '',
+                  qr: qrSignatures.wks,
+                  accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
+                },
+              ]
+            : [
+                {
+                  jabatan: 'Kepala Sekolah',
+                  nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
+                  nip: settings?.NIP_Kepsek || '',
+                  qr: qrSignatures.kepsek,
+                  accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
+                },
+                {
+                  jabatan: 'Wakil Kepala Sekolah',
+                  nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
+                  nip: settings?.NIP_WKS || '',
+                  qr: qrSignatures.wks,
+                  accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
+                },
+                {
+                  jabatan: `Wali Kelas (${resolvedWalas.kelasLabel})`,
+                  nama: resolvedWalas.nama,
+                  nip: resolvedWalas.nip,
+                  qr: qrSignatures.walas,
+                  accent: 'from-emerald-50 to-slate-50 dark:from-emerald-950/30 dark:to-slate-800/60 border-emerald-200 dark:border-emerald-900',
+                },
+              ]
+          ).map((sig) => (
             <div
               key={sig.jabatan}
               className={`rounded-2xl border bg-gradient-to-b p-4 text-center flex flex-col items-center justify-between gap-2 ${sig.accent}`}
@@ -625,7 +647,9 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
               )}
               <div>
                 <p className="text-xs font-bold text-slate-900 dark:text-white">{sig.nama}</p>
-                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">NIP. {sig.nip}</p>
+                {sig.nip && sig.nip !== '-' && (
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">NIP. {sig.nip}</p>
+                )}
               </div>
             </div>
           ))}

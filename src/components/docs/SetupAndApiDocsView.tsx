@@ -104,14 +104,11 @@ export const SetupAndApiDocsView: React.FC = () => {
 
       {tab === 'gas' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
-          <h4 className="text-sm font-bold text-slate-900">Langkah Hubungkan Google Apps Script (Real-Time Sync)</h4>
+          <h4 className="text-sm font-bold text-slate-900">Integrasi Google Apps Script (Real-Time Sync Bawaan)</h4>
           <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
-            <li>Buat Google Spreadsheet baru dan buka menu <strong>Extensions &rarr; Apps Script</strong>.</li>
-            <li>Salin seluruh isi berkas <code>docs/google-apps-script/Code.gs</code> dari repositori ini.</li>
-            <li>Pilih fungsi <code>setupSheets</code> lalu klik <strong>Run</strong> untuk membuat ke-7 tab Sheet beserta header secara otomatis.</li>
-            <li>Klik <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: <em>Me</em>, Who has access: <em>Anyone</em>).</li>
-            <li>Salin URL <code>https://script.google.com/macros/s/.../exec</code> ke halaman <strong>Setting Sekolah</strong> di dashboard Admin.</li>
-            <li>Untuk pengecekan Alpa pukul 08:00 otomatis di Google Sheet, buka menu <strong>Triggers</strong> di Apps Script dan jadwalkan fungsi <code>cekAlpaOtomatis</code> setiap hari pukul 08:00–09:00.</li>
+            <li>Aplikasi STAR sudah terhubung langsung ke Google Spreadsheet dan Google Apps Script bawaan sekolah secara otomatis saat dibuka.</li>
+            <li>Struktur 7 Sheet dibuat otomatis melalui fungsi <code>setupSheets</code> di Apps Script sekolah.</li>
+            <li>Untuk pengecekan Alpa pukul 08:00 otomatis di Google Sheet, menu <strong>Triggers</strong> di Apps Script menjadwalkan fungsi <code>cekAlpaOtomatis</code> setiap hari pukul 08:00–09:00.</li>
           </ol>
           <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 text-xs text-slate-100 font-mono">
             {APPS_SCRIPT_SNIPPET}

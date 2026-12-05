@@ -21,6 +21,11 @@ export const QrScannerBox: React.FC<QrScannerBoxProps> = ({
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
   const lastDecodedRef = useRef<{ text: string; time: number }>({ text: '', time: 0 });
+  const onDecodedRef = useRef(onDecoded);
+
+  useEffect(() => {
+    onDecodedRef.current = onDecoded;
+  }, [onDecoded]);
 
   const stopScanner = async () => {
     if (scannerRef.current) {
@@ -49,7 +54,7 @@ export const QrScannerBox: React.FC<QrScannerBoxProps> = ({
       return;
     }
     lastDecodedRef.current = { text, time: now };
-    onDecoded(text.trim());
+    onDecodedRef.current(text.trim());
     if (!continuous) {
       void stopScanner();
     }

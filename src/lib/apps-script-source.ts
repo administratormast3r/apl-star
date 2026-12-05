@@ -5,14 +5,16 @@ export const FULL_GOOGLE_APPS_SCRIPT = `/**
  */
 
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
-const SPREADSHEET_URL = '';
+const SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
 
 const SHEET_SCHEMA = {
   Users: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'],
+  Users_Siswa: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'],
+  Users_Guru: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'],
   Siswa: ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu', 'NISN_Ortu_Login', 'Foto_Wajah_URL', 'Face_Descriptor_JSON', 'QR_Code_Data'],
   Guru: ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru'],
   Kelas: ['Nama_Kelas', 'Tingkat', 'Wali_Kelas_NIP', 'Kapasitas'],
-  Presensi: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jam_Masuk', 'Jam_Pulang', 'Status', 'Foto_Bukti_URL', 'Latitude', 'Longitude', 'Jarak_Meter', 'Metode'],
+  Presensi: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jam_Masuk', 'Jam_Pulang', 'Status', 'Foto_Bukti_URL', 'Latitude', 'Longitude', 'Jarak_Meter', 'Metode', 'Mata_Pelajaran', 'Dicatat_Oleh'],
   Izin: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis', 'Alasan', 'Bukti_Foto_URL', 'Status_Approve', 'Diapprove_Oleh', 'Durasi_Hari'],
   Setting_Sekolah: [
     'Nama_Sekolah',
@@ -28,9 +30,8 @@ const SHEET_SCHEMA = {
     'NIP_Kepsek',
     'Nama_WKS',
     'NIP_WKS',
-    'Nama_Walas_Default',
-    'NIP_Walas_Default',
-    'TTD_Barcode_Aktif'
+    'TTD_Barcode_Aktif',
+    'JWT_Secret'
   ],
   Pelanggaran: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis_Pelanggaran', 'Keterangan', 'Tindak_Lanjut']
 };
@@ -103,6 +104,14 @@ function setupSheets(spreadsheetUrlOrId) {
     }
     if (sheet.getLastRow() === 0) {
       sheet.appendRow(SHEET_SCHEMA[name]);
+    } else {
+      const firstRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), SHEET_SCHEMA[name].length)).getValues()[0];
+      const needsHeaderUpdate = SHEET_SCHEMA[name].some(function (col, idx) {
+        return String(firstRow[idx] || '') !== col;
+      });
+      if (needsHeaderUpdate) {
+        sheet.getRange(1, 1, 1, SHEET_SCHEMA[name].length).setValues([SHEET_SCHEMA[name]]);
+      }
     }
   });
   return ss;
@@ -206,6 +215,8 @@ function doPost(e) {
     const ss = setupSheets(spreadsheetUrl);
     const keyMap = {
       Users: 'Username',
+      Users_Siswa: 'Username',
+      Users_Guru: 'Username',
       Siswa: 'NISN',
       Guru: 'NIP',
       Kelas: 'Nama_Kelas',
@@ -224,10 +235,12 @@ function doPost(e) {
     } else if (action === 'bulkUpsert' && sheet && data) {
       const list = Array.isArray(data) ? data : [data];
       list.forEach(function (item) {
-        upsertRow(ss, sheet, keyMap[sheet] || 'ID', item);
+        const keyCol = sheet === 'Guru' && (!item || !item.NIP) ? 'Nama_Guru' : (keyMap[sheet] || 'ID');
+        upsertRow(ss, sheet, keyCol, item);
       });
     } else if (action === 'upsert' && sheet && data) {
-      upsertRow(ss, sheet, keyMap[sheet] || 'ID', data);
+      const keyCol = sheet === 'Guru' && (!data || !data.NIP) ? 'Nama_Guru' : (keyMap[sheet] || 'ID');
+      upsertRow(ss, sheet, keyCol, data);
     }
 
     return ContentService

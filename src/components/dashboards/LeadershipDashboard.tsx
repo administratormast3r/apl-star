@@ -5,6 +5,7 @@ import {
   Edit3,
   FileDown,
   MessageSquare,
+  QrCode,
   Search,
   ShieldAlert,
   X,
@@ -99,6 +100,18 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   const [izinJenisFilter, setIzinJenisFilter] = useState('ALL');
   const [izinDateFilter, setIzinDateFilter] = useState('');
 
+  // Form Pelanggaran Kedisiplinan (WKS)
+  const [plgQuery, setPlgQuery] = useState('');
+  const [newPlg, setNewPlg] = useState({
+    NISN: '',
+    Jenis_Pelanggaran: 'Terlambat Berulang',
+    Keterangan: '',
+    Tindak_Lanjut: 'Pembinaan & Peringatan Lisan',
+  });
+  const [plgBusy, setPlgBusy] = useState(false);
+  const [editingPlgId, setEditingPlgId] = useState<string | null>(null);
+  const [editingPlgTindak, setEditingPlgTindak] = useState('');
+
   // Edit Kehadiran (Kepsek & WKS)
   const [editPresensiTarget, setEditPresensiTarget] = useState<{
     ID: string;
@@ -189,9 +202,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   const filteredIzinScope = useMemo(() => {
     const q = izinQuery.trim().toLowerCase();
     return izinList
-      .filter((i) =>
-        roleMode === 'Kepsek' ? i.Tipe_Pemohon === 'Guru' : i.Durasi_Hari > 3 || i.Tipe_Pemohon !== 'Guru'
-      )
+      .filter((i) => (roleMode === 'Kepsek' ? i.Tipe_Pemohon === 'Guru' : i.Tipe_Pemohon !== 'Guru'))
       .filter((i) => {
         if (izinStatusFilter !== 'ALL' && i.Status_Approve !== izinStatusFilter) return false;
         if (izinJenisFilter !== 'ALL' && i.Jenis !== izinJenisFilter) return false;
@@ -265,6 +276,56 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
       jadwalHadir: 'Besok pukul 09:00 WIB',
     });
   };
+
+  const handleAddPelanggaran = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetNisn = newPlg.NISN || siswaList[0]?.NISN || '';
+    if (!targetNisn || !newPlg.Jenis_Pelanggaran.trim()) return;
+    setPlgBusy(true);
+    try {
+      await apiFetch('/api/pelanggaran', {
+        method: 'POST',
+        body: JSON.stringify({
+          NISN: targetNisn,
+          Jenis_Pelanggaran: newPlg.Jenis_Pelanggaran.trim(),
+          Keterangan: newPlg.Keterangan.trim() || 'Pelanggaran kedisiplinan di area sekolah',
+          Tindak_Lanjut: newPlg.Tindak_Lanjut.trim() || 'Pembinaan',
+        }),
+      });
+      setNotice('Catatan pelanggaran kedisiplinan berhasil disimpan.');
+      setNewPlg((prev) => ({ ...prev, Keterangan: '' }));
+      await loadData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal menyimpan pelanggaran.');
+    } finally {
+      setPlgBusy(false);
+    }
+  };
+
+  const handleUpdateTindakLanjut = async (id: string) => {
+    if (!editingPlgTindak.trim()) return;
+    try {
+      await apiFetch(`/api/pelanggaran/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ Tindak_Lanjut: editingPlgTindak.trim() }),
+      });
+      setNotice('Tindak lanjut pelanggaran berhasil diperbarui.');
+      setEditingPlgId(null);
+      setEditingPlgTindak('');
+      await loadData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal memperbarui tindak lanjut.');
+    }
+  };
+
+  const filteredPelanggaran = useMemo(() => {
+    const q = plgQuery.trim().toLowerCase();
+    if (!q) return pelanggaranList;
+    return pelanggaranList.filter((p) => {
+      const hay = `${p.Nama} ${p.NISN} ${p.Kelas} ${p.Jenis_Pelanggaran} ${p.Keterangan} ${p.Tindak_Lanjut}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [pelanggaranList, plgQuery]);
 
   const inputCls =
     'rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100';
@@ -347,6 +408,27 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
           </div>
 
           {summary && <WeeklyAttendanceChart days={summary.weeklyChart} />}
+
+          {roleMode === 'WKS' && (
+            <div className="rounded-2xl border border-[#1E3A8A]/20 bg-gradient-to-r from-[#1E3A8A]/10 via-[#D4AF37]/15 to-emerald-500/10 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Piket / Pengawasan Presensi Area Sekolah
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Sebagai WKS Kesiswaan, Anda dapat langsung membuka scanner sekolah untuk memindai barcode siswa yang telah tiba di area sekolah.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('scan-gerbang')}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#172e6e] shadow-sm transition"
+              >
+                <QrCode className="h-4 w-4 text-[#D4AF37]" />
+                <span>Buka Scan Barcode Sekolah &rarr;</span>
+              </button>
+            </div>
+          )}
 
           {/* Kepsek PDF Download & Problem Students */}
           {roleMode === 'Kepsek' && (
@@ -449,9 +531,9 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                 </div>
 
                 <div className="space-y-2 max-h-72 overflow-y-auto">
-                  {filteredSiswaBermasalah.map((s) => (
+                  {filteredSiswaBermasalah.map((s, idx) => (
                     <div
-                      key={s.nisn}
+                      key={`${s.nisn}-${idx}`}
                       className="flex items-center justify-between rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs"
                     >
                       <div>
@@ -579,8 +661,8 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredTerlambatRows.map((p) => (
-                    <tr key={p.ID} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                  {filteredTerlambatRows.map((p, idx) => (
+                    <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-2.5 font-mono tabular-nums">{p.NISN}</td>
                       <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
                       <td className="px-4 py-2.5">{p.Kelas}</td>
@@ -682,9 +764,9 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              {filteredSiswaBermasalah.map((s) => (
+              {filteredSiswaBermasalah.map((s, idx) => (
                 <div
-                  key={s.nisn}
+                  key={`${s.nisn}-${idx}`}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 text-xs"
                 >
                   <div>
@@ -736,48 +818,161 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
 
       {/* WKS: Data Pelanggaran */}
       {activeTab === 'pelanggaran' && (
-        <div className={tableShellCls}>
-          <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-4 flex items-center gap-2">
-            <ShieldAlert className="h-5 w-5 text-rose-600" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Data Pelanggaran Kedisiplinan</h3>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Tanggal</th>
-                  <th className="px-4 py-3 font-semibold">Siswa</th>
-                  <th className="px-4 py-3 font-semibold">Jenis</th>
-                  <th className="px-4 py-3 font-semibold">Keterangan</th>
-                  <th className="px-4 py-3 font-semibold">Tindak Lanjut</th>
-                  <th className="px-4 py-3 font-semibold text-right">PDF</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {pelanggaranList.map((p) => (
-                  <tr key={p.ID}>
-                    <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
-                      {p.Nama} ({p.Kelas})
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-rose-600 dark:text-rose-400">
-                      {p.Jenis_Pelanggaran}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{p.Keterangan}</td>
-                    <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{p.Tindak_Lanjut}</td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadSuratPanggilan(p.NISN, p.Keterangan)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                      >
-                        <FileDown className="h-3.5 w-3.5" /> Surat PDF
-                      </button>
-                    </td>
+        <div className="space-y-5">
+          {hasPermission('manage_pelanggaran') && (
+            <form onSubmit={handleAddPelanggaran} className={`${cardCls} space-y-3`}>
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-5 w-5 text-rose-600" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Catat Pelanggaran Kedisiplinan Siswa
+                </h3>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <select
+                  value={newPlg.NISN || siswaList[0]?.NISN || ''}
+                  onChange={(e) => setNewPlg({ ...newPlg, NISN: e.target.value })}
+                  className={inputCls}
+                >
+                  {siswaList.map((s, idx) => (
+                    <option key={`${s.NISN}-${idx}`} value={s.NISN}>
+                      {s.Nama} ({s.Kelas})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  value={newPlg.Jenis_Pelanggaran}
+                  onChange={(e) => setNewPlg({ ...newPlg, Jenis_Pelanggaran: e.target.value })}
+                  placeholder="Jenis Pelanggaran (mis. Terlambat / Atribut)"
+                  className={inputCls}
+                />
+                <input
+                  value={newPlg.Keterangan}
+                  onChange={(e) => setNewPlg({ ...newPlg, Keterangan: e.target.value })}
+                  placeholder="Keterangan singkat..."
+                  className={inputCls}
+                />
+                <div className="flex gap-2">
+                  <input
+                    value={newPlg.Tindak_Lanjut}
+                    onChange={(e) => setNewPlg({ ...newPlg, Tindak_Lanjut: e.target.value })}
+                    placeholder="Tindak lanjut..."
+                    className={`flex-1 ${inputCls}`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={plgBusy || siswaList.length === 0}
+                    className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {plgBusy ? 'Menyimpan...' : 'Simpan'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className={tableShellCls}>
+            <div className="border-b border-slate-200 dark:border-slate-800 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-5 w-5 text-rose-600" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Data Pelanggaran Kedisiplinan ({filteredPelanggaran.length})
+                </h3>
+              </div>
+              <div className="relative min-w-[220px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={plgQuery}
+                  onChange={(e) => setPlgQuery(e.target.value)}
+                  placeholder="Cari nama, kelas, atau jenis..."
+                  className={`w-full ${inputCls} pl-9`}
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Tanggal</th>
+                    <th className="px-4 py-3 font-semibold">Siswa</th>
+                    <th className="px-4 py-3 font-semibold">Jenis</th>
+                    <th className="px-4 py-3 font-semibold">Keterangan</th>
+                    <th className="px-4 py-3 font-semibold">Tindak Lanjut</th>
+                    <th className="px-4 py-3 font-semibold text-right">Aksi / PDF</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredPelanggaran.map((p, idx) => (
+                    <tr key={`${p.ID}-${idx}`}>
+                      <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                        {p.Nama} ({p.Kelas})
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-rose-600 dark:text-rose-400">
+                        {p.Jenis_Pelanggaran}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">{p.Keterangan}</td>
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">
+                        {editingPlgId === p.ID ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              value={editingPlgTindak}
+                              onChange={(e) => setEditingPlgTindak(e.target.value)}
+                              className={`${inputCls} py-1`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleUpdateTindakLanjut(p.ID)}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                            >
+                              Simpan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPlgId(null)}
+                              className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px]"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <span>{p.Tindak_Lanjut}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                        {hasPermission('manage_pelanggaran') && editingPlgId !== p.ID && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPlgId(p.ID);
+                              setEditingPlgTindak(p.Tindak_Lanjut);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" /> Tindak Lanjut
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadSuratPanggilan(p.NISN, p.Keterangan)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <FileDown className="h-3.5 w-3.5" /> Surat PDF
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredPelanggaran.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                        Belum ada data pelanggaran kedisiplinan yang cocok.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -861,8 +1056,8 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
           </div>
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredIzinScope.map((izn) => (
-              <div key={izn.ID} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs">
+            {filteredIzinScope.map((izn, idx) => (
+              <div key={`${izn.ID}-${idx}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs">
                 <div>
                   <p className="font-bold text-slate-900 dark:text-white">
                     {izn.Nama} ({izn.Kelas}) — {izn.Jenis} ({izn.Durasi_Hari} Hari)

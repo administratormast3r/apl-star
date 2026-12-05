@@ -144,20 +144,20 @@ export async function exportRekapPDF(params: {
 }): Promise<string> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const logoInfo = await loadLogoBase64(params.setting.Logo_Sekolah_URL);
-  const walasName = params.waliKelasNama || params.setting.Nama_Walas_Default || 'Wali Kelas';
-  const walasNip = params.waliKelasNip || params.setting.NIP_Walas_Default || '-';
+  const walasName = params.waliKelasNama || 'Wali Kelas';
+  const walasNip = params.waliKelasNip || '';
   const wksName = params.setting.Nama_WKS || 'Wakil Kepala Sekolah';
-  const wksNip = params.setting.NIP_WKS || '-';
+  const wksNip = params.setting.NIP_WKS || '';
   const kepsekName = params.setting.Nama_Kepsek || 'Kepala Sekolah';
-  const kepsekNip = params.setting.NIP_Kepsek || '-';
+  const kepsekNip = params.setting.NIP_Kepsek || '';
   const stamp = new Date().toISOString().slice(0, 10);
   const useBarcode = params.setting.TTD_Barcode_Aktif !== false;
 
   const [qrKepsek, qrWks, qrWalas] = useBarcode
     ? await Promise.all([
-        QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
-        QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
-        QRCode.toDataURL(`STAR-TTD|WALAS|${walasName}|NIP:${walasNip}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
+        QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
+        QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
+        QRCode.toDataURL(`STAR-TTD|WALAS|${walasName}|NIP:${walasNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
       ])
     : ['', '', ''];
 
@@ -221,11 +221,17 @@ export async function exportRekapPDF(params: {
   doc.setFont('helvetica', 'normal');
   doc.text('Pengesahan Dokumen Resmi Digital (TTD Barcode Verifiable):', 14, sigY);
 
-  const cols = [
-    { x: 14, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
-    { x: 76, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
-    { x: 138, roleTitle: `Wali Kelas (${params.kelas})`, nama: walasName, nip: walasNip, qr: qrWalas },
-  ];
+  const isAll = !params.kelas || params.kelas === 'Semua Kelas' || params.kelas === 'ALL';
+  const cols = isAll
+    ? [
+        { x: 34, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
+        { x: 118, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
+      ]
+    : [
+        { x: 14, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
+        { x: 76, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
+        { x: 138, roleTitle: `Wali Kelas (${params.kelas})`, nama: walasName, nip: walasNip, qr: qrWalas },
+      ];
 
   cols.forEach((col) => {
     doc.setDrawColor(226, 232, 240);
@@ -245,10 +251,12 @@ export async function exportRekapPDF(params: {
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
     doc.text(col.nama.slice(0, 30), col.x + 29, sigY + 37, { align: 'center' });
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(100, 116, 139);
-    doc.setFontSize(7);
-    doc.text(`NIP. ${col.nip}`, col.x + 29, sigY + 41.5, { align: 'center' });
+    if (col.nip && col.nip !== '-') {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 116, 139);
+      doc.setFontSize(7);
+      doc.text(`NIP. ${col.nip}`, col.x + 29, sigY + 41.5, { align: 'center' });
+    }
   });
 
   const fileName = `Laporan_STAR_${params.kelas.replace(/\s+/g, '-')}_${params.bulanLabel.replace(/\s+/g, '_')}.pdf`;
@@ -265,7 +273,7 @@ export async function exportSuratPanggilanPDF(params: {
   const doc = new jsPDF('p', 'mm', 'a4');
   const logoInfo = await loadLogoBase64(params.setting.Logo_Sekolah_URL);
   const wksName = params.setting.Nama_WKS || 'Maria Magdalena Sari, S.Pd.';
-  const wksNip = params.setting.NIP_WKS || '-';
+  const wksNip = params.setting.NIP_WKS || '';
   const qrDataUrl = await QRCode.toDataURL(
     `SURAT-PANGGILAN|${params.siswa.NISN}|WKS:${wksName}|${new Date().toISOString().slice(0, 10)}`,
     { width: 120, margin: 1 }
@@ -318,9 +326,11 @@ export async function exportSuratPanggilanPDF(params: {
   doc.addImage(qrDataUrl, 'PNG', 136, 173, 22, 22);
   doc.setFont('helvetica', 'bold');
   doc.text(wksName, 128, 200);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text(`NIP. ${wksNip}`, 128, 205);
+  if (wksNip && wksNip !== '-') {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(`NIP. ${wksNip}`, 128, 205);
+  }
 
   doc.save(`Surat_Panggilan_${params.siswa.NISN}.pdf`);
 }
@@ -387,7 +397,7 @@ export async function exportKartuSiswaMassalPDF(
 }
 
 export function exportDatabaseExcelWorkbook(data: {
-  Users: PublicUser[];
+  Users: Array<PublicUser & { Password_Hash?: string }>;
   Siswa: SheetSiswa[];
   Guru: SheetGuru[];
   Kelas?: SheetKelas[];
@@ -402,7 +412,7 @@ export function exportDatabaseExcelWorkbook(data: {
   const usersHeaders = ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'];
   const usersRows = (data.Users || []).map((u) => [
     u.Username,
-    '',
+    u.Password_Hash || '',
     u.Role,
     u.NISN_NIP_Terkait || '',
     u.No_HP || '',
@@ -411,6 +421,22 @@ export function exportDatabaseExcelWorkbook(data: {
   const wsUsers = XLSX.utils.aoa_to_sheet([usersHeaders, ...usersRows]);
   wsUsers['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }];
   XLSX.utils.book_append_sheet(wb, wsUsers, 'Users');
+
+  // 1b. Users_Siswa (Terpisah)
+  const usersSiswaRows = (data.Users || [])
+    .filter((u) => u.Role === 'Siswa' || u.Role === 'Ortu')
+    .map((u) => [u.Username, u.Password_Hash || '', u.Role, u.NISN_NIP_Terkait || '', u.No_HP || '', u.Nama_Lengkap || '']);
+  const wsUsersSiswa = XLSX.utils.aoa_to_sheet([usersHeaders, ...usersSiswaRows]);
+  wsUsersSiswa['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }];
+  XLSX.utils.book_append_sheet(wb, wsUsersSiswa, 'Users_Siswa');
+
+  // 1c. Users_Guru (Terpisah)
+  const usersGuruRows = (data.Users || [])
+    .filter((u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek')
+    .map((u) => [u.Username, u.Password_Hash || '', u.Role, u.NISN_NIP_Terkait || '', u.No_HP || '', u.Nama_Lengkap || '']);
+  const wsUsersGuru = XLSX.utils.aoa_to_sheet([usersHeaders, ...usersGuruRows]);
+  wsUsersGuru['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }];
+  XLSX.utils.book_append_sheet(wb, wsUsersGuru, 'Users_Guru');
 
   // 2. Siswa
   const siswaHeaders = [
@@ -568,8 +594,6 @@ export function exportDatabaseExcelWorkbook(data: {
     'NIP_Kepsek',
     'Nama_WKS',
     'NIP_WKS',
-    'Nama_Walas_Default',
-    'NIP_Walas_Default',
     'TTD_Barcode_Aktif',
   ];
   const settingRows = s
@@ -588,8 +612,6 @@ export function exportDatabaseExcelWorkbook(data: {
           s.NIP_Kepsek || '',
           s.Nama_WKS || '',
           s.NIP_WKS || '',
-          s.Nama_Walas_Default || '',
-          s.NIP_Walas_Default || '',
           s.TTD_Barcode_Aktif !== false ? 'TRUE' : 'FALSE',
         ],
       ]
@@ -605,8 +627,6 @@ export function exportDatabaseExcelWorkbook(data: {
     { wch: 16 },
     { wch: 20 },
     { wch: 36 },
-    { wch: 26 },
-    { wch: 20 },
     { wch: 26 },
     { wch: 20 },
     { wch: 26 },
@@ -673,7 +693,7 @@ export function exportGuruTemplateExcel(): void {
   const ws = XLSX.utils.aoa_to_sheet([
     ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru'],
     ['198801012015031001', 'Contoh Guru Walas, S.Pd.', 'Walas', 'X.A', 'Matematika', '6281299990001'],
-    ['199205122019032004', 'Contoh Guru Mapel, S.Kom.', 'Mapel', '', 'Informatika', '6281299990002'],
+    ['', 'Contoh Guru Mapel (Tanpa NIP), S.Kom.', 'Mapel', '', 'Informatika', '6281299990002'],
   ]);
   ws['!cols'] = [{ wch: 20 }, { wch: 28 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, ws, 'Template_Guru');
@@ -786,7 +806,7 @@ export async function exportBukuPanduanPDF(params: {
 export function parseDatabaseExcelWorkbook(buffer: ArrayBuffer): Record<string, unknown> {
   const wb = XLSX.read(buffer, { type: 'array' });
   const result: Record<string, unknown> = {};
-  const sheetNames = ['Users', 'Siswa', 'Guru', 'Kelas', 'Presensi', 'Izin', 'Setting_Sekolah', 'Pelanggaran'];
+  const sheetNames = ['Users', 'Users_Siswa', 'Users_Guru', 'Siswa', 'Guru', 'Kelas', 'Presensi', 'Izin', 'Setting_Sekolah', 'Pelanggaran'];
   for (const name of sheetNames) {
     const ws = wb.Sheets[name];
     if (!ws) continue;

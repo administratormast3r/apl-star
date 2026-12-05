@@ -95,18 +95,45 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
     petugas?: string;
     offline: boolean;
     waStatus?: string;
-  } | null>(
-    todayRecord && todayRecord.Jam_Masuk && todayRecord.Jam_Masuk !== '-'
-      ? {
-          title: `Presensi Terdata — ${siswa.Nama}`,
-          status: todayRecord.Status,
-          jam: todayRecord.Jam_Masuk,
+  } | null>(null);
+
+  // Sync receipt & step automatically when todayRecord loads or updates
+  useEffect(() => {
+    if (!todayRecord) return;
+    if (mode === 'pulang') {
+      if (todayRecord.Jam_Pulang && todayRecord.Jam_Pulang !== '-') {
+        setReceipt({
+          title: `Presensi Pulang Terdata — ${siswa.Nama}`,
+          status: 'Pulang',
+          jam: todayRecord.Jam_Pulang,
           jarak: todayRecord.Jarak_Meter || 0,
-          petugas: todayRecord.Metode || 'Petugas Gerbang',
+          petugas: todayRecord.Metode || 'Petugas Sekolah',
           offline: false,
-        }
-      : null
-  );
+        });
+        setStep(3);
+      }
+    } else if (todayRecord.Jam_Masuk && todayRecord.Jam_Masuk !== '-') {
+      setReceipt({
+        title: `Presensi Masuk Terdata — ${siswa.Nama}`,
+        status: todayRecord.Status,
+        jam: todayRecord.Jam_Masuk,
+        jarak: todayRecord.Jarak_Meter || 0,
+        petugas: todayRecord.Metode || 'Petugas Sekolah',
+        offline: false,
+      });
+      setStep(3);
+    } else if (todayRecord.Status === 'Izin' || todayRecord.Status === 'Sakit' || todayRecord.Status === 'Alpa') {
+      setReceipt({
+        title: `Status Kehadiran Hari Ini — ${siswa.Nama}`,
+        status: todayRecord.Status,
+        jam: '-',
+        jarak: todayRecord.Jarak_Meter || 0,
+        petugas: todayRecord.Metode || 'Petugas Sekolah',
+        offline: false,
+      });
+      setStep(3);
+    }
+  }, [todayRecord, mode, siswa.Nama]);
 
   // Generate crisp QR code of student NISN
   useEffect(() => {
@@ -195,10 +222,15 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
 
         if (dist > settings.Radius_Meter) {
           setGpsError(
-            `Kamu berada di luar gerbang/sekolah, jarak kamu ${dist}m (batas maksimal ${settings.Radius_Meter}m). Silakan mendekat ke gerbang sekolah.`
+            `Kamu berada di luar area sekolah, jarak kamu ${dist}m (batas maksimal ${settings.Radius_Meter}m). Silakan mendekat ke area sekolah.`
           );
           return;
         }
+
+        // Auto-advance to Step 2 to show barcode
+        setTimeout(() => {
+          setStep(2);
+        }, 600);
       },
       (err) => {
         setCheckingGps(false);
@@ -217,31 +249,48 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
       const resp = await apiFetch<{ presensi: SheetPresensi | null }>(
         `/api/presensi/today-by-nisn/${siswa.NISN}`
       );
-      if (resp.presensi && resp.presensi.Jam_Masuk && resp.presensi.Jam_Masuk !== '-') {
-        setReceipt({
-          title: `Presensi Berhasil Dicatat — ${siswa.Nama}`,
-          status: resp.presensi.Status,
-          jam: resp.presensi.Jam_Masuk,
-          jarak: resp.presensi.Jarak_Meter || (distanceMeters ?? 0),
-          petugas: resp.presensi.Metode || 'Petugas Gerbang',
-          offline: false,
-        });
-        setStep(3);
-        onSuccess();
+      if (resp.presensi) {
+        if (mode === 'pulang') {
+          if (resp.presensi.Jam_Pulang && resp.presensi.Jam_Pulang !== '-') {
+            setReceipt({
+              title: `Presensi Pulang Berhasil Dicatat — ${siswa.Nama}`,
+              status: 'Pulang',
+              jam: resp.presensi.Jam_Pulang,
+              jarak: resp.presensi.Jarak_Meter || (distanceMeters ?? 0),
+              petugas: resp.presensi.Metode || 'Petugas Sekolah',
+              offline: false,
+            });
+            setStep(3);
+            onSuccess();
+          }
+        } else {
+          if (resp.presensi.Jam_Masuk && resp.presensi.Jam_Masuk !== '-') {
+            setReceipt({
+              title: `Presensi Masuk Berhasil Dicatat — ${siswa.Nama}`,
+              status: resp.presensi.Status,
+              jam: resp.presensi.Jam_Masuk,
+              jarak: resp.presensi.Jarak_Meter || (distanceMeters ?? 0),
+              petugas: resp.presensi.Metode || 'Petugas Sekolah',
+              offline: false,
+            });
+            setStep(3);
+            onSuccess();
+          }
+        }
       }
     } catch {
       // ignore transient poll error
     } finally {
       setPollingStatus(false);
     }
-  }, [apiFetch, distanceMeters, onSuccess, siswa.NISN, siswa.Nama]);
+  }, [apiFetch, distanceMeters, mode, onSuccess, siswa.NISN, siswa.Nama]);
 
   useEffect(() => {
-    if (step === 2 && mode === 'masuk' && !altFaceMode) {
+    if (step === 2 && !altFaceMode) {
       void checkGateScanStatus();
       const interval = setInterval(() => {
         void checkGateScanStatus();
-      }, 3000);
+      }, 2500);
       return () => clearInterval(interval);
     }
   }, [step, mode, altFaceMode, checkGateScanStatus]);
@@ -280,7 +329,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
       const methodLabel =
         mode === 'pulang'
           ? 'Pulang Mandiri GPS+Wajah'
-          : 'Presensi Mandiri GPS+Wajah (Gerbang)';
+          : 'Presensi Mandiri GPS+Wajah (Area Sekolah)';
 
       if (!isOnline) {
         enqueueOfflineAttendance({
@@ -359,7 +408,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
       <div className={`${cardCls} flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5`}>
         <div>
           <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-            Alur Presensi Gerbang Sekolah
+            Alur Presensi di Area Sekolah
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Batas Hadir Tepat Waktu:{' '}
@@ -384,7 +433,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
             }`}
           >
             <LogIn className="h-3.5 w-3.5" />
-            Absen Masuk (Gerbang)
+            Absen Masuk (Area Sekolah)
           </button>
           <button
             type="button"
@@ -456,16 +505,16 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
         </div>
       </div>
 
-      {/* STEP 1: Cek Lokasi Berdasarkan Geofencing Depan Gerbang */}
+      {/* STEP 1: Cek Lokasi Berdasarkan Geofencing Area Sekolah */}
       {step === 1 && (
         <div className={`${cardCls} p-5 sm:p-6 space-y-4`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Langkah 1: Cek Lokasi di Depan Gerbang Sekolah
+                Langkah 1: Cek Lokasi di Area Sekolah
               </h4>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Pastikan Anda telah sampai di depan gerbang {settings.Nama_Sekolah} (radius maks{' '}
+                Pastikan Anda telah berada di area {settings.Nama_Sekolah} (radius maks{' '}
                 <strong className="tabular-nums">{settings.Radius_Meter} meter</strong>).
               </p>
             </div>
@@ -506,7 +555,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
               className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#1E3A8A] px-5 py-3 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-60 transition shadow-sm"
             >
               <LocateFixed className="h-4 w-4" />
-              <span>{checkingGps ? 'Mendeteksi Posisi GPS Gerbang...' : 'Cek Lokasi di Depan Gerbang'}</span>
+              <span>{checkingGps ? 'Mendeteksi Posisi GPS Area Sekolah...' : 'Cek Lokasi di Area Sekolah'}</span>
             </button>
 
             {step1Done && (
@@ -522,21 +571,23 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
         </div>
       )}
 
-      {/* STEP 2: Tunjukkan Barcode ke Petugas Gerbang (WKS / Walas / Guru) */}
-      {step === 2 && mode === 'masuk' && !altFaceMode && (
+      {/* STEP 2: Tunjukkan Barcode ke Petugas Sekolah (WKS / Walas / Guru) */}
+      {step === 2 && !altFaceMode && (
         <div className="space-y-4">
           <div className={`${cardCls} p-6 sm:p-8 text-center space-y-5 border-2 border-[#1E3A8A]/30 dark:border-[#D4AF37]/40`}>
             {/* Header / Notice */}
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950/50 px-3.5 py-1 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
                 <ShieldCheck className="h-4 w-4" />
-                <span>Petugas Gerbang: WKS, Walas, atau Guru</span>
+                <span>Petugas Area Sekolah: WKS, Walas, atau Guru</span>
               </div>
               <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
-                Tunjukkan Barcode ke Petugas Gerbang
+                {mode === 'pulang' ? 'Tunjukkan Barcode Presensi Pulang' : 'Tunjukkan Barcode ke Petugas Sekolah'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                Silakan tunjukkan barcode di bawah ini kepada petugas gerbang yang berjaga untuk dipindai (scan) presensi.
+                {mode === 'pulang'
+                  ? 'Silakan tunjukkan barcode di bawah ini kepada petugas sekolah untuk dicatat presensi pulang.'
+                  : 'Silakan tunjukkan barcode di bawah ini kepada petugas sekolah (WKS, Walas, atau Guru) untuk dipindai (scan) presensi.'}
               </p>
             </div>
 
@@ -582,7 +633,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
                   <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-600" />
                 </span>
                 <span className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  Menunggu Scan oleh Petugas di Depan Gerbang...
+                  Menunggu Scan oleh Petugas di Area Sekolah...
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -615,10 +666,9 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
       )}
 
       {/* STEP 2 (Alternative): Face Verification Fallback */}
-      {step === 2 && (mode === 'pulang' || altFaceMode) && (
+      {step === 2 && altFaceMode && (
         <div className="space-y-3">
-          {altFaceMode && mode === 'masuk' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
               <span>
                 Mode <strong>Scan Wajah Mandiri (Pengganti Barcode)</strong> aktif.
               </span>
@@ -630,7 +680,6 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
                 Kembali ke Tampilkan Barcode
               </button>
             </div>
-          )}
 
           {submitError && (
             <div className="flex items-start gap-2 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-200">
@@ -656,7 +705,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
         </div>
       )}
 
-      {/* STEP 3: Presensi Berhasil Dicatat oleh Petugas Gerbang */}
+      {/* STEP 3: Presensi Berhasil Dicatat oleh Petugas Sekolah */}
       {step === 3 && receipt && (
         <div className="rounded-3xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 p-6 sm:p-8 text-center shadow-md space-y-5">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-300">
@@ -688,17 +737,17 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
             <div className="flex justify-between">
               <span className="text-slate-500 dark:text-slate-400">Waktu Tercatat</span>
               <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                {receipt.jam} WIB
+                {receipt.jam && receipt.jam !== '-' ? `${receipt.jam} WIB` : '-'}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-500 dark:text-slate-400">Petugas Pemindai</span>
               <span className="font-bold text-[#1E3A8A] dark:text-[#D4AF37] text-right truncate max-w-[200px]">
-                {receipt.petugas || 'Petugas Gerbang'}
+                {receipt.petugas || 'Petugas Sekolah'}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500 dark:text-slate-400">Jarak Lokasi ke Gerbang</span>
+              <span className="text-slate-500 dark:text-slate-400">Jarak Lokasi ke Sekolah</span>
               <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
                 {receipt.jarak} meter
               </span>
@@ -711,13 +760,25 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => resetFlow('masuk')}
-            className="inline-flex items-center justify-center rounded-2xl bg-[#1E3A8A] px-6 py-3 text-xs font-bold text-white hover:bg-[#172e6e] transition shadow-sm"
-          >
-            Selesai / Kembali
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {canCheckOut && mode !== 'pulang' && (!todayRecord?.Jam_Pulang || todayRecord.Jam_Pulang === '-') && (
+              <button
+                type="button"
+                onClick={() => resetFlow('pulang')}
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-[#D4AF37] px-5 py-3 text-xs font-extrabold text-[#11295B] hover:bg-[#c59f2e] transition shadow-sm"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Lanjut Absen Pulang</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => resetFlow('masuk')}
+              className="inline-flex items-center justify-center rounded-2xl bg-[#1E3A8A] px-6 py-3 text-xs font-bold text-white hover:bg-[#172e6e] transition shadow-sm"
+            >
+              Selesai / Kembali
+            </button>
+          </div>
         </div>
       )}
     </div>
