@@ -1,0 +1,975 @@
+import fs from 'fs';
+import path from 'path';
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  type PermissionKey,
+  type PublicUser,
+  type SheetGuru,
+  type SheetIzin,
+  type SheetKelas,
+  type SheetPelanggaran,
+  type SheetPresensi,
+  type SheetSettingSekolah,
+  type SheetSiswa,
+  type SheetUser,
+  type UserRole,
+  type WhatsAppLog,
+} from '../src/types/star.ts';
+import { hashPassword } from './auth.ts';
+
+export interface StarDatabase {
+  Users: SheetUser[];
+  Siswa: SheetSiswa[];
+  Guru: SheetGuru[];
+  Kelas: SheetKelas[];
+  Presensi: SheetPresensi[];
+  Izin: SheetIzin[];
+  Setting_Sekolah: SheetSettingSekolah;
+  Pelanggaran: SheetPelanggaran[];
+  WhatsAppLogs: WhatsAppLog[];
+}
+
+interface ServerSecretStore {
+  fonnteToken: string;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DB_FILE = path.join(DATA_DIR, 'star-db.json');
+const SECRET_FILE = path.join(DATA_DIR, 'star-secrets.json');
+
+function cleanEnvValue(raw?: string): string {
+  const val = (raw || '').trim();
+  if (!val || val.startsWith('MY_')) return '';
+  return val;
+}
+
+function cloneDefaultPermissions(): Record<UserRole, PermissionKey[]> {
+  return {
+    Admin: [...DEFAULT_ROLE_PERMISSIONS.Admin],
+    Kepsek: [...DEFAULT_ROLE_PERMISSIONS.Kepsek],
+    WKS: [...DEFAULT_ROLE_PERMISSIONS.WKS],
+    Walas: [...DEFAULT_ROLE_PERMISSIONS.Walas],
+    Guru_Mapel: [...DEFAULT_ROLE_PERMISSIONS.Guru_Mapel],
+    Siswa: [...DEFAULT_ROLE_PERMISSIONS.Siswa],
+    Ortu: [...DEFAULT_ROLE_PERMISSIONS.Ortu],
+  };
+}
+
+const DEFAULT_SETTINGS: SheetSettingSekolah = {
+  Nama_Sekolah: 'SMA Tarakanita',
+  Latitude_Sekolah: -6.24468,
+  Longitude_Sekolah: 106.79856,
+  Radius_Meter: 150,
+  Jam_Batas_Terlambat: '07:00',
+  Jam_Pulang_Min: '15:00',
+  Fonnte_Configured: Boolean(cleanEnvValue(process.env.FONNTE_TOKEN)),
+  Spreadsheet_URL: cleanEnvValue(process.env.SPREADSHEET_URL),
+  Apps_Script_URL: cleanEnvValue(process.env.APPS_SCRIPT_URL),
+  Logo_Sekolah_URL: '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg',
+  Banner_Sekolah_URL: '/src/assets/images/school_banner_tarakanita_1796395716030.jpg',
+  Nama_Kepsek: 'Dr. Yohanes Adi Wijaya, M.Pd.',
+  NIP_Kepsek: '197504122001121003',
+  Nama_WKS: 'Maria Magdalena Sari, S.Pd.',
+  NIP_WKS: '198108202006042011',
+  Nama_Walas_Default: 'Ignatius Budi Santoso, S.Si.',
+  NIP_Walas_Default: '198703152010011008',
+  TTD_Barcode_Aktif: true,
+  Alamat_Sekolah: 'Jl. Pulo Raya IV No. 17, Kebayoran Baru, Jakarta Selatan',
+  Auto_Sync_Interval_Min: 5,
+  Last_Sync_At: '',
+  Last_Sync_Status: 'Belum',
+  Last_Sync_Message: 'Belum tersinkron ke Google Spreadsheet',
+  Role_Permissions: cloneDefaultPermissions(),
+};
+
+function createEmptyDb(): StarDatabase {
+  return {
+    Users: [],
+    Siswa: [],
+    Guru: [],
+    Kelas: [],
+    Presensi: [],
+    Izin: [],
+    Setting_Sekolah: {
+      ...DEFAULT_SETTINGS,
+      Role_Permissions: cloneDefaultPermissions(),
+    },
+    Pelanggaran: [],
+    WhatsAppLogs: [],
+  };
+}
+
+let dbCache: StarDatabase | null = null;
+let secretCache: ServerSecretStore | null = null;
+
+function ensureDataDir(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+export function getDb(): StarDatabase {
+  if (dbCache) {
+    dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+    return dbCache;
+  }
+  ensureDataDir();
+  if (fs.existsSync(DB_FILE)) {
+    try {
+      const raw = fs.readFileSync(DB_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<StarDatabase>;
+      dbCache = {
+        Users: Array.isArray(parsed.Users) ? parsed.Users : [],
+        Siswa: Array.isArray(parsed.Siswa) ? parsed.Siswa : [],
+        Guru: Array.isArray(parsed.Guru) ? parsed.Guru : [],
+        Kelas: Array.isArray(parsed.Kelas) ? parsed.Kelas : [],
+        Presensi: Array.isArray(parsed.Presensi) ? parsed.Presensi : [],
+        Izin: Array.isArray(parsed.Izin) ? parsed.Izin : [],
+        Setting_Sekolah: {
+          ...DEFAULT_SETTINGS,
+          ...(parsed.Setting_Sekolah || {}),
+          Role_Permissions: {
+            ...cloneDefaultPermissions(),
+            ...(parsed.Setting_Sekolah?.Role_Permissions || {}),
+          },
+        },
+        Pelanggaran: Array.isArray(parsed.Pelanggaran) ? parsed.Pelanggaran : [],
+        WhatsAppLogs: Array.isArray(parsed.WhatsAppLogs) ? parsed.WhatsAppLogs : [],
+      };
+      syncDerivedKelas(dbCache);
+    } catch {
+      dbCache = createEmptyDb();
+    }
+  } else {
+    dbCache = createEmptyDb();
+  }
+  dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+  return dbCache;
+}
+
+export function syncDerivedKelas(db: StarDatabase): void {
+  const existingMap = new Map(db.Kelas.map((k) => [k.Nama_Kelas.toLowerCase(), k]));
+  const inferTingkat = (nama: string) => {
+    const prefix = nama.split(/[-\s.]/)[0]?.toUpperCase() || '';
+    if (prefix === 'XII' || prefix === '12') return 'XII';
+    if (prefix === 'XI' || prefix === '11') return 'XI';
+    if (prefix === 'X' || prefix === '10') return 'X';
+    return 'Umum';
+  };
+  for (const s of db.Siswa) {
+    const namaKelas = (s.Kelas || '').trim();
+    if (!namaKelas) continue;
+    const key = namaKelas.toLowerCase();
+    if (!existingMap.has(key)) {
+      const walas = db.Guru.find((g) => g.Kelas_Wali.trim().toLowerCase() === key);
+      const item: SheetKelas = {
+        Nama_Kelas: namaKelas,
+        Tingkat: inferTingkat(namaKelas),
+        Wali_Kelas_NIP: walas?.NIP || '',
+        Kapasitas: 36,
+      };
+      db.Kelas.push(item);
+      existingMap.set(key, item);
+    }
+  }
+  for (const g of db.Guru) {
+    const namaKelas = (g.Kelas_Wali || '').trim();
+    if (!namaKelas) continue;
+    const key = namaKelas.toLowerCase();
+    const existing = existingMap.get(key);
+    if (!existing) {
+      const item: SheetKelas = {
+        Nama_Kelas: namaKelas,
+        Tingkat: inferTingkat(namaKelas),
+        Wali_Kelas_NIP: g.NIP,
+        Kapasitas: 36,
+      };
+      db.Kelas.push(item);
+      existingMap.set(key, item);
+    } else if (!existing.Wali_Kelas_NIP) {
+      existing.Wali_Kelas_NIP = g.NIP;
+    }
+  }
+}
+
+export function saveDb(nextDb?: StarDatabase): void {
+  ensureDataDir();
+  const target = nextDb || getDb();
+  target.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+  dbCache = target;
+  const tmpFile = `${DB_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(target, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, DB_FILE);
+}
+
+export function getFonnteToken(): string {
+  const envToken = cleanEnvValue(process.env.FONNTE_TOKEN);
+  if (envToken) {
+    return envToken;
+  }
+  if (secretCache) {
+    return secretCache.fonnteToken;
+  }
+  ensureDataDir();
+  if (fs.existsSync(SECRET_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(SECRET_FILE, 'utf-8')) as Partial<ServerSecretStore>;
+      secretCache = { fonnteToken: typeof parsed.fonnteToken === 'string' ? parsed.fonnteToken : '' };
+      return secretCache.fonnteToken;
+    } catch {
+      secretCache = { fonnteToken: '' };
+    }
+  } else {
+    secretCache = { fonnteToken: '' };
+  }
+  return secretCache.fonnteToken;
+}
+
+export function setFonnteToken(token: string): void {
+  ensureDataDir();
+  secretCache = { fonnteToken: token.trim() };
+  const tmpFile = `${SECRET_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(secretCache, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, SECRET_FILE);
+  const db = getDb();
+  db.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+  saveDb(db);
+}
+
+export function toPublicUser(user: SheetUser): PublicUser {
+  const { Password_Hash: _removed, ...rest } = user;
+  return rest;
+}
+
+export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>): {
+  importedCounts: Record<string, number>;
+} {
+  const db = getDb();
+  const importedCounts: Record<string, number> = {};
+
+  if (Array.isArray(sheetsData.Siswa) && sheetsData.Siswa.length > 0) {
+    db.Siswa = sheetsData.Siswa.map((raw) => {
+      const r = raw as Record<string, unknown>;
+      const nisn = String(r.NISN || '').trim();
+      return {
+        NISN: nisn,
+        Nama: String(r.Nama || '').trim(),
+        Kelas: String(r.Kelas || '').trim(),
+        No_HP_Ortu: String(r.No_HP_Ortu || '').trim(),
+        NISN_Ortu_Login: String(r.NISN_Ortu_Login || nisn).trim(),
+        Foto_Wajah_URL: String(r.Foto_Wajah_URL || ''),
+        Face_Descriptor_JSON: String(r.Face_Descriptor_JSON || ''),
+        QR_Code_Data: String(r.QR_Code_Data || `STAR:${nisn}`),
+      };
+    }).filter((s) => s.NISN);
+    importedCounts.Siswa = db.Siswa.length;
+  }
+
+  if (Array.isArray(sheetsData.Guru) && sheetsData.Guru.length > 0) {
+    db.Guru = sheetsData.Guru.map((raw) => {
+      const r = raw as Record<string, unknown>;
+      return {
+        NIP: String(r.NIP || '').trim(),
+        Nama_Guru: String(r.Nama_Guru || '').trim(),
+        Role_Guru: (String(r.Role_Guru || 'Mapel') as SheetGuru['Role_Guru']),
+        Kelas_Wali: String(r.Kelas_Wali || '').trim(),
+        Mata_Pelajaran: String(r.Mata_Pelajaran || '').trim(),
+        No_HP_Guru: String(r.No_HP_Guru || '').trim(),
+      };
+    }).filter((g) => g.NIP);
+    importedCounts.Guru = db.Guru.length;
+  }
+
+  if (Array.isArray(sheetsData.Kelas) && sheetsData.Kelas.length > 0) {
+    db.Kelas = sheetsData.Kelas.map((raw) => {
+      const r = raw as Record<string, unknown>;
+      return {
+        Nama_Kelas: String(r.Nama_Kelas || '').trim(),
+        Tingkat: String(r.Tingkat || 'X').trim(),
+        Wali_Kelas_NIP: String(r.Wali_Kelas_NIP || '').trim(),
+        Kapasitas: Number(r.Kapasitas) || 36,
+      };
+    }).filter((k) => k.Nama_Kelas);
+    importedCounts.Kelas = db.Kelas.length;
+  }
+
+  if (Array.isArray(sheetsData.Presensi) && sheetsData.Presensi.length > 0) {
+    db.Presensi = sheetsData.Presensi.map((raw, idx) => {
+      const r = raw as Record<string, unknown>;
+      return {
+        ID: String(r.ID || `PRS-PULL-${idx}`),
+        Tanggal: String(r.Tanggal || '').slice(0, 10),
+        NISN: String(r.NISN || '').trim(),
+        Nama: String(r.Nama || '').trim(),
+        Kelas: String(r.Kelas || '').trim(),
+        Jam_Masuk: String(r.Jam_Masuk || '-'),
+        Jam_Pulang: String(r.Jam_Pulang || ''),
+        Status: (String(r.Status || 'Hadir') as SheetPresensi['Status']),
+        Foto_Bukti_URL: String(r.Foto_Bukti_URL || ''),
+        Latitude: Number(r.Latitude) || db.Setting_Sekolah.Latitude_Sekolah,
+        Longitude: Number(r.Longitude) || db.Setting_Sekolah.Longitude_Sekolah,
+        Jarak_Meter: Number(r.Jarak_Meter) || 0,
+        Metode: String(r.Metode || 'Google Sheets'),
+      };
+    }).filter((p) => p.NISN && p.Tanggal);
+    importedCounts.Presensi = db.Presensi.length;
+  }
+
+  if (Array.isArray(sheetsData.Izin) && sheetsData.Izin.length > 0) {
+    db.Izin = sheetsData.Izin.map((raw, idx) => {
+      const r = raw as Record<string, unknown>;
+      return {
+        ID: String(r.ID || `IZN-PULL-${idx}`),
+        Tanggal: String(r.Tanggal || '').slice(0, 10),
+        NISN: String(r.NISN || '').trim(),
+        Nama: String(r.Nama || '').trim(),
+        Kelas: String(r.Kelas || '').trim(),
+        Jenis: r.Jenis === 'Sakit' ? 'Sakit' : 'Izin',
+        Alasan: String(r.Alasan || ''),
+        Bukti_Foto_URL: String(r.Bukti_Foto_URL || ''),
+        Status_Approve: (String(r.Status_Approve || 'Pending') as SheetIzin['Status_Approve']),
+        Diapprove_Oleh: String(r.Diapprove_Oleh || ''),
+        Durasi_Hari: Number(r.Durasi_Hari) || 1,
+      };
+    });
+    importedCounts.Izin = db.Izin.length;
+  }
+
+  if (Array.isArray(sheetsData.Pelanggaran) && sheetsData.Pelanggaran.length > 0) {
+    db.Pelanggaran = sheetsData.Pelanggaran.map((raw, idx) => {
+      const r = raw as Record<string, unknown>;
+      return {
+        ID: String(r.ID || `PLG-PULL-${idx}`),
+        Tanggal: String(r.Tanggal || '').slice(0, 10),
+        NISN: String(r.NISN || '').trim(),
+        Nama: String(r.Nama || '').trim(),
+        Kelas: String(r.Kelas || '').trim(),
+        Jenis_Pelanggaran: r.Jenis_Pelanggaran === 'Alpa' ? 'Alpa' : 'Terlambat',
+        Keterangan: String(r.Keterangan || ''),
+        Tindak_Lanjut: String(r.Tindak_Lanjut || ''),
+      };
+    });
+    importedCounts.Pelanggaran = db.Pelanggaran.length;
+  }
+
+  syncDerivedKelas(db);
+  saveDb(db);
+  return { importedCounts };
+}
+
+export function restoreDatabaseFromBackup(payload: {
+  Users?: unknown[];
+  Siswa?: unknown[];
+  Guru?: unknown[];
+  Kelas?: unknown[];
+  Presensi?: unknown[];
+  Izin?: unknown[];
+  Setting_Sekolah?: unknown;
+  Pelanggaran?: unknown[];
+  WhatsAppLogs?: unknown[];
+  defaultNewUserPassword?: string;
+}): { restoredCounts: Record<string, number> } {
+  const currentDb = getDb();
+  const existingUsersByUsername = new Map(
+    currentDb.Users.map((u) => [u.Username.toLowerCase(), u])
+  );
+  const restoredCounts: Record<string, number> = {};
+
+  if (Array.isArray(payload.Users) && payload.Users.length > 0) {
+    const validRoles = new Set<UserRole>(['Admin', 'Kepsek', 'WKS', 'Walas', 'Siswa', 'Ortu', 'Guru_Mapel']);
+    const fallbackPass =
+      payload.defaultNewUserPassword && payload.defaultNewUserPassword.length >= 6
+        ? payload.defaultNewUserPassword
+        : null;
+    const restoredUsers: SheetUser[] = [];
+    for (const raw of payload.Users) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const username = String(r.Username || '').trim();
+      const role = String(r.Role || '').trim() as UserRole;
+      if (!username || !validRoles.has(role)) continue;
+      const prev = existingUsersByUsername.get(username.toLowerCase());
+      const rawHash = typeof r.Password_Hash === 'string' ? r.Password_Hash.trim() : '';
+      let passwordHash = '';
+      if (rawHash.includes(':') && rawHash.length > 24) {
+        passwordHash = rawHash;
+      } else if (prev?.Password_Hash) {
+        passwordHash = prev.Password_Hash;
+      } else if (fallbackPass) {
+        passwordHash = hashPassword(fallbackPass);
+      } else {
+        continue;
+      }
+      restoredUsers.push({
+        Username: username,
+        Password_Hash: passwordHash,
+        Role: role,
+        NISN_NIP_Terkait: String(r.NISN_NIP_Terkait || '').trim(),
+        No_HP: String(r.No_HP || '').trim(),
+        Nama_Lengkap: String(r.Nama_Lengkap || username).trim(),
+      });
+    }
+    // Never remove all Admins accidentally
+    if (!restoredUsers.some((u) => u.Role === 'Admin')) {
+      for (const prevAdmin of currentDb.Users.filter((u) => u.Role === 'Admin')) {
+        restoredUsers.unshift(prevAdmin);
+      }
+    }
+    if (restoredUsers.length > 0) {
+      currentDb.Users = restoredUsers;
+      restoredCounts.Users = restoredUsers.length;
+    }
+  }
+
+  // Re-use sheet hydrator for Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran
+  const { importedCounts } = hydrateDatabaseFromSheets({
+    Siswa: Array.isArray(payload.Siswa) ? payload.Siswa : [],
+    Guru: Array.isArray(payload.Guru) ? payload.Guru : [],
+    Kelas: Array.isArray(payload.Kelas) ? payload.Kelas : [],
+    Presensi: Array.isArray(payload.Presensi) ? payload.Presensi : [],
+    Izin: Array.isArray(payload.Izin) ? payload.Izin : [],
+    Pelanggaran: Array.isArray(payload.Pelanggaran) ? payload.Pelanggaran : [],
+  });
+  Object.assign(restoredCounts, importedCounts);
+
+  const dbAfter = getDb();
+  const settingObj = Array.isArray(payload.Setting_Sekolah)
+    ? payload.Setting_Sekolah[0]
+    : payload.Setting_Sekolah;
+  if (settingObj && typeof settingObj === 'object') {
+    const s = settingObj as Record<string, unknown>;
+    const nextSettings = { ...dbAfter.Setting_Sekolah };
+    if (typeof s.Nama_Sekolah === 'string' && s.Nama_Sekolah.trim()) nextSettings.Nama_Sekolah = s.Nama_Sekolah.trim();
+    if (typeof s.Alamat_Sekolah === 'string' && s.Alamat_Sekolah.trim()) nextSettings.Alamat_Sekolah = s.Alamat_Sekolah.trim();
+    if (Number.isFinite(Number(s.Latitude_Sekolah))) nextSettings.Latitude_Sekolah = Number(s.Latitude_Sekolah);
+    if (Number.isFinite(Number(s.Longitude_Sekolah))) nextSettings.Longitude_Sekolah = Number(s.Longitude_Sekolah);
+    if (Number.isFinite(Number(s.Radius_Meter)) && Number(s.Radius_Meter) >= 20) {
+      nextSettings.Radius_Meter = Number(s.Radius_Meter);
+    }
+    if (typeof s.Jam_Batas_Terlambat === 'string' && s.Jam_Batas_Terlambat.trim()) {
+      nextSettings.Jam_Batas_Terlambat = s.Jam_Batas_Terlambat.trim();
+    }
+    if (typeof s.Jam_Pulang_Min === 'string' && s.Jam_Pulang_Min.trim()) {
+      nextSettings.Jam_Pulang_Min = s.Jam_Pulang_Min.trim();
+    }
+    if (typeof s.Spreadsheet_URL === 'string' && s.Spreadsheet_URL.startsWith('https://docs.google.com/')) {
+      nextSettings.Spreadsheet_URL = s.Spreadsheet_URL.trim();
+    }
+    if (typeof s.Nama_Kepsek === 'string' && s.Nama_Kepsek.trim()) nextSettings.Nama_Kepsek = s.Nama_Kepsek.trim();
+    if (typeof s.NIP_Kepsek === 'string') nextSettings.NIP_Kepsek = s.NIP_Kepsek.trim();
+    if (typeof s.Nama_WKS === 'string' && s.Nama_WKS.trim()) nextSettings.Nama_WKS = s.Nama_WKS.trim();
+    if (typeof s.NIP_WKS === 'string') nextSettings.NIP_WKS = s.NIP_WKS.trim();
+    if (typeof s.Nama_Walas_Default === 'string' && s.Nama_Walas_Default.trim()) {
+      nextSettings.Nama_Walas_Default = s.Nama_Walas_Default.trim();
+    }
+    if (typeof s.NIP_Walas_Default === 'string') nextSettings.NIP_Walas_Default = s.NIP_Walas_Default.trim();
+    if (typeof s.TTD_Barcode_Aktif === 'boolean') nextSettings.TTD_Barcode_Aktif = s.TTD_Barcode_Aktif;
+    if (Number.isFinite(Number(s.Auto_Sync_Interval_Min)) && Number(s.Auto_Sync_Interval_Min) >= 0) {
+      nextSettings.Auto_Sync_Interval_Min = Number(s.Auto_Sync_Interval_Min);
+    }
+    if (typeof s.Logo_Sekolah_URL === 'string' && s.Logo_Sekolah_URL.trim()) {
+      nextSettings.Logo_Sekolah_URL = s.Logo_Sekolah_URL.trim();
+    }
+    if (typeof s.Banner_Sekolah_URL === 'string' && s.Banner_Sekolah_URL.trim()) {
+      nextSettings.Banner_Sekolah_URL = s.Banner_Sekolah_URL.trim();
+    }
+    dbAfter.Setting_Sekolah = nextSettings;
+    restoredCounts.Setting_Sekolah = 1;
+  }
+
+  saveDb(dbAfter);
+  return { restoredCounts };
+}
+
+function isoDateDaysAgo(daysAgo: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return d.toISOString().slice(0, 10);
+}
+
+export function seedSampleSchoolDataset(samplePassword: string): {
+  usersAdded: number;
+  siswaAdded: number;
+  guruAdded: number;
+  kelasAdded: number;
+  presensiAdded: number;
+  izinAdded: number;
+  pelanggaranAdded: number;
+  waLogsAdded: number;
+} {
+  const db = getDb();
+  const pwHash = hashPassword(samplePassword);
+
+  const sampleGuru: SheetGuru[] = [
+    {
+      NIP: '197504122001121003',
+      Nama_Guru: 'Dr. Yohanes Adi Wijaya, M.Pd.',
+      Role_Guru: 'Kepsek',
+      Kelas_Wali: '',
+      Mata_Pelajaran: 'Manajemen Pendidikan',
+      No_HP_Guru: '628121000001',
+    },
+    {
+      NIP: '198108202006042011',
+      Nama_Guru: 'Maria Magdalena Sari, S.Pd.',
+      Role_Guru: 'WKS',
+      Kelas_Wali: '',
+      Mata_Pelajaran: 'Bimbingan Konseling',
+      No_HP_Guru: '628121000002',
+    },
+    {
+      NIP: '198703152010011008',
+      Nama_Guru: 'Ignatius Budi Santoso, S.Si.',
+      Role_Guru: 'Walas',
+      Kelas_Wali: 'XII.A',
+      Mata_Pelajaran: 'Fisika',
+      No_HP_Guru: '628121000003',
+    },
+    {
+      NIP: '199011042014022005',
+      Nama_Guru: 'Theresia Ratna Dewi, M.Pd.',
+      Role_Guru: 'Walas',
+      Kelas_Wali: 'XI.A',
+      Mata_Pelajaran: 'Ekonomi',
+      No_HP_Guru: '628121000004',
+    },
+    {
+      NIP: '199305192018031002',
+      Nama_Guru: 'Antonius Hendra Kusuma, S.Kom.',
+      Role_Guru: 'Mapel',
+      Kelas_Wali: '',
+      Mata_Pelajaran: 'Informatika',
+      No_HP_Guru: '628121000005',
+    },
+  ];
+
+  const sampleSiswa: SheetSiswa[] = [
+    {
+      NISN: '0071234501',
+      Nama: 'Clara Anastasia Putri',
+      Kelas: 'XII.A',
+      No_HP_Ortu: '628131111001',
+      NISN_Ortu_Login: '0071234501',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0071234501',
+    },
+    {
+      NISN: '0071234502',
+      Nama: 'Gabriel Rafael Pratama',
+      Kelas: 'XII.B',
+      No_HP_Ortu: '628131111002',
+      NISN_Ortu_Login: '0071234502',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0071234502',
+    },
+    {
+      NISN: '0071234503',
+      Nama: 'Benedictus Kevin Wijaya',
+      Kelas: 'XII.C',
+      No_HP_Ortu: '628131111003',
+      NISN_Ortu_Login: '0071234503',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0071234503',
+    },
+    {
+      NISN: '0071234504',
+      Nama: 'Angela Felicia Hartono',
+      Kelas: 'XII.D',
+      No_HP_Ortu: '628131111004',
+      NISN_Ortu_Login: '0071234504',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0071234504',
+    },
+    {
+      NISN: '0071234505',
+      Nama: 'Dionisius Arga Nugroho',
+      Kelas: 'XII.E',
+      No_HP_Ortu: '628131111005',
+      NISN_Ortu_Login: '0071234505',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0071234505',
+    },
+    {
+      NISN: '0082234506',
+      Nama: 'Veronika Michelle Tan',
+      Kelas: 'XI.A',
+      No_HP_Ortu: '628131111006',
+      NISN_Ortu_Login: '0082234506',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0082234506',
+    },
+    {
+      NISN: '0082234507',
+      Nama: 'Michael Stefanus Gunawan',
+      Kelas: 'XI.B',
+      No_HP_Ortu: '628131111007',
+      NISN_Ortu_Login: '0082234507',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0082234507',
+    },
+    {
+      NISN: '0082234508',
+      Nama: 'Elisabeth Nadia Kusuma',
+      Kelas: 'XI.C',
+      No_HP_Ortu: '628131111008',
+      NISN_Ortu_Login: '0082234508',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0082234508',
+    },
+    {
+      NISN: '0093234509',
+      Nama: 'Christophorus Evan Susilo',
+      Kelas: 'X.A',
+      No_HP_Ortu: '628131111009',
+      NISN_Ortu_Login: '0093234509',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0093234509',
+    },
+    {
+      NISN: '0093234510',
+      Nama: 'Agnes Gabriella Halim',
+      Kelas: 'X.B',
+      No_HP_Ortu: '628131111010',
+      NISN_Ortu_Login: '0093234510',
+      Foto_Wajah_URL: '',
+      Face_Descriptor_JSON: '',
+      QR_Code_Data: 'STAR:0093234510',
+    },
+  ];
+
+  const sampleUsers: SheetUser[] = [
+    {
+      Username: 'kepsek',
+      Password_Hash: pwHash,
+      Role: 'Kepsek',
+      NISN_NIP_Terkait: '197504122001121003',
+      No_HP: '628121000001',
+      Nama_Lengkap: 'Dr. Yohanes Adi Wijaya, M.Pd.',
+    },
+    {
+      Username: 'wks',
+      Password_Hash: pwHash,
+      Role: 'WKS',
+      NISN_NIP_Terkait: '198108202006042011',
+      No_HP: '628121000002',
+      Nama_Lengkap: 'Maria Magdalena Sari, S.Pd.',
+    },
+    {
+      Username: 'walas',
+      Password_Hash: pwHash,
+      Role: 'Walas',
+      NISN_NIP_Terkait: '198703152010011008',
+      No_HP: '628121000003',
+      Nama_Lengkap: 'Ignatius Budi Santoso, S.Si.',
+    },
+    {
+      Username: 'gurumapel',
+      Password_Hash: pwHash,
+      Role: 'Guru_Mapel',
+      NISN_NIP_Terkait: '199305192018031002',
+      No_HP: '628121000005',
+      Nama_Lengkap: 'Antonius Hendra Kusuma, S.Kom.',
+    },
+    {
+      Username: 'siswa',
+      Password_Hash: pwHash,
+      Role: 'Siswa',
+      NISN_NIP_Terkait: '0071234501',
+      No_HP: '628131111001',
+      Nama_Lengkap: 'Clara Anastasia Putri',
+    },
+    {
+      Username: 'ortu',
+      Password_Hash: pwHash,
+      Role: 'Ortu',
+      NISN_NIP_Terkait: '0071234501',
+      No_HP: '628131111001',
+      Nama_Lengkap: 'Bapak/Ibu Orang Tua Clara',
+    },
+  ];
+
+  let usersAdded = 0;
+  for (const u of sampleUsers) {
+    if (!db.Users.some((existing) => existing.Username.toLowerCase() === u.Username.toLowerCase())) {
+      db.Users.push(u);
+      usersAdded += 1;
+    }
+  }
+
+  let guruAdded = 0;
+  for (const g of sampleGuru) {
+    if (!db.Guru.some((existing) => existing.NIP === g.NIP)) {
+      db.Guru.push(g);
+      guruAdded += 1;
+    }
+  }
+
+  let siswaAdded = 0;
+  for (const s of sampleSiswa) {
+    if (!db.Siswa.some((existing) => existing.NISN === s.NISN)) {
+      db.Siswa.push(s);
+      siswaAdded += 1;
+    }
+  }
+
+  const sampleKelas: SheetKelas[] = [
+    { Nama_Kelas: 'X.A', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'X.B', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'X.C', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'X.D', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'X.E', Tingkat: 'X', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XI.A', Tingkat: 'XI', Wali_Kelas_NIP: '199011042014022005', Kapasitas: 36 },
+    { Nama_Kelas: 'XI.B', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XI.C', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XI.D', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XI.E', Tingkat: 'XI', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XII.A', Tingkat: 'XII', Wali_Kelas_NIP: '198703152010011008', Kapasitas: 36 },
+    { Nama_Kelas: 'XII.B', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XII.C', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XII.D', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+    { Nama_Kelas: 'XII.E', Tingkat: 'XII', Wali_Kelas_NIP: '', Kapasitas: 36 },
+  ];
+  let kelasAdded = 0;
+  for (const k of sampleKelas) {
+    if (!db.Kelas.some((existing) => existing.Nama_Kelas === k.Nama_Kelas)) {
+      db.Kelas.push(k);
+      kelasAdded += 1;
+    }
+  }
+  syncDerivedKelas(db);
+
+  let presensiAdded = 0;
+  const statuses: Array<'Hadir' | 'Terlambat' | 'Izin' | 'Sakit' | 'Alpa'> = [
+    'Hadir',
+    'Hadir',
+    'Hadir',
+    'Terlambat',
+    'Hadir',
+    'Izin',
+    'Hadir',
+    'Alpa',
+    'Hadir',
+    'Sakit',
+  ];
+  for (let day = 6; day >= 0; day--) {
+    const tanggal = isoDateDaysAgo(day);
+    sampleSiswa.forEach((s, idx) => {
+      if (day === 0 && s.NISN === '0071234501') return;
+      const prsId = `PRS-${tanggal}-${s.NISN}`;
+      if (db.Presensi.some((p) => p.ID === prsId || (p.Tanggal === tanggal && p.NISN === s.NISN))) {
+        return;
+      }
+      let status = statuses[(idx + day) % statuses.length];
+      if (s.NISN === '0071234502' && day <= 2) status = 'Terlambat';
+      if (s.NISN === '0071234505' && day <= 3) status = 'Alpa';
+      const jamMasuk =
+        status === 'Hadir'
+          ? `06:${42 + ((idx * 3) % 16)}`
+          : status === 'Terlambat'
+            ? `07:${12 + ((idx * 4) % 25)}`
+            : '-';
+      const jamPulang = status === 'Hadir' || status === 'Terlambat' ? (day > 0 ? '15:10' : '') : '-';
+
+      db.Presensi.push({
+        ID: prsId,
+        Tanggal: tanggal,
+        NISN: s.NISN,
+        Nama: s.Nama,
+        Kelas: s.Kelas,
+        Jam_Masuk: jamMasuk,
+        Jam_Pulang: jamPulang,
+        Status: status,
+        Foto_Bukti_URL: '',
+        Latitude: db.Setting_Sekolah.Latitude_Sekolah,
+        Longitude: db.Setting_Sekolah.Longitude_Sekolah,
+        Jarak_Meter: 24 + ((idx * 7) % 60),
+        Metode: status === 'Hadir' || status === 'Terlambat' ? 'GPS+QR+Wajah' : 'Sistem',
+      });
+      presensiAdded += 1;
+    });
+  }
+
+  const sampleIzin: SheetIzin[] = [
+    {
+      ID: 'IZN-001',
+      Tanggal: isoDateDaysAgo(0),
+      NISN: '0071234504',
+      Nama: 'Angela Felicia Hartono',
+      Kelas: 'XII-IPA-1',
+      Jenis: 'Sakit',
+      Alasan: 'Demam tinggi dan surat keterangan dokter terlampir.',
+      Bukti_Foto_URL: '',
+      Status_Approve: 'Pending',
+      Diapprove_Oleh: '',
+      Durasi_Hari: 1,
+      Tipe_Pemohon: 'Siswa',
+    },
+    {
+      ID: 'IZN-002',
+      Tanggal: isoDateDaysAgo(0),
+      NISN: '0082234506',
+      Nama: 'Veronika Michelle Tan',
+      Kelas: 'XI-IPS-1',
+      Jenis: 'Izin',
+      Alasan: 'Mengikuti lomba olimpiade ekonomi tingkat provinsi selama 4 hari.',
+      Bukti_Foto_URL: '',
+      Status_Approve: 'Pending',
+      Diapprove_Oleh: '',
+      Durasi_Hari: 4,
+      Tipe_Pemohon: 'Siswa',
+    },
+    {
+      ID: 'IZN-003',
+      Tanggal: isoDateDaysAgo(0),
+      NISN: '198703152010011008',
+      Nama: 'Ignatius Budi Santoso, S.Si.',
+      Kelas: 'XII-IPA-1',
+      Jenis: 'Izin',
+      Alasan: 'Pelatihan Kurikulum Nasional Dinas Pendidikan.',
+      Bukti_Foto_URL: '',
+      Status_Approve: 'Pending',
+      Diapprove_Oleh: '',
+      Durasi_Hari: 2,
+      Tipe_Pemohon: 'Guru',
+    },
+    {
+      ID: 'IZN-004',
+      Tanggal: isoDateDaysAgo(1),
+      NISN: '0071234501',
+      Nama: 'Clara Anastasia Putri',
+      Kelas: 'XII-IPA-1',
+      Jenis: 'Izin',
+      Alasan: 'Kegiatan lomba paduan suara sekolah tingkat wilayah.',
+      Bukti_Foto_URL: '',
+      Status_Approve: 'Disetujui',
+      Diapprove_Oleh: 'Ignatius Budi Santoso, S.Si. (Walas)',
+      Durasi_Hari: 1,
+      Tipe_Pemohon: 'Siswa',
+    },
+  ];
+  let izinAdded = 0;
+  for (const iz of sampleIzin) {
+    if (!db.Izin.some((x) => x.ID === iz.ID)) {
+      db.Izin.push(iz);
+      izinAdded += 1;
+    }
+  }
+
+  const samplePelanggaran: SheetPelanggaran[] = [
+    {
+      ID: 'PLG-001',
+      Tanggal: isoDateDaysAgo(0),
+      NISN: '0071234502',
+      Nama: 'Gabriel Rafael Pratama',
+      Kelas: 'XII-IPA-1',
+      Jenis_Pelanggaran: 'Terlambat',
+      Keterangan: 'Terlambat 3 hari berturut-turut melewati pukul 07:00 WIB.',
+      Tindak_Lanjut: 'Perlu Teguran WA Orang Tua',
+    },
+    {
+      ID: 'PLG-002',
+      Tanggal: isoDateDaysAgo(0),
+      NISN: '0071234505',
+      Nama: 'Dionisius Arga Nugroho',
+      Kelas: 'XII-IPA-1',
+      Jenis_Pelanggaran: 'Alpa',
+      Keterangan: 'Tidak hadir tanpa keterangan 4 kali dalam minggu berjalan.',
+      Tindak_Lanjut: 'Surat Panggilan Orang Tua',
+    },
+  ];
+  let pelanggaranAdded = 0;
+  for (const pl of samplePelanggaran) {
+    if (!db.Pelanggaran.some((x) => x.ID === pl.ID)) {
+      db.Pelanggaran.push(pl);
+      pelanggaranAdded += 1;
+    }
+  }
+
+  const sampleWaLogs: WhatsAppLog[] = [
+    {
+      ID: 'WA-SAMPLE-001',
+      Timestamp: new Date().toISOString(),
+      Target_HP: '628131111001',
+      Nama_Penerima: 'Orang Tua Clara Anastasia Putri',
+      Jenis: 'Notifikasi Presensi Hadir',
+      Pesan: 'Ananda Clara Anastasia Putri telah hadir di sekolah pukul 06:45 WIB (Tepat Waktu).',
+      Status: 'Terkirim',
+      Detail: 'Simulasi log notifikasi Fonnte data percobaan',
+    },
+    {
+      ID: 'WA-SAMPLE-002',
+      Timestamp: new Date().toISOString(),
+      Target_HP: '628131111002',
+      Nama_Penerima: 'Orang Tua Gabriel Rafael Pratama',
+      Jenis: 'Teguran Keterlambatan',
+      Pesan: 'Pemberitahuan: Ananda Gabriel Rafael Pratama tercatat terlambat 3x minggu ini.',
+      Status: 'Terkirim',
+      Detail: 'Simulasi log teguran WKS Kesiswaan',
+    },
+    {
+      ID: 'WA-SAMPLE-003',
+      Timestamp: new Date().toISOString(),
+      Target_HP: '628131111005',
+      Nama_Penerima: 'Orang Tua Dionisius Arga Nugroho',
+      Jenis: 'Peringatan Alpa 08:00',
+      Pesan: 'Ananda Dionisius Arga Nugroho belum tercatat hadir sampai pukul 08:00 WIB.',
+      Status: 'Terkirim',
+      Detail: 'Simulasi auto-check Alpa 08:00',
+    },
+  ];
+  let waLogsAdded = 0;
+  for (const w of sampleWaLogs) {
+    if (!db.WhatsAppLogs.some((x) => x.ID === w.ID)) {
+      db.WhatsAppLogs.push(w);
+      waLogsAdded += 1;
+    }
+  }
+
+  saveDb(db);
+  return {
+    usersAdded,
+    siswaAdded,
+    guruAdded,
+    kelasAdded,
+    presensiAdded,
+    izinAdded,
+    pelanggaranAdded,
+    waLogsAdded,
+  };
+}
+
+export function resetSchoolDataKeepUsers(): { preservedUsers: number; settings: SheetSettingSekolah } {
+  const current = getDb();
+  const preservedUsers = current.Users;
+  const resetDb: StarDatabase = {
+    Users: preservedUsers,
+    Siswa: [],
+    Guru: [],
+    Kelas: [],
+    Presensi: [],
+    Izin: [],
+    Pelanggaran: [],
+    WhatsAppLogs: [],
+    Setting_Sekolah: {
+      ...DEFAULT_SETTINGS,
+      Spreadsheet_URL: current.Setting_Sekolah.Spreadsheet_URL || '',
+      Apps_Script_URL: current.Setting_Sekolah.Apps_Script_URL || '',
+      Fonnte_Configured: Boolean(getFonnteToken()),
+      Last_Sync_At: '',
+      Last_Sync_Status: 'Belum',
+      Last_Sync_Message: 'Data sekolah telah direset ke 0 / Default (akun pengguna dipertahankan).',
+      Role_Permissions: cloneDefaultPermissions(),
+    },
+  };
+  saveDb(resetDb);
+  return { preservedUsers: preservedUsers.length, settings: resetDb.Setting_Sekolah };
+}

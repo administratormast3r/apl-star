@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "STAR - School of Tarakanita Attendance Record",
+  "short_name": "STAR",
+  "description": "Kedisiplinan yang Terdata dengan Presisi — Sistem Presensi Siswa PWA.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#1E3A8A",
+  "theme_color": "#1E3A8A",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

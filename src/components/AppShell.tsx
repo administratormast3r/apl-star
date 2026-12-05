@@ -1,0 +1,1390 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  BarChart3,
+  Bell,
+  BookOpen,
+  CalendarCheck2,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ClipboardList,
+  CloudDownload,
+  CloudUpload,
+  Database,
+  Eye,
+  EyeOff,
+  FileBarChart2,
+  FileCheck2,
+  FileSpreadsheet,
+  GraduationCap,
+  Home,
+  Info,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  QrCode,
+  School,
+  Send,
+  Settings,
+  ShieldCheck,
+  Sun,
+  User,
+  Users,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import type { PermissionKey, UserRole } from '../types/star';
+import { AboutView } from './AboutView';
+import { AdminDashboard } from './dashboards/AdminDashboard';
+import { LeadershipDashboard } from './dashboards/LeadershipDashboard';
+import { StudentParentDashboard } from './dashboards/StudentParentDashboard';
+import { WalasGuruDashboard } from './dashboards/WalasGuruDashboard';
+import { BukuPanduanView } from './docs/BukuPanduanView';
+import { GateOfficerScanner } from './attendance/GateOfficerScanner';
+import { LaporanView } from './LaporanView';
+import { RoleGuard } from './RoleGuard';
+
+const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
+
+interface NavItem {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: UserRole[];
+  permission?: PermissionKey;
+  group?: 'main' | 'settings' | 'bottom';
+}
+
+const NAV_ITEMS: NavItem[] = [
+  // 1. Dashboard (First for all roles)
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    icon: LayoutDashboard,
+    roles: ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'],
+    group: 'main',
+  },
+
+  // 2-4. Admin Data Master (Ordered: Dashboard, Data Siswa, Data Guru, Data Kelas, Laporan, Buku Panduan)
+  { id: 'siswa', label: 'Data Siswa', icon: GraduationCap, roles: ['Admin'], permission: 'manage_siswa', group: 'main' },
+  { id: 'guru', label: 'Data Guru', icon: Users, roles: ['Admin'], permission: 'manage_guru', group: 'main' },
+  { id: 'kelas', label: 'Data Kelas', icon: School, roles: ['Admin'], permission: 'manage_kelas', group: 'main' },
+
+  // Role-specific middle items (Kepsek / WKS / Walas / Guru_Mapel / Siswa / Ortu)
+  { id: 'laporan-kehadiran', label: 'Grafik & Rekap Sekolah', icon: BarChart3, roles: ['Kepsek'], group: 'main' },
+  { id: 'laporan-keterlambatan', label: 'Siswa Bermasalah', icon: AlertTriangle, roles: ['Kepsek'], group: 'main' },
+  { id: 'rekap-tingkat', label: 'Rekap Per Tingkat', icon: ClipboardList, roles: ['Kepsek'], group: 'main' },
+  { id: 'izin-guru', label: 'Approve Izin Guru', icon: FileCheck2, roles: ['Kepsek'], permission: 'approve_izin_guru', group: 'main' },
+
+  // Scan Barcode Gerbang (Petugas: WKS, Walas, Guru_Mapel, Admin)
+  {
+    id: 'scan-gerbang',
+    label: 'Scan Barcode Gerbang',
+    icon: QrCode,
+    roles: ['WKS', 'Walas', 'Guru_Mapel', 'Admin'],
+    group: 'main',
+  },
+
+  { id: 'monitoring-terlambat', label: 'Monitoring Terlambat', icon: AlertTriangle, roles: ['WKS'], group: 'main' },
+  { id: 'pelanggaran', label: 'Data Pelanggaran', icon: ClipboardList, roles: ['WKS'], permission: 'manage_pelanggaran', group: 'main' },
+  { id: 'rekap-izin', label: 'Rekap Izin/Sakit', icon: FileCheck2, roles: ['WKS'], group: 'main' },
+
+  { id: 'absensi-kelas', label: 'Absensi Kelas Saya', icon: CalendarCheck2, roles: ['Walas'], group: 'main' },
+  { id: 'rekap-bulanan', label: 'Rekap Bulanan', icon: BarChart3, roles: ['Walas'], permission: 'export_reports', group: 'main' },
+  { id: 'izin-kelas', label: 'Izin Kelas Saya', icon: FileCheck2, roles: ['Walas'], permission: 'approve_izin_siswa', group: 'main' },
+  { id: 'kirim-laporan', label: 'Kirim Laporan WA', icon: Send, roles: ['Walas'], permission: 'send_whatsapp', group: 'main' },
+
+  { id: 'absensi-mapel', label: 'Absensi Per Mapel', icon: QrCode, roles: ['Guru_Mapel'], group: 'main' },
+  { id: 'rekap-mapel', label: 'Rekap Kelas Diajar', icon: BarChart3, roles: ['Guru_Mapel'], group: 'main' },
+
+  { id: 'riwayat', label: 'Riwayat Absen', icon: CalendarCheck2, roles: ['Siswa', 'Ortu'], group: 'main' },
+  { id: 'izin', label: 'Ajukan Izin/Sakit', icon: FileCheck2, roles: ['Siswa'], group: 'main' },
+  { id: 'kartu-qr', label: 'Kartu QR Saya', icon: QrCode, roles: ['Siswa'], group: 'main' },
+  { id: 'notifikasi', label: 'Notifikasi WA', icon: Bell, roles: ['Ortu'], group: 'main' },
+  { id: 'profil', label: 'Profil', icon: User, roles: ['Siswa', 'Ortu'], group: 'main' },
+
+  // 5. Laporan (After Data Kelas for Admin)
+  {
+    id: 'laporan',
+    label: 'Laporan',
+    icon: FileBarChart2,
+    roles: ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'],
+    permission: 'view_reports',
+    group: 'main',
+  },
+
+  // 6. Buku Panduan (After Laporan)
+  {
+    id: 'buku-panduan',
+    label: 'Buku Panduan',
+    icon: BookOpen,
+    roles: ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'],
+    permission: 'view_guide',
+    group: 'main',
+  },
+
+  // Admin Pengaturan Group (Dedicated Sub-Menus inside Side Menu Pengaturan)
+  {
+    id: 'pengaturan',
+    label: 'Sekolah, Logo & TTD',
+    icon: Settings,
+    roles: ['Admin'],
+    group: 'settings',
+  },
+  {
+    id: 'pengaturan-sheet',
+    label: 'Spreadsheet & Fonnte',
+    icon: Database,
+    roles: ['Admin'],
+    group: 'settings',
+  },
+  {
+    id: 'pengaturan-backup',
+    label: 'Backup & Restore',
+    icon: Archive,
+    roles: ['Admin'],
+    group: 'settings',
+  },
+  {
+    id: 'pengaturan-users',
+    label: 'Manajemen User & Role',
+    icon: ShieldCheck,
+    roles: ['Admin'],
+    group: 'settings',
+  },
+
+  // Pinned Bottom Tentang Aplikasi
+  {
+    id: 'tentang',
+    label: 'Tentang Aplikasi',
+    icon: Info,
+    roles: ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'],
+    group: 'bottom',
+  },
+];
+
+export const AppShell: React.FC = () => {
+  const { user, siswa, guru, settings, logout, apiFetch, offlineSyncCount, hasPermission, triggerSync, syncBusy } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const isOnline = useOnlineStatus();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('star_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [settingsGroupOpen, setSettingsGroupOpen] = useState(true);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [topSyncNotice, setTopSyncNotice] = useState('');
+  const profileDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Self-service password reset form state (tanpa perlu password lama)
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwFeedback, setPwFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const defaultTab = 'dashboard';
+  const uiStateKey = user ? `star_ui_state_${user.Username}` : '';
+
+  const allowedNavItems = useMemo(() => {
+    if (!user) return [];
+    return NAV_ITEMS.filter((item) => {
+      if (!item.roles.includes(user.Role)) return false;
+      if (item.permission && user.Role !== 'Admin') {
+        return hasPermission(item.permission);
+      }
+      return true;
+    });
+  }, [user, hasPermission]);
+
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (!uiStateKey) return defaultTab;
+    try {
+      const saved = localStorage.getItem(uiStateKey);
+      if (saved) return saved;
+    } catch {
+      // ignore storage error
+    }
+    return defaultTab;
+  });
+
+  useEffect(() => {
+    if (!user) return;
+    if (!allowedNavItems.some((item) => item.id === activeTab)) {
+      setActiveTab(defaultTab);
+    }
+  }, [user, allowedNavItems, activeTab, defaultTab]);
+
+  useEffect(() => {
+    if (!uiStateKey || !activeTab) return;
+    try {
+      localStorage.setItem(uiStateKey, activeTab);
+    } catch {
+      // ignore storage error
+    }
+  }, [uiStateKey, activeTab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('star_sidebar_collapsed', sidebarCollapsed ? '1' : '0');
+    } catch {
+      // ignore storage error
+    }
+  }, [sidebarCollapsed]);
+
+  // Close profile dropdown on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (profileDropdownRef.current && !profileDropdownRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  if (!user) return null;
+
+  const activeNavObj = NAV_ITEMS.find((n) => n.id === activeTab);
+  const allowedRolesForTab = activeNavObj ? activeNavObj.roles : [user.Role];
+
+  const mainNavItems = allowedNavItems.filter((n) => n.group === 'main');
+  const settingsNavItems = allowedNavItems.filter((n) => n.group === 'settings');
+  const bottomNavItems = allowedNavItems.filter((n) => n.group === 'bottom');
+
+  const roleDisplayName: Record<UserRole, string> = {
+    Admin: 'Admin / Operator TU',
+    Kepsek: 'Kepala Sekolah',
+    WKS: 'WKS Kesiswaan',
+    Walas: 'Wali Kelas',
+    Guru_Mapel: 'Guru Mata Pelajaran',
+    Siswa: 'Siswa',
+    Ortu: 'Orang Tua',
+  };
+
+  const logoSrc = settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO;
+
+  const handleTransferData = async (direction: 'ensureAndPush' | 'pull') => {
+    try {
+      const res = await triggerSync(direction);
+      setTopSyncNotice(res.message);
+      setTimeout(() => setTopSyncNotice(''), 4500);
+    } catch (err) {
+      setTopSyncNotice(err instanceof Error ? err.message : 'Koneksi Spreadsheet belum terhubung.');
+      setTimeout(() => setTopSyncNotice(''), 4500);
+    }
+  };
+
+  const handleSelfChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwFeedback(null);
+    if (newPassword.length < 6) {
+      setPwFeedback({ type: 'err', text: 'Password baru minimal 6 karakter.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwFeedback({ type: 'err', text: 'Konfirmasi password baru tidak sama.' });
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await apiFetch<{ message: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ newPassword }),
+      });
+      setPwFeedback({ type: 'ok', text: res.message || 'Password Anda berhasil diperbarui.' });
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setPwFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui password.',
+      });
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const syncStatus = settings?.Last_Sync_Status || 'Belum';
+  const syncInterval = settings?.Auto_Sync_Interval_Min ?? 5;
+  const formattedSyncTime = settings?.Last_Sync_At
+    ? settings.Last_Sync_At.replace('T', ' ').slice(0, 16)
+    : 'Belum sinkron';
+
+  const initials = (user.Nama_Lengkap || user.Username)
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row overflow-x-hidden">
+      {/* Mobile / Tablet Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Responsive & Collapsible Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 bg-[#11295B] dark:bg-slate-900 text-white flex flex-col border-r border-white/10 transition-all duration-200 lg:static lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        } ${sidebarCollapsed ? 'lg:w-20 w-72' : 'w-72'}`}
+      >
+        {/* Brand Title Area: Nama Sekolah Menggantikan Judul Aplikasi + STAR & Slogan */}
+        <div
+          className={`flex border-b border-white/10 ${
+            sidebarCollapsed
+              ? 'items-start justify-between gap-2 px-4 py-4 lg:flex-col lg:items-center lg:gap-2.5 lg:px-2 lg:py-3.5'
+              : 'items-start justify-between gap-2 px-4 py-4'
+          }`}
+        >
+          <div
+            className={`flex items-center gap-3 min-w-0 ${
+              sidebarCollapsed ? 'lg:flex-col lg:justify-center lg:gap-1.5 lg:w-full' : ''
+            }`}
+          >
+            <div className="h-10 w-10 rounded-full bg-white p-[2px] shrink-0 overflow-hidden shadow-xs">
+              <img
+                src={logoSrc}
+                alt="Logo Sekolah"
+                className="h-full w-full rounded-full object-cover"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div className={`min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+              <p className="font-display text-[12.5px] font-extrabold tracking-tight text-white leading-snug">
+                {settings?.Nama_Sekolah || 'SMA Tarakanita'} - STAR{' '}
+                <span className="font-semibold text-[#FCD34D]">
+                  (School of Tarakanita Attendance Record)
+                </span>
+              </p>
+              <p className="text-[10px] italic text-slate-300 leading-tight mt-1">
+                Kedisiplinan yang Terdata dengan Presisi.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="lg:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+            aria-label="Tutup menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            title={sidebarCollapsed ? 'Buka penuh side menu' : 'Perkecil side menu'}
+            aria-label={sidebarCollapsed ? 'Buka penuh side menu' : 'Perkecil side menu'}
+            className="hidden lg:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
+        </div>
+
+        {/* Status Sinkron Database Khusus Admin (Tanpa Tombol Buka Spreadsheet / Kirim / Tarik) */}
+        {!sidebarCollapsed && user.Role === 'Admin' && (
+          <div className="px-3 pt-3">
+            <div className="rounded-xl border border-white/15 bg-white/5 p-3 text-[11px] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-200">Status Database Sheet</span>
+                <span
+                  className={`font-bold ${
+                    syncStatus === 'Sukses'
+                      ? 'text-emerald-400'
+                      : syncStatus === 'Gagal'
+                        ? 'text-rose-400'
+                        : 'text-amber-300'
+                  }`}
+                >
+                  {syncStatus}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                <span className="font-mono tabular-nums truncate">{formattedSyncTime}</span>
+                <span className="shrink-0">{syncInterval > 0 ? `Auto: ${syncInterval}m` : 'Manual'}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Navigation Links (Reordered: Dashboard, Data Siswa, Data Guru, Data Kelas, Laporan, Buku Panduan) */}
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+          {mainNavItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setSidebarOpen(false);
+                }}
+                className={`flex w-full min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''
+                } ${
+                  active
+                    ? 'bg-[#D4AF37] text-[#11295B] shadow-sm'
+                    : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+
+          {/* Admin Pengaturan Group (Dedicated Sub-Menus inside Side Menu Pengaturan) */}
+          {settingsNavItems.length > 0 && (
+            <div className="pt-2 mt-2 border-t border-white/10 space-y-1">
+              {!sidebarCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => setSettingsGroupOpen((o) => !o)}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-[#FCD34D] hover:bg-white/5"
+                >
+                  <span>Pengaturan</span>
+                  {settingsGroupOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              ) : null}
+
+              {(sidebarCollapsed || settingsGroupOpen) &&
+                settingsNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.label}
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setSidebarOpen(false);
+                      }}
+                      className={`flex w-full min-h-[40px] items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                        sidebarCollapsed ? 'lg:justify-center lg:px-0' : 'pl-4'
+                      } ${
+                        active
+                          ? 'bg-[#D4AF37] text-[#11295B] shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </button>
+                  );
+                })}
+            </div>
+          )}
+        </nav>
+
+        {/* Bottom Pinned Area: Tentang Aplikasi */}
+        <div className="border-t border-white/10 p-3 space-y-2">
+          {bottomNavItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setSidebarOpen(false);
+                }}
+                className={`flex w-full min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                  sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''
+                } ${
+                  active
+                    ? 'bg-[#D4AF37] text-[#11295B] shadow-sm'
+                    : 'bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
+        {/* Top Bar with Kirim Data / Tarik Data & Top-Right User Profile Dropdown */}
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 py-2.5 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Buka menu navigasi"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              title={sidebarCollapsed ? 'Tampilkan label sidebar' : 'Perkecil sidebar'}
+              className="hidden lg:flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                {activeNavObj?.label || 'Dashboard'}
+              </h1>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {roleDisplayName[user.Role]} &middot; {settings?.Nama_Sekolah || 'School of Tarakanita'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Role-Specific Icon-Only Quick Action Buttons */}
+            {user.Role === 'Admin' && (
+              <>
+                {settings?.Spreadsheet_URL && (
+                  <a
+                    href={settings.Spreadsheet_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Buka Google Spreadsheet Database"
+                    aria-label="Buka Google Spreadsheet Database"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={() => void handleTransferData('ensureAndPush')}
+                  title="Kirim Data ke Database Spreadsheet"
+                  aria-label="Kirim Data ke Database Spreadsheet"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#1E3A8A]/25 dark:border-[#D4AF37]/40 bg-[#1E3A8A] dark:bg-[#D4AF37] text-white dark:text-[#11295B] hover:opacity-95 disabled:opacity-50 transition"
+                >
+                  <CloudUpload className={`h-4 w-4 shrink-0 ${syncBusy ? 'animate-pulse' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={() => void handleTransferData('pull')}
+                  title="Tarik Data dari Database Spreadsheet"
+                  aria-label="Tarik Data dari Database Spreadsheet"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
+                >
+                  <CloudDownload className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode Gerbang (Petugas Presensi)"
+                  aria-label="Scan Barcode Gerbang"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('pengaturan')}
+                  title="Pengaturan Sekolah & Sistem"
+                  aria-label="Pengaturan Sekolah & Sistem"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab.startsWith('pengaturan')
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Settings className="h-4 w-4 shrink-0" />
+                </button>
+              </>
+            )}
+
+            {user.Role === 'Kepsek' && (
+              <>
+                <button
+                  type="button"
+                  disabled={syncBusy}
+                  onClick={() => void handleTransferData('pull')}
+                  title="Tarik Data Terbaru"
+                  aria-label="Tarik Data Terbaru"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
+                >
+                  <CloudDownload className={`h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 ${syncBusy ? 'animate-pulse' : ''}`} />
+                </button>
+                {hasPermission('approve_izin_guru') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('izin-guru')}
+                    title="Approve Izin Guru"
+                    aria-label="Approve Izin Guru"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'izin-guru'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileCheck2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+                {hasPermission('view_reports') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('laporan')}
+                    title="Laporan Sekolah"
+                    aria-label="Laporan Sekolah"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileBarChart2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+              </>
+            )}
+
+            {user.Role === 'WKS' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode Gerbang (Petugas Presensi)"
+                  aria-label="Scan Barcode Gerbang"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('monitoring-terlambat')}
+                  title="Monitoring Siswa Terlambat"
+                  aria-label="Monitoring Siswa Terlambat"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'monitoring-terlambat'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-amber-600 dark:text-amber-400 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                </button>
+                {hasPermission('manage_pelanggaran') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pelanggaran')}
+                    title="Data Pelanggaran Siswa"
+                    aria-label="Data Pelanggaran Siswa"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'pelanggaran'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <ClipboardList className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+                {hasPermission('view_reports') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('laporan')}
+                    title="Laporan Kesiswaan"
+                    aria-label="Laporan Kesiswaan"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileBarChart2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+              </>
+            )}
+
+            {user.Role === 'Walas' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode Gerbang (Petugas Presensi)"
+                  aria-label="Scan Barcode Gerbang"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('absensi-kelas')}
+                  title="Absensi Kelas Saya"
+                  aria-label="Absensi Kelas Saya"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'absensi-kelas'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <CalendarCheck2 className="h-4 w-4 shrink-0" />
+                </button>
+                {hasPermission('approve_izin_siswa') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('izin-kelas')}
+                    title="Izin Kelas Saya"
+                    aria-label="Izin Kelas Saya"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'izin-kelas'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileCheck2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+                {hasPermission('send_whatsapp') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('kirim-laporan')}
+                    title="Kirim Laporan WhatsApp Kelas"
+                    aria-label="Kirim Laporan WhatsApp Kelas"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'kirim-laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Send className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+                {hasPermission('view_reports') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('laporan')}
+                    title="Laporan Kelas"
+                    aria-label="Laporan Kelas"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileBarChart2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+              </>
+            )}
+
+            {user.Role === 'Guru_Mapel' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode Gerbang (Petugas Presensi)"
+                  aria-label="Scan Barcode Gerbang"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('absensi-mapel')}
+                  title="Absensi Per Mapel (Scan QR)"
+                  aria-label="Absensi Per Mapel (Scan QR)"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'absensi-mapel'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('rekap-mapel')}
+                  title="Rekap Kelas Diajar"
+                  aria-label="Rekap Kelas Diajar"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'rekap-mapel'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <BarChart3 className="h-4 w-4 shrink-0" />
+                </button>
+                {hasPermission('view_reports') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('laporan')}
+                    title="Laporan Mapel"
+                    aria-label="Laporan Mapel"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileBarChart2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+              </>
+            )}
+
+            {user.Role === 'Siswa' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('kartu-qr')}
+                  title="Kartu QR Saya"
+                  aria-label="Kartu QR Saya"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'kartu-qr'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('izin')}
+                  title="Ajukan Izin / Sakit"
+                  aria-label="Ajukan Izin / Sakit"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'izin'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <FileCheck2 className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('riwayat')}
+                  title="Riwayat Absen"
+                  aria-label="Riwayat Absen"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'riwayat'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <CalendarCheck2 className="h-4 w-4 shrink-0" />
+                </button>
+                {hasPermission('view_reports') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('laporan')}
+                    title="Laporan Kehadiran Saya"
+                    aria-label="Laporan Kehadiran Saya"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileBarChart2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+              </>
+            )}
+
+            {user.Role === 'Ortu' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('notifikasi')}
+                  title="Notifikasi WhatsApp"
+                  aria-label="Notifikasi WhatsApp"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'notifikasi'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Bell className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('riwayat')}
+                  title="Riwayat Absen Anak"
+                  aria-label="Riwayat Absen Anak"
+                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'riwayat'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <CalendarCheck2 className="h-4 w-4 shrink-0" />
+                </button>
+                {hasPermission('view_reports') && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('laporan')}
+                    title="Laporan Kehadiran Anak"
+                    aria-label="Laporan Kehadiran Anak"
+                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                      activeTab === 'laporan'
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <FileBarChart2 className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Ubah ke Tema Terang' : 'Ubah ke Tema Gelap'}
+              aria-label={theme === 'dark' ? 'Ubah ke Tema Terang' : 'Ubah ke Tema Gelap'}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4 text-[#D4AF37]" />
+              ) : (
+                <Moon className="h-4 w-4 text-[#1E3A8A]" />
+              )}
+            </button>
+
+            {/* Top-Right User Profile Icon Button (Opens Dropdown -> Profil & Reset Password) */}
+            <div className="relative" ref={profileDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                title={`Profil Pengguna: ${user.Nama_Lengkap}`}
+                aria-label={`Profil Pengguna: ${user.Nama_Lengkap}`}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                aria-expanded={profileMenuOpen}
+                aria-haspopup="menu"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1E3A8A] text-[11px] font-extrabold text-[#D4AF37] shrink-0">
+                  {initials || <User className="h-3.5 w-3.5" />}
+                </span>
+              </button>
+
+              {profileMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-68 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl overflow-hidden z-50"
+                >
+                  <div className="bg-[#11295B] px-4 py-3.5 text-white">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#D4AF37] text-xs font-extrabold text-[#11295B] shrink-0">
+                        {initials || 'ST'}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">{user.Nama_Lengkap}</p>
+                        <p className="text-[11px] text-[#FCD34D] truncate">{roleDisplayName[user.Role]}</p>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[10px] font-mono text-slate-300 truncate">
+                      ID: {user.Username} {user.NISN_NIP_Terkait ? `• ${user.NISN_NIP_Terkait}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="p-2 space-y-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setPwFeedback(null);
+                        setProfileModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 hover:bg-[#1E3A8A]/10 dark:hover:bg-[#D4AF37]/20"
+                    >
+                      <KeyRound className="h-4 w-4 shrink-0" />
+                      <span>Profil Saya &amp; Reset Password</span>
+                    </button>
+
+                    {(user.Role === 'Siswa' || user.Role === 'Ortu') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('profil');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <User className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Halaman Data Akun</span>
+                      </button>
+                    )}
+
+                    {user.Role === 'Admin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('pengaturan-users');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <ShieldCheck className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Manajemen User &amp; Role</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('laporan');
+                        setProfileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <FileBarChart2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                      <span>Halaman Laporan</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('buku-panduan');
+                        setProfileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <BookOpen className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                      <span>Buku Panduan Lengkap</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('tentang');
+                        setProfileMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <Info className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                      <span>Tentang Aplikasi</span>
+                    </button>
+
+                    <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        void logout();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>Keluar dari Aplikasi</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Top Sync Quick Notice */}
+        {topSyncNotice && (
+          <div className="bg-[#1E3A8A] dark:bg-slate-800 px-4 py-2 text-xs font-medium text-white flex items-center justify-between">
+            <span>{topSyncNotice}</span>
+            <button type="button" onClick={() => setTopSyncNotice('')} className="underline ml-3">
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {/* Connectivity / Offline Sync Banner */}
+        {(!isOnline || offlineSyncCount > 0) && (
+          <div
+            className={`px-4 py-2 text-xs font-medium flex items-center gap-2 ${
+              !isOnline ? 'bg-amber-500 text-white' : 'bg-emerald-600 text-white'
+            }`}
+          >
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>
+              {!isOnline
+                ? 'Mode Offline — Presensi disimpan di perangkat dan akan auto-sync saat online kembali.'
+                : `${offlineSyncCount} presensi offline berhasil disinkronkan otomatis ke server.`}
+            </span>
+          </div>
+        )}
+
+        <main className="mx-auto w-full max-w-7xl flex-1 p-3 sm:p-6">
+          <RoleGuard
+            userRole={user.Role}
+            allowedRoles={allowedRolesForTab}
+            onBackToHome={() => setActiveTab(defaultTab)}
+          >
+            {activeTab === 'scan-gerbang' ? (
+              <GateOfficerScanner onNavigate={setActiveTab} />
+            ) : activeTab === 'laporan' ? (
+              <LaporanView roleMode={user.Role} />
+            ) : activeTab === 'buku-panduan' ? (
+              <BukuPanduanView username={user.Username} />
+            ) : activeTab === 'tentang' ? (
+              <AboutView />
+            ) : user.Role === 'Admin' ? (
+              <AdminDashboard
+                activeTab={activeTab}
+                onOpenDocs={() => setActiveTab('buku-panduan')}
+                onNavigate={setActiveTab}
+              />
+            ) : user.Role === 'Kepsek' || user.Role === 'WKS' ? (
+              <LeadershipDashboard
+                activeTab={activeTab}
+                roleMode={user.Role}
+                onNavigate={setActiveTab}
+              />
+            ) : user.Role === 'Walas' || user.Role === 'Guru_Mapel' ? (
+              <WalasGuruDashboard
+                activeTab={activeTab}
+                roleMode={user.Role}
+                onNavigate={setActiveTab}
+              />
+            ) : (
+              <StudentParentDashboard
+                activeTab={activeTab}
+                roleMode={user.Role === 'Siswa' ? 'Siswa' : 'Ortu'}
+                onNavigate={setActiveTab}
+              />
+            )}
+          </RoleGuard>
+        </main>
+      </div>
+
+      {/* User Profile & Self-Service Password Reset Modal (Req #14) */}
+      {profileModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-4 text-white">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#D4AF37] text-xs font-extrabold text-[#11295B] shrink-0">
+                  {initials || 'ST'}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold truncate">Profil Pengguna &amp; Reset Password</h3>
+                  <p className="text-[11px] text-[#FCD34D] truncate">{roleDisplayName[user.Role]}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 hover:bg-white/15"
+                aria-label="Tutup profil"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5 max-h-[80vh] overflow-y-auto">
+              {/* Profile Details */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-4 text-xs space-y-2">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Nama Lengkap</span>
+                  <span className="font-bold text-slate-900 dark:text-white text-right">{user.Nama_Lengkap}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Username Login</span>
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{user.Username}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Peran Sistem (Role)</span>
+                  <span className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">{roleDisplayName[user.Role]}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">NISN / NIP Terkait</span>
+                  <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                    {user.NISN_NIP_Terkait || '-'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Nomor HP / WhatsApp</span>
+                  <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                    {user.No_HP || '-'}
+                  </span>
+                </div>
+                {siswa && (
+                  <div className="flex justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400">Kelas</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      {siswa.Kelas}
+                    </span>
+                  </div>
+                )}
+                {guru && (
+                  <div className="flex justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400">Jabatan / Mapel</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
+                      {guru.Role_Guru} {guru.Kelas_Wali ? `(${guru.Kelas_Wali})` : ''} &middot; {guru.Mata_Pelajaran || '-'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Change / Reset Password Form */}
+              <form onSubmit={handleSelfChangePassword} className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    Reset / Ganti Password Akun Saya
+                  </h4>
+                </div>
+
+                {pwFeedback && (
+                  <div
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                      pwFeedback.type === 'ok'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200'
+                        : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{pwFeedback.text}</span>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Masukkan password baru Anda secara langsung tanpa perlu memasukkan password lama.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Password Baru (Min 6)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Minimal 6 karakter"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 pl-3 pr-9 text-xs text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((v) => !v)}
+                        aria-label={showNewPassword ? 'Sembunyikan password baru' : 'Lihat password baru'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Ulangi Password Baru
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Konfirmasi password"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 pl-3 pr-9 text-xs text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        aria-label={
+                          showConfirmPassword ? 'Sembunyikan konfirmasi password' : 'Lihat konfirmasi password'
+                        }
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setProfileModalOpen(false)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={pwBusy}
+                    className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                  >
+                    {pwBusy ? 'Menyimpan...' : 'Simpan Password Baru'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile & Tablet Bottom Tab Bar */}
+      <nav className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-4 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-safe lg:hidden">
+        {allowedNavItems.slice(0, 4).map((item) => {
+          const Icon = item.icon || Home;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
+                active
+                  ? 'text-[#1E3A8A] dark:text-[#D4AF37]'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              <span className="truncate max-w-[78px]">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+};

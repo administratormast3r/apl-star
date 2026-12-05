@@ -1,0 +1,11 @@
+{
+  "name": "STAR - School of Tarakanita Attendance Record",
+  "description": "Kedisiplinan yang Terdata dengan Presisi — Aplikasi PWA Absensi Siswa dengan GPS Geofencing, QR Code, Face Recognition, dan Notifikasi WhatsApp.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
