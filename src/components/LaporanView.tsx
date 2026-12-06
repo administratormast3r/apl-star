@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
+  ArrowUpDown,
   CalendarRange,
   CheckCircle2,
   Clock,
@@ -11,6 +12,8 @@ import {
   FileText,
   Filter,
   QrCode,
+  RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Users,
@@ -36,7 +39,11 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'rekap' | 'harian'>('rekap');
-  const [feedback, setFeedback] = useState('');
+  const [rekapSortBy, setRekapSortBy] = useState<'nama' | 'nisn' | 'kelas' | 'hadir' | 'terlambat' | 'alpa' | 'persentase'>('nama');
+  const [rekapSortDir, setRekapSortDir] = useState<'asc' | 'desc'>('asc');
+  const [harianSortBy, setHarianSortBy] = useState<'Tanggal' | 'Nama' | 'Kelas' | 'Status'>('Tanggal');
+  const [harianSortDir, setHarianSortDir] = useState<'asc' | 'desc'>('desc');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const canEditKehadiran = ['Admin', 'WKS', 'Kepsek', 'Walas'].includes(roleMode);
   const [editTarget, setEditTarget] = useState<{
     ID: string;
@@ -104,7 +111,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
 
   const filteredPresensi = useMemo(() => {
     const allowedNisn = new Set(filteredSiswa.map((s) => s.NISN));
-    return presensiList.filter((p) => {
+    const filtered = presensiList.filter((p) => {
       if ((siswaList.length > 0 || searchQuery.trim()) && !allowedNisn.has(p.NISN)) return false;
       if (selectedKelas !== 'ALL' && p.Kelas !== selectedKelas) return false;
       if (selectedStatus === 'IZIN_SAKIT') {
@@ -114,12 +121,24 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
       }
       return true;
     });
-  }, [presensiList, filteredSiswa, siswaList.length, searchQuery, selectedKelas, selectedStatus]);
+    const dir = harianSortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      const av = String(a[harianSortBy] || '');
+      const bv = String(b[harianSortBy] || '');
+      return av.localeCompare(bv, 'id') * dir;
+    });
+  }, [presensiList, filteredSiswa, siswaList.length, searchQuery, selectedKelas, selectedStatus, harianSortBy, harianSortDir]);
 
-  const rekapRows = useMemo(
-    () => buildRekapRows(filteredSiswa, filteredPresensi),
-    [filteredSiswa, filteredPresensi]
-  );
+  const rekapRows = useMemo(() => {
+    const rows = buildRekapRows(filteredSiswa, filteredPresensi);
+    const dir = rekapSortDir === 'asc' ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      if (rekapSortBy === 'hadir' || rekapSortBy === 'terlambat' || rekapSortBy === 'alpa' || rekapSortBy === 'persentase') {
+        return (a[rekapSortBy] - b[rekapSortBy]) * dir;
+      }
+      return String(a[rekapSortBy] || '').localeCompare(String(b[rekapSortBy] || ''), 'id') * dir;
+    });
+  }, [filteredSiswa, filteredPresensi, rekapSortBy, rekapSortDir]);
 
   const summaryStats = useMemo(() => {
     const totalSiswa = filteredSiswa.length;
@@ -168,28 +187,51 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   }, [settings, resolvedWalas, selectedMonth]);
 
   const handleDownloadExcel = () => {
-    if (!settings) return;
-    const file = exportRekapExcel({
-      setting: settings,
-      kelas: resolvedWalas.kelasLabel,
-      bulanLabel: selectedMonth,
-      waliKelasNama: resolvedWalas.nama,
-      rows: rekapRows,
-    });
-    setFeedback(`File Excel ${file} berhasil diunduh.`);
+    if (!settings) {
+      setFeedback({ type: 'err', text: 'Pengaturan sekolah belum dimuat.' });
+      return;
+    }
+    try {
+      const file = exportRekapExcel({
+        setting: settings,
+        kelas: resolvedWalas.kelasLabel,
+        bulanLabel: selectedMonth,
+        waliKelasNama: resolvedWalas.nama,
+        rows: rekapRows,
+      });
+      setFeedback({ type: 'ok', text: `File Excel ${file} berhasil diunduh.` });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuat file Excel laporan.',
+      });
+    }
   };
 
   const handleDownloadPDF = async () => {
-    if (!settings) return;
-    const file = await exportRekapPDF({
-      setting: settings,
-      kelas: resolvedWalas.kelasLabel,
-      bulanLabel: selectedMonth,
-      waliKelasNama: resolvedWalas.nama,
-      waliKelasNip: resolvedWalas.nip,
-      rows: rekapRows,
-    });
-    setFeedback(`Laporan PDF resmi (${file}) dengan 3 TTD Barcode berhasil diunduh.`);
+    if (!settings) {
+      setFeedback({ type: 'err', text: 'Pengaturan sekolah belum dimuat.' });
+      return;
+    }
+    try {
+      const file = await exportRekapPDF({
+        setting: settings,
+        kelas: resolvedWalas.kelasLabel,
+        bulanLabel: selectedMonth,
+        waliKelasNama: resolvedWalas.nama,
+        waliKelasNip: resolvedWalas.nip,
+        rows: rekapRows,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Laporan PDF resmi (${file}) dengan 3 TTD Barcode berhasil diunduh.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuat laporan PDF.',
+      });
+    }
   };
 
   const handleSaveEditKehadiran = async (e: React.FormEvent) => {
@@ -210,10 +252,13 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
         }
       );
       setPresensiList((prev) => prev.map((p) => (p.ID === res.presensi.ID ? res.presensi : p)));
-      setFeedback(res.message);
+      setFeedback({ type: 'ok', text: res.message });
       setEditTarget(null);
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Gagal memperbarui data kehadiran.');
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui data kehadiran.',
+      });
     } finally {
       setEditBusy(false);
     }
@@ -232,36 +277,56 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
               <span>Laporan Presensi &amp; Rekapitulasi Resmi</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Filter periode bulanan, kelas, atau status kehadiran dan unduh laporan resmi dengan logo sekolah &amp; 3 TTD Barcode.
+              Filter periode bulanan, kelas, atau status kehadiran, muat ulang data, koreksi status kehadiran (Edit &amp; Dicatat_Oleh), serta unduh laporan resmi dengan logo sekolah &amp; 3 TTD Barcode.
             </p>
           </div>
-          {canExport && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleDownloadExcel}
-                disabled={rekapRows.length === 0}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                <span>Export Excel</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDownloadPDF()}
-                disabled={rekapRows.length === 0}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 transition whitespace-nowrap"
-              >
-                <Download className="h-4 w-4 text-[#D4AF37]" />
-                <span>Export PDF + 3 TTD Barcode</span>
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadData()}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Muat Ulang</span>
+            </button>
+            {canExport && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadExcel}
+                  disabled={rekapRows.length === 0}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Export Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPDF()}
+                  disabled={rekapRows.length === 0}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 transition whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4 text-[#D4AF37]" />
+                  <span>Export PDF + 3 TTD Barcode</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {feedback && (
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
-            {feedback}
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+              feedback.type === 'ok'
+                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                : 'border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
+            }`}
+          >
+            <span>{feedback.text}</span>
+            <button type="button" onClick={() => setFeedback(null)} className="underline shrink-0">
+              Tutup
+            </button>
           </div>
         )}
 
@@ -302,7 +367,24 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
             </div>
           )}
 
-
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Status Kehadiran
+            </label>
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white"
+            >
+              <option value="ALL">Semua Status</option>
+              <option value="Hadir">Hadir</option>
+              <option value="Terlambat">Terlambat</option>
+              <option value="Izin">Izin</option>
+              <option value="Sakit">Sakit</option>
+              <option value="IZIN_SAKIT">Izin &amp; Sakit</option>
+              <option value="Alpa">Alpa</option>
+            </select>
+          </div>
 
           <div>
             <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -442,16 +524,92 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
               Log Presensi Harian ({filteredPresensi.length})
             </button>
           </div>
-          {selectedStatus !== 'ALL' && (
+          <div className="flex flex-wrap items-center gap-2">
+            {viewMode === 'rekap' ? (
+              <>
+                <select
+                  value={rekapSortBy}
+                  onChange={(e) => setRekapSortBy(e.target.value as typeof rekapSortBy)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200"
+                >
+                  <option value="nama">Urut: Nama</option>
+                  <option value="nisn">Urut: NISN</option>
+                  <option value="kelas">Urut: Kelas</option>
+                  <option value="hadir">Urut: Hadir</option>
+                  <option value="terlambat">Urut: Terlambat</option>
+                  <option value="alpa">Urut: Alpa</option>
+                  <option value="persentase">Urut: % Hadir</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setRekapSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" />
+                  <span>{rekapSortDir === 'asc' ? 'A-Z / Naik' : 'Z-A / Turun'}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <select
+                  value={harianSortBy}
+                  onChange={(e) => setHarianSortBy(e.target.value as typeof harianSortBy)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200"
+                >
+                  <option value="Tanggal">Urut: Tanggal</option>
+                  <option value="Nama">Urut: Nama</option>
+                  <option value="Kelas">Urut: Kelas</option>
+                  <option value="Status">Urut: Status</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setHarianSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" />
+                  <span>{harianSortDir === 'asc' ? 'Naik' : 'Terbaru'}</span>
+                </button>
+              </>
+            )}
+
+            {(selectedStatus !== 'ALL' || searchQuery.trim() !== '' || (selectedKelas !== 'ALL' && !(roleMode === 'Walas' && guru?.Kelas_Wali))) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStatus('ALL');
+                  setSearchQuery('');
+                  if (!(roleMode === 'Walas' && guru?.Kelas_Wali)) {
+                    setSelectedKelas('ALL');
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 dark:border-amber-700 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-blue-50 dark:hover:bg-slate-800"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset Filter</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {selectedStatus !== 'ALL' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-3.5 py-2 text-xs text-blue-900 dark:text-blue-200">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Filter className="h-3.5 w-3.5 text-[#1E3A8A] dark:text-[#D4AF37]" />
+              <span>
+                Filter status aktif:{' '}
+                <strong>{selectedStatus === 'IZIN_SAKIT' ? 'Izin & Sakit' : selectedStatus}</strong> — menampilkan data
+                presensi sesuai status terpilih.
+              </span>
+            </span>
             <button
               type="button"
               onClick={() => setSelectedStatus('ALL')}
-              className="text-xs font-semibold text-blue-600 dark:text-amber-300 hover:underline"
+              className="font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:underline whitespace-nowrap"
             >
-              Reset Filter Status ({selectedStatus})
+              Tampilkan Semua Status
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {loading ? (
           <p className="py-8 text-center text-xs text-slate-500">Memuat data laporan presensi...</p>
@@ -531,7 +689,19 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.Jam_Masuk}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.Jam_Pulang || '-'}</td>
                       <td className="py-2.5 pr-3 font-semibold">{p.Status}</td>
-                      <td className="py-2.5 pr-3 text-slate-500">{p.Metode}</td>
+                      <td className="py-2.5 pr-3 text-slate-500">
+                        <div>{p.Metode}</div>
+                        {p.Mata_Pelajaran && (
+                          <div className="text-[10px] text-indigo-600 dark:text-amber-300">
+                            Mapel: {p.Mata_Pelajaran}
+                          </div>
+                        )}
+                        {p.Dicatat_Oleh && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Dicatat: {p.Dicatat_Oleh}
+                          </div>
+                        )}
+                      </td>
                       {canEditKehadiran && (
                         <td className="py-2.5 text-right">
                           <button
@@ -589,7 +759,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
           </span>
         </div>
 
-        <div className={`grid grid-cols-1 md:grid-cols-${selectedKelas === 'ALL' ? '2' : '3'} gap-4`}>
+        <div className={`grid grid-cols-1 ${selectedKelas === 'ALL' ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-4`}>
           {(selectedKelas === 'ALL'
             ? [
                 {

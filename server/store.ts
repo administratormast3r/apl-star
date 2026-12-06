@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  formatNisn,
   type PermissionKey,
   type PublicUser,
   type SheetGuru,
@@ -67,12 +68,12 @@ function cloneDefaultPermissions(): Record<UserRole, PermissionKey[]> {
 }
 
 const DEFAULT_SETTINGS: SheetSettingSekolah = {
-  Nama_Sekolah: 'SMA Tarakanita',
-  Latitude_Sekolah: -6.24468,
-  Longitude_Sekolah: 106.79856,
-  Radius_Meter: 150,
-  Jam_Batas_Terlambat: '07:00',
-  Jam_Pulang_Min: '15:00',
+  Nama_Sekolah: 'SMA Tarakanita Citra Raya',
+  Latitude_Sekolah: -6.249067,
+  Longitude_Sekolah: 106.530594,
+  Radius_Meter: 100,
+  Jam_Batas_Terlambat: '06:55',
+  Jam_Pulang_Min: '14:35',
   Fonnte_Configured: Boolean(cleanEnvValue(process.env.FONNTE_TOKEN)),
   Admin_Passcode_Configured: true,
   Admin_Passcode_Mode: cleanEnvValue(process.env.ADMIN_PASSCODE) ? 'env' : 'default',
@@ -82,12 +83,12 @@ const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Apps_Script_URL: cleanEnvValue(process.env.APPS_SCRIPT_URL) || DEFAULT_APPS_SCRIPT_URL,
   Logo_Sekolah_URL: '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg',
   Banner_Sekolah_URL: '/src/assets/images/school_banner_tarakanita_1796395716030.jpg',
-  Nama_Kepsek: 'Dr. Yohanes Adi Wijaya, M.Pd.',
-  NIP_Kepsek: '197504122001121003',
-  Nama_WKS: 'Maria Magdalena Sari, S.Pd.',
-  NIP_WKS: '198108202006042011',
+  Nama_Kepsek: '',
+  NIP_Kepsek: '',
+  Nama_WKS: '',
+  NIP_WKS: '',
   TTD_Barcode_Aktif: true,
-  Alamat_Sekolah: 'Jl. Pulo Raya IV No. 17, Kebayoran Baru, Jakarta Selatan',
+  Alamat_Sekolah: 'Jl. Evergreen Timur No. 1, Desa Ciakar, Kecamatan Panongan, Kabupaten Tangerang, Banten 15710',
   Auto_Sync_Interval_Min: 5,
   Last_Sync_At: '',
   Last_Sync_Status: 'Belum',
@@ -156,6 +157,38 @@ function getGuruIdentityKey(g: { NIP?: string; Nama_Guru?: string }): string {
   return nama ? `NAMA:${nama}` : '';
 }
 
+function normalizeStudentAccountIdentifiers(
+  role: UserRole,
+  rawUsername: string,
+  rawNisnNip: string
+): { username: string; nisnNip: string } {
+  const u = rawUsername.trim().replace(/^'/, '');
+  const ref = rawNisnNip.trim().replace(/^'/, '');
+  if (role === 'Siswa') {
+    const normUsername = /^\d+$/.test(u) ? formatNisn(u) || u : u;
+    const normRef = ref ? (/^\d+$/.test(ref) ? formatNisn(ref) || ref : ref) : normUsername;
+    return { username: normUsername, nisnNip: normRef };
+  }
+  if (role === 'Ortu') {
+    let normUsername = u;
+    if (/^ortu_\d+$/i.test(u)) {
+      const digits = u.slice(5);
+      normUsername = `ortu_${formatNisn(digits) || digits}`;
+    } else if (/^\d+$/.test(u)) {
+      normUsername = formatNisn(u) || u;
+    }
+    const normRef = ref
+      ? /^\d+$/.test(ref)
+        ? formatNisn(ref) || ref
+        : ref
+      : normUsername.toLowerCase().startsWith('ortu_')
+        ? normUsername.slice(5)
+        : normUsername;
+    return { username: normUsername, nisnNip: normRef };
+  }
+  return { username: u, nisnNip: ref };
+}
+
 export function getDb(): StarDatabase {
   if (dbCache) {
     if (!dbCache.Setting_Sekolah.Spreadsheet_URL?.trim()) {
@@ -213,6 +246,19 @@ export function getDb(): StarDatabase {
       }
 
       const typedSettings = parsedSettings as Partial<SheetSettingSekolah>;
+      if (
+        typedSettings.Nama_Sekolah === 'SMA Tarakanita' &&
+        String(typedSettings.Alamat_Sekolah || '').includes('Pulo Raya')
+      ) {
+        typedSettings.Nama_Sekolah = DEFAULT_SETTINGS.Nama_Sekolah;
+        typedSettings.Alamat_Sekolah = DEFAULT_SETTINGS.Alamat_Sekolah;
+        typedSettings.Latitude_Sekolah = DEFAULT_SETTINGS.Latitude_Sekolah;
+        typedSettings.Longitude_Sekolah = DEFAULT_SETTINGS.Longitude_Sekolah;
+        typedSettings.Radius_Meter = DEFAULT_SETTINGS.Radius_Meter;
+        typedSettings.Jam_Batas_Terlambat = DEFAULT_SETTINGS.Jam_Batas_Terlambat;
+        typedSettings.Jam_Pulang_Min = DEFAULT_SETTINGS.Jam_Pulang_Min;
+        healedOnLoad = true;
+      }
       dbCache = {
         Users: dedupedUsers,
         Siswa: dedupedSiswa,
@@ -234,6 +280,9 @@ export function getDb(): StarDatabase {
         WhatsAppLogs: Array.isArray(parsed.WhatsAppLogs) ? parsed.WhatsAppLogs : [],
       };
       syncDerivedKelas(dbCache);
+      if (syncDerivedPejabatFromGuru(dbCache)) {
+        healedOnLoad = true;
+      }
     } catch {
       dbCache = createEmptyDb();
     }
@@ -295,6 +344,70 @@ export function syncDerivedKelas(db: StarDatabase): void {
       existing.Wali_Kelas_NIP = walasRef;
     }
   }
+}
+
+export function syncDerivedPejabatFromGuru(
+  db: StarDatabase,
+  options?: {
+    preferredKepsek?: SheetGuru | null;
+    preferredWks?: SheetGuru | null;
+    removedKepsek?: SheetGuru | null;
+    removedWks?: SheetGuru | null;
+  }
+): boolean {
+  let changed = false;
+
+  const targetKepsek =
+    options?.preferredKepsek && options.preferredKepsek.Role_Guru === 'Kepsek'
+      ? options.preferredKepsek
+      : db.Guru.find((g) => g.Role_Guru === 'Kepsek');
+
+  if (targetKepsek) {
+    const nextNama = targetKepsek.Nama_Guru.trim();
+    const nextNip = targetKepsek.NIP.trim();
+    if (db.Setting_Sekolah.Nama_Kepsek !== nextNama || db.Setting_Sekolah.NIP_Kepsek !== nextNip) {
+      db.Setting_Sekolah.Nama_Kepsek = nextNama;
+      db.Setting_Sekolah.NIP_Kepsek = nextNip;
+      changed = true;
+    }
+  } else if (options?.removedKepsek) {
+    const prevNama = options.removedKepsek.Nama_Guru.trim().toLowerCase();
+    const prevNip = options.removedKepsek.NIP.trim();
+    const curNama = (db.Setting_Sekolah.Nama_Kepsek || '').trim().toLowerCase();
+    const curNip = (db.Setting_Sekolah.NIP_Kepsek || '').trim();
+    if ((prevNama && curNama === prevNama) || (prevNip && curNip === prevNip)) {
+      db.Setting_Sekolah.Nama_Kepsek = '';
+      db.Setting_Sekolah.NIP_Kepsek = '';
+      changed = true;
+    }
+  }
+
+  const targetWks =
+    options?.preferredWks && options.preferredWks.Role_Guru === 'WKS'
+      ? options.preferredWks
+      : db.Guru.find((g) => g.Role_Guru === 'WKS');
+
+  if (targetWks) {
+    const nextNama = targetWks.Nama_Guru.trim();
+    const nextNip = targetWks.NIP.trim();
+    if (db.Setting_Sekolah.Nama_WKS !== nextNama || db.Setting_Sekolah.NIP_WKS !== nextNip) {
+      db.Setting_Sekolah.Nama_WKS = nextNama;
+      db.Setting_Sekolah.NIP_WKS = nextNip;
+      changed = true;
+    }
+  } else if (options?.removedWks) {
+    const prevNama = options.removedWks.Nama_Guru.trim().toLowerCase();
+    const prevNip = options.removedWks.NIP.trim();
+    const curNama = (db.Setting_Sekolah.Nama_WKS || '').trim().toLowerCase();
+    const curNip = (db.Setting_Sekolah.NIP_WKS || '').trim();
+    if ((prevNama && curNama === prevNama) || (prevNip && curNip === prevNip)) {
+      db.Setting_Sekolah.Nama_WKS = '';
+      db.Setting_Sekolah.NIP_WKS = '';
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 export function saveDb(nextDb?: StarDatabase): void {
@@ -485,7 +598,11 @@ export function getSettingSekolahForSheetsSync(): SheetSettingSekolah & { JWT_Se
 
 export function toPublicUser(user: SheetUser): PublicUser {
   const { Password_Hash: _removed, ...rest } = user;
-  return rest;
+  const sameAsUsername = verifyPassword(user.Username, user.Password_Hash);
+  return {
+    ...rest,
+    Must_Change_Password: Boolean(user.Must_Change_Password) || sameAsUsername,
+  };
 }
 
 export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>): {
@@ -511,9 +628,14 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
     for (const raw of rawUserList) {
       if (!raw || typeof raw !== 'object') continue;
       const r = raw as Record<string, unknown>;
-      const username = String(r.Username || '').trim();
+      const rawUsername = String(r.Username || '').trim();
       const role = String(r.Role || '').trim() as UserRole;
-      if (!username || !validRoles.has(role)) continue;
+      if (!rawUsername || !validRoles.has(role)) continue;
+      const { username, nisnNip } = normalizeStudentAccountIdentifiers(
+        role,
+        rawUsername,
+        String(r.NISN_NIP_Terkait || '')
+      );
       const prev = existingUsersByUsername.get(username.toLowerCase());
       const rawHash = typeof r.Password_Hash === 'string' ? r.Password_Hash.trim() : '';
       let passwordHash = '';
@@ -526,13 +648,19 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
       } else {
         continue;
       }
+      const mustChangeRaw = r.Must_Change_Password;
+      const mustChange =
+        mustChangeRaw === true ||
+        String(mustChangeRaw || '').trim().toUpperCase() === 'TRUE' ||
+        (mustChangeRaw === undefined && Boolean(prev?.Must_Change_Password));
       hydratedUsers.push({
         Username: username,
         Password_Hash: passwordHash,
         Role: role,
-        NISN_NIP_Terkait: String(r.NISN_NIP_Terkait || '').trim(),
-        No_HP: String(r.No_HP || '').trim(),
+        NISN_NIP_Terkait: nisnNip,
+        No_HP: String(r.No_HP || '').trim().replace(/^'/, ''),
         Nama_Lengkap: String(r.Nama_Lengkap || username).trim(),
+        Must_Change_Password: mustChange,
       });
     }
     if (!hydratedUsers.some((u) => u.Role === 'Admin')) {
@@ -550,13 +678,16 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
     db.Siswa = dedupeByKey(
       sheetsData.Siswa.map((raw) => {
         const r = raw as Record<string, unknown>;
-        const nisn = String(r.NISN || '').trim();
+        const rawNisn = String(r.NISN || '').trim().replace(/^'/, '');
+        const nisn = formatNisn(rawNisn) || rawNisn;
+        const rawOrtuLogin = String(r.NISN_Ortu_Login || nisn).trim().replace(/^'/, '');
+        const nisnOrtu = /^\d+$/.test(rawOrtuLogin) ? formatNisn(rawOrtuLogin) || nisn : rawOrtuLogin || nisn;
         return {
           NISN: nisn,
           Nama: String(r.Nama || '').trim(),
           Kelas: String(r.Kelas || '').trim(),
-          No_HP_Ortu: String(r.No_HP_Ortu || '').trim(),
-          NISN_Ortu_Login: String(r.NISN_Ortu_Login || nisn).trim(),
+          No_HP_Ortu: String(r.No_HP_Ortu || '').trim().replace(/^'/, ''),
+          NISN_Ortu_Login: nisnOrtu,
           Foto_Wajah_URL: String(r.Foto_Wajah_URL || ''),
           Face_Descriptor_JSON: String(r.Face_Descriptor_JSON || ''),
           QR_Code_Data: String(r.QR_Code_Data || `STAR:${nisn}`),
@@ -572,12 +703,12 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
       sheetsData.Guru.map((raw) => {
         const r = raw as Record<string, unknown>;
         return {
-          NIP: String(r.NIP || '').trim(),
+          NIP: String(r.NIP || '').trim().replace(/^'/, ''),
           Nama_Guru: String(r.Nama_Guru || '').trim(),
           Role_Guru: (String(r.Role_Guru || 'Mapel') as SheetGuru['Role_Guru']),
           Kelas_Wali: String(r.Kelas_Wali || '').trim(),
           Mata_Pelajaran: String(r.Mata_Pelajaran || '').trim(),
-          No_HP_Guru: String(r.No_HP_Guru || '').trim(),
+          No_HP_Guru: String(r.No_HP_Guru || '').trim().replace(/^'/, ''),
         };
       }).filter((g) => g.Nama_Guru || g.NIP),
       getGuruIdentityKey
@@ -592,7 +723,7 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
         return {
           Nama_Kelas: String(r.Nama_Kelas || '').trim(),
           Tingkat: String(r.Tingkat || 'X').trim(),
-          Wali_Kelas_NIP: String(r.Wali_Kelas_NIP || '').trim(),
+          Wali_Kelas_NIP: String(r.Wali_Kelas_NIP || '').trim().replace(/^'/, ''),
           Kapasitas: Number(r.Kapasitas) || 36,
         };
       }).filter((k) => k.Nama_Kelas),
@@ -605,10 +736,11 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
     db.Presensi = dedupeByKey(
       sheetsData.Presensi.map((raw, idx) => {
         const r = raw as Record<string, unknown>;
+        const rawNisn = String(r.NISN || '').trim().replace(/^'/, '');
         return {
           ID: String(r.ID || `PRS-PULL-${idx}`),
           Tanggal: String(r.Tanggal || '').slice(0, 10),
-          NISN: String(r.NISN || '').trim(),
+          NISN: formatNisn(rawNisn) || rawNisn,
           Nama: String(r.Nama || '').trim(),
           Kelas: String(r.Kelas || '').trim(),
           Jam_Masuk: String(r.Jam_Masuk || '-'),
@@ -619,6 +751,8 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
           Longitude: Number(r.Longitude) || db.Setting_Sekolah.Longitude_Sekolah,
           Jarak_Meter: Number(r.Jarak_Meter) || 0,
           Metode: String(r.Metode || 'Google Sheets'),
+          Mata_Pelajaran: String(r.Mata_Pelajaran || '').trim() || undefined,
+          Dicatat_Oleh: String(r.Dicatat_Oleh || '').trim() || undefined,
         };
       }).filter((p) => p.NISN && p.Tanggal),
       (p) => p.ID
@@ -630,10 +764,12 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
     db.Izin = dedupeByKey(
       sheetsData.Izin.map((raw, idx) => {
         const r = raw as Record<string, unknown>;
+        const tipe = r.Tipe_Pemohon === 'Guru' ? 'Guru' : 'Siswa';
+        const rawId = String(r.NISN || '').trim().replace(/^'/, '');
         return {
           ID: String(r.ID || `IZN-PULL-${idx}`),
           Tanggal: String(r.Tanggal || '').slice(0, 10),
-          NISN: String(r.NISN || '').trim(),
+          NISN: tipe === 'Guru' ? rawId : formatNisn(rawId) || rawId,
           Nama: String(r.Nama || '').trim(),
           Kelas: String(r.Kelas || '').trim(),
           Jenis: r.Jenis === 'Sakit' ? 'Sakit' : 'Izin',
@@ -642,6 +778,7 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
           Status_Approve: (String(r.Status_Approve || 'Pending') as SheetIzin['Status_Approve']),
           Diapprove_Oleh: String(r.Diapprove_Oleh || ''),
           Durasi_Hari: Number(r.Durasi_Hari) || 1,
+          Tipe_Pemohon: tipe,
         };
       }),
       (i) => i.ID
@@ -653,10 +790,11 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
     db.Pelanggaran = dedupeByKey(
       sheetsData.Pelanggaran.map((raw, idx) => {
         const r = raw as Record<string, unknown>;
+        const rawNisn = String(r.NISN || '').trim().replace(/^'/, '');
         return {
           ID: String(r.ID || `PLG-PULL-${idx}`),
           Tanggal: String(r.Tanggal || '').slice(0, 10),
-          NISN: String(r.NISN || '').trim(),
+          NISN: formatNisn(rawNisn) || rawNisn,
           Nama: String(r.Nama || '').trim(),
           Kelas: String(r.Kelas || '').trim(),
           Jenis_Pelanggaran: r.Jenis_Pelanggaran === 'Alpa' ? 'Alpa' : 'Terlambat',
@@ -685,6 +823,7 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
   }
 
   syncDerivedKelas(db);
+  syncDerivedPejabatFromGuru(db);
   saveDb(db);
   return { importedCounts, sheetHasJwtSecret };
 }
@@ -717,9 +856,14 @@ export function restoreDatabaseFromBackup(payload: {
     for (const raw of payload.Users) {
       if (!raw || typeof raw !== 'object') continue;
       const r = raw as Record<string, unknown>;
-      const username = String(r.Username || '').trim();
+      const rawUsername = String(r.Username || '').trim();
       const role = String(r.Role || '').trim() as UserRole;
-      if (!username || !validRoles.has(role)) continue;
+      if (!rawUsername || !validRoles.has(role)) continue;
+      const { username, nisnNip } = normalizeStudentAccountIdentifiers(
+        role,
+        rawUsername,
+        String(r.NISN_NIP_Terkait || '')
+      );
       const prev = existingUsersByUsername.get(username.toLowerCase());
       const rawHash = typeof r.Password_Hash === 'string' ? r.Password_Hash.trim() : '';
       let passwordHash = '';
@@ -732,13 +876,19 @@ export function restoreDatabaseFromBackup(payload: {
       } else {
         continue;
       }
+      const mustChangeRaw = r.Must_Change_Password;
+      const mustChange =
+        mustChangeRaw === true ||
+        String(mustChangeRaw || '').trim().toUpperCase() === 'TRUE' ||
+        (mustChangeRaw === undefined && Boolean(prev?.Must_Change_Password));
       restoredUsers.push({
         Username: username,
         Password_Hash: passwordHash,
         Role: role,
-        NISN_NIP_Terkait: String(r.NISN_NIP_Terkait || '').trim(),
-        No_HP: String(r.No_HP || '').trim(),
+        NISN_NIP_Terkait: nisnNip,
+        No_HP: String(r.No_HP || '').trim().replace(/^'/, ''),
         Nama_Lengkap: String(r.Nama_Lengkap || username).trim(),
+        Must_Change_Password: mustChange,
       });
     }
     // Never remove all Admins accidentally
@@ -804,6 +954,7 @@ export function restoreDatabaseFromBackup(payload: {
     restoredCounts.Setting_Sekolah = 1;
   }
 
+  syncDerivedPejabatFromGuru(dbAfter);
   saveDb(dbAfter);
   return { restoredCounts };
 }
@@ -814,7 +965,7 @@ function isoDateDaysAgo(daysAgo: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function seedSampleSchoolDataset(samplePassword: string): {
+export function seedSampleSchoolDataset(): {
   usersAdded: number;
   siswaAdded: number;
   guruAdded: number;
@@ -825,7 +976,6 @@ export function seedSampleSchoolDataset(samplePassword: string): {
   waLogsAdded: number;
 } {
   const db = getDb();
-  const pwHash = hashPassword(samplePassword);
 
   const sampleGuru: SheetGuru[] = [
     {
@@ -973,64 +1123,9 @@ export function seedSampleSchoolDataset(samplePassword: string): {
     },
   ];
 
-  const sampleUsers: SheetUser[] = [
-    {
-      Username: 'kepsek',
-      Password_Hash: pwHash,
-      Role: 'Kepsek',
-      NISN_NIP_Terkait: '197504122001121003',
-      No_HP: '628121000001',
-      Nama_Lengkap: 'Dr. Yohanes Adi Wijaya, M.Pd.',
-    },
-    {
-      Username: 'wks',
-      Password_Hash: pwHash,
-      Role: 'WKS',
-      NISN_NIP_Terkait: '198108202006042011',
-      No_HP: '628121000002',
-      Nama_Lengkap: 'Maria Magdalena Sari, S.Pd.',
-    },
-    {
-      Username: 'walas',
-      Password_Hash: pwHash,
-      Role: 'Walas',
-      NISN_NIP_Terkait: '198703152010011008',
-      No_HP: '628121000003',
-      Nama_Lengkap: 'Ignatius Budi Santoso, S.Si.',
-    },
-    {
-      Username: 'gurumapel',
-      Password_Hash: pwHash,
-      Role: 'Guru_Mapel',
-      NISN_NIP_Terkait: '199305192018031002',
-      No_HP: '628121000005',
-      Nama_Lengkap: 'Antonius Hendra Kusuma, S.Kom.',
-    },
-    {
-      Username: 'siswa',
-      Password_Hash: pwHash,
-      Role: 'Siswa',
-      NISN_NIP_Terkait: '0071234501',
-      No_HP: '628131111001',
-      Nama_Lengkap: 'Clara Anastasia Putri',
-    },
-    {
-      Username: 'ortu',
-      Password_Hash: pwHash,
-      Role: 'Ortu',
-      NISN_NIP_Terkait: '0071234501',
-      No_HP: '628131111001',
-      Nama_Lengkap: 'Bapak/Ibu Orang Tua Clara',
-    },
-  ];
-
-  let usersAdded = 0;
-  for (const u of sampleUsers) {
-    if (!db.Users.some((existing) => existing.Username.toLowerCase() === u.Username.toLowerCase())) {
-      db.Users.push(u);
-      usersAdded += 1;
-    }
-  }
+  // Akun pengguna tidak dibuat otomatis saat memuat data percobaan;
+  // Admin membuat akun melalui tombol Generate Massal Akun.
+  const usersAdded = 0;
 
   let guruAdded = 0;
   for (const g of sampleGuru) {
@@ -1199,7 +1294,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
       Nama: 'Gabriel Rafael Pratama',
       Kelas: 'XII.B',
       Jenis_Pelanggaran: 'Terlambat',
-      Keterangan: 'Terlambat 3 hari berturut-turut melewati pukul 07:00 WIB.',
+      Keterangan: 'Terlambat 3 hari berturut-turut melewati pukul 06:55 WIB.',
       Tindak_Lanjut: 'Perlu Teguran WA Orang Tua',
     },
     {
@@ -1261,6 +1356,7 @@ export function seedSampleSchoolDataset(samplePassword: string): {
     }
   }
 
+  syncDerivedPejabatFromGuru(db);
   saveDb(db);
   return {
     usersAdded,
@@ -1274,11 +1370,16 @@ export function seedSampleSchoolDataset(samplePassword: string): {
   };
 }
 
-export function resetSchoolDataKeepUsers(): { preservedUsers: number; settings: SheetSettingSekolah } {
+export function resetSchoolDataKeepUsers(): {
+  preservedUsers: number;
+  deletedUsers: number;
+  settings: SheetSettingSekolah;
+} {
   const current = getDb();
-  const preservedUsers = current.Users;
+  const preservedAdmins = current.Users.filter((u) => u.Role === 'Admin');
+  const deletedUsers = current.Users.length - preservedAdmins.length;
   const resetDb: StarDatabase = {
-    Users: preservedUsers,
+    Users: preservedAdmins,
     Siswa: [],
     Guru: [],
     Kelas: DEFAULT_SCHOOL_CLASSES.map((k) => ({ ...k })),
@@ -1296,10 +1397,14 @@ export function resetSchoolDataKeepUsers(): { preservedUsers: number; settings: 
       Jwt_Mode: getJwtSecretMode(),
       Last_Sync_At: '',
       Last_Sync_Status: 'Belum',
-      Last_Sync_Message: 'Data sekolah telah direset ke 0 / Default (akun pengguna dipertahankan).',
+      Last_Sync_Message: 'Data sekolah & seluruh akun selain Admin telah direset ke 0 / Default.',
       Role_Permissions: cloneDefaultPermissions(),
     },
   };
   saveDb(resetDb);
-  return { preservedUsers: preservedUsers.length, settings: resetDb.Setting_Sekolah };
+  return {
+    preservedUsers: preservedAdmins.length,
+    deletedUsers,
+    settings: resetDb.Setting_Sekolah,
+  };
 }

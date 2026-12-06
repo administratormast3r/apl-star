@@ -243,12 +243,16 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   };
 
   const handleApproveIzin = async (id: string, statusApprove: 'Disetujui' | 'Ditolak') => {
-    await apiFetch(`/api/izin/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ statusApprove }),
-    });
-    setNotice(`Pengajuan izin ${id} diperbarui menjadi ${statusApprove}.`);
-    await loadData();
+    try {
+      await apiFetch(`/api/izin/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ statusApprove }),
+      });
+      setNotice(`Pengajuan izin ${id} diperbarui menjadi ${statusApprove}.`);
+      await loadData();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal memperbarui pengajuan izin.');
+    }
   };
 
   const handleTeguranWa = async (nisn: string, nama: string) => {
@@ -266,15 +270,26 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   };
 
   const handleDownloadSuratPanggilan = async (nisn: string, alasan: string) => {
-    if (!setting) return;
+    if (!setting) {
+      setNotice('Pengaturan sekolah belum dimuat.');
+      return;
+    }
     const siswa = siswaList.find((s) => s.NISN === nisn);
-    if (!siswa) return;
-    await exportSuratPanggilanPDF({
-      setting,
-      siswa,
-      alasan,
-      jadwalHadir: 'Besok pukul 09:00 WIB',
-    });
+    if (!siswa) {
+      setNotice(`Data siswa NISN ${nisn} tidak ditemukan.`);
+      return;
+    }
+    try {
+      await exportSuratPanggilanPDF({
+        setting,
+        siswa,
+        alasan,
+        jadwalHadir: 'Besok pukul 09:00 WIB',
+      });
+      setNotice(`Surat panggilan PDF untuk ${siswa.Nama} berhasil diunduh.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal membuat surat panggilan PDF.');
+    }
   };
 
   const handleAddPelanggaran = async (e: React.FormEvent) => {

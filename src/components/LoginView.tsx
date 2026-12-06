@@ -237,11 +237,11 @@ export const LoginView: React.FC = () => {
                     <input
                       type={showPass ? 'text' : 'password'}
                       required
-                      minLength={6}
+                      minLength={needsBootstrap ? 6 : undefined}
                       autoComplete={needsBootstrap ? 'new-password' : 'current-password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimal 6 karakter"
+                      placeholder={needsBootstrap ? 'Minimal 6 karakter' : 'Masukkan password'}
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2.5 pl-10 pr-10 text-sm text-slate-900 dark:text-white focus:border-[#1E3A8A] dark:focus:border-[#D4AF37] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20"
                     />
                     <button
@@ -277,7 +277,7 @@ export const LoginView: React.FC = () => {
                   <span>Database Sekolah Terhubung Otomatis</span>
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {authStatus?.schoolName || 'SMA Tarakanita'}
+                  {authStatus?.schoolName || 'SMA Tarakanita Citra Raya'}
                 </span>
               </div>
             </div>
@@ -286,7 +286,7 @@ export const LoginView: React.FC = () => {
       </main>
 
       <footer className="px-6 py-4 text-center text-xs text-slate-300 border-t border-white/10">
-        STAR — School of Tarakanita Attendance Record &middot; v1.0.0 - 2026 &middot; Antonius Seno Pratomo
+        STAR — School of Tarakanita Attendance Record &middot; v1.2.2 - 2026 &middot; Antonius Seno Pratomo
       </footer>
     </div>
   );

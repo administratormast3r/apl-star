@@ -17,7 +17,6 @@ import {
   EyeOff,
   FileBarChart2,
   FileCheck2,
-  FileSpreadsheet,
   GraduationCap,
   Home,
   Info,
@@ -173,7 +172,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC = () => {
-  const { user, siswa, guru, settings, logout, apiFetch, offlineSyncCount, hasPermission, triggerSync, syncBusy } = useAuth();
+  const { user, siswa, guru, settings, logout, apiFetch, offlineSyncCount, hasPermission, triggerSync, syncBusy, refreshMe } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const isOnline = useOnlineStatus();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -187,6 +186,7 @@ export const AppShell: React.FC = () => {
   const [settingsGroupOpen, setSettingsGroupOpen] = useState(true);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [pwRecommendDismissedFor, setPwRecommendDismissedFor] = useState<string>('');
   const [topSyncNotice, setTopSyncNotice] = useState('');
   const profileDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -297,6 +297,10 @@ export const AppShell: React.FC = () => {
       setPwFeedback({ type: 'err', text: 'Password baru minimal 6 karakter.' });
       return;
     }
+    if (newPassword === user.Username) {
+      setPwFeedback({ type: 'err', text: 'Demi keamanan, gunakan password baru yang berbeda dari username Anda.' });
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setPwFeedback({ type: 'err', text: 'Konfirmasi password baru tidak sama.' });
       return;
@@ -307,6 +311,7 @@ export const AppShell: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ newPassword }),
       });
+      await refreshMe();
       setPwFeedback({ type: 'ok', text: res.message || 'Password Anda berhasil diperbarui.' });
       setNewPassword('');
       setConfirmPassword('');
@@ -372,7 +377,7 @@ export const AppShell: React.FC = () => {
             </div>
             <div className={`min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
               <p className="font-display text-[12.5px] font-extrabold tracking-tight text-white leading-snug">
-                {settings?.Nama_Sekolah || 'SMA Tarakanita'} - STAR{' '}
+                {settings?.Nama_Sekolah || 'SMA Tarakanita Citra Raya'} - STAR{' '}
                 <span className="font-semibold text-[#FCD34D]">
                   (School of Tarakanita Attendance Record)
                 </span>
@@ -561,7 +566,7 @@ export const AppShell: React.FC = () => {
                 {activeNavObj?.label || 'Dashboard'}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {roleDisplayName[user.Role]} &middot; {settings?.Nama_Sekolah || 'School of Tarakanita'}
+                {roleDisplayName[user.Role]} &middot; {settings?.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
               </p>
             </div>
           </div>
@@ -570,18 +575,6 @@ export const AppShell: React.FC = () => {
             {/* Role-Specific Icon-Only Quick Action Buttons */}
             {user.Role === 'Admin' && (
               <>
-                {settings?.Spreadsheet_URL && (
-                  <a
-                    href={settings.Spreadsheet_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Buka Google Spreadsheet Database"
-                    aria-label="Buka Google Spreadsheet Database"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition"
-                  >
-                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
-                  </a>
-                )}
                 <button
                   type="button"
                   disabled={syncBusy}
@@ -601,19 +594,6 @@ export const AppShell: React.FC = () => {
                   className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
                 >
                   <CloudDownload className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
-                  aria-label="Scan Barcode Area Sekolah"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
-                    activeTab === 'scan-gerbang'
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <QrCode className="h-4 w-4 shrink-0 text-[#1E3A8A] dark:text-[#D4AF37]" />
                 </button>
                 <button
                   type="button"
@@ -680,19 +660,6 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
-                  aria-label="Scan Barcode Area Sekolah"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
-                    activeTab === 'scan-gerbang'
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <QrCode className="h-4 w-4 shrink-0" />
-                </button>
-                <button
-                  type="button"
                   onClick={() => setActiveTab('monitoring-terlambat')}
                   title="Monitoring Siswa Terlambat"
                   aria-label="Monitoring Siswa Terlambat"
@@ -739,19 +706,6 @@ export const AppShell: React.FC = () => {
 
             {user.Role === 'Walas' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
-                  aria-label="Scan Barcode Area Sekolah"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
-                    activeTab === 'scan-gerbang'
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <QrCode className="h-4 w-4 shrink-0" />
-                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('absensi-kelas')}
@@ -815,19 +769,6 @@ export const AppShell: React.FC = () => {
 
             {user.Role === 'Guru_Mapel' && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('scan-gerbang')}
-                  title="Scan Barcode Area Sekolah (Petugas Presensi)"
-                  aria-label="Scan Barcode Area Sekolah"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
-                    activeTab === 'scan-gerbang'
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <QrCode className="h-4 w-4 shrink-0" />
-                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('absensi-mapel')}
@@ -1362,6 +1303,123 @@ export const AppShell: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* First-Login Password Change Recommendation Modal */}
+      {Boolean(user.Must_Change_Password) &&
+        pwRecommendDismissedFor !== user.Username &&
+        !profileModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-3xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden">
+              <div className="bg-[#11295B] px-5 py-4 text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#D4AF37] text-[#11295B] shrink-0">
+                    <KeyRound className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold truncate">Rekomendasi Keamanan Akun</h3>
+                    <p className="text-[11px] text-[#FCD34D] truncate">
+                      Login Pertama Kali &middot; {user.Username}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPwRecommendDismissedFor(user.Username)}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-200 hover:bg-white/15"
+                  aria-label="Ingatkan nanti"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSelfChangePassword} className="p-5 space-y-4">
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <strong>Password awal akun Anda masih sama dengan username ({user.Username}).</strong>{' '}
+                  Demi keamanan data presensi dan akun Anda, sangat disarankan untuk segera mengubah password sekarang.
+                </div>
+
+                {pwFeedback && (
+                  <div
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                      pwFeedback.type === 'ok'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200'
+                        : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{pwFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Password Baru (Minimal 6 Karakter, Beda dari Username)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Buat password baru yang aman"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2.5 pl-3 pr-9 text-xs text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Konfirmasi Password Baru
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Ulangi password baru"
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2.5 pl-3 pr-9 text-xs text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPwRecommendDismissedFor(user.Username)}
+                    className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    Ingatkan Nanti
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={pwBusy}
+                    className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                  >
+                    {pwBusy ? 'Menyimpan...' : 'Ubah Password Sekarang'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
       {/* Mobile & Tablet Bottom Tab Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 grid grid-cols-4 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-safe lg:hidden">

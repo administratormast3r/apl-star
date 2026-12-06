@@ -80,8 +80,8 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
     { id: 'absen', label: '3. Presensi Area Sekolah & Edit', icon: ScanFace },
     { id: 'laporan', label: '4. Laporan & 3 TTD Barcode', icon: FileBarChart2 },
     { id: 'roles', label: '5. 7 Peran & Backup/Restore', icon: ShieldCheck },
-    { id: 'database', label: '6. Pengaturan, s.id & Spreadsheet', icon: Database },
-    { id: 'script', label: '7. Script Google (Copy-Paste)', icon: Code2 },
+    { id: 'database', label: '6. Pengaturan & Database Sync', icon: Database },
+    { id: 'script', label: '7. Script Google (v1.2.2)', icon: Code2 },
     { id: 'api', label: '8. Mobile HP, Fonnte & REST API', icon: KeyRound },
   ],
   Kepsek: [
@@ -121,7 +121,18 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
 };
 
 const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
-  { name: 'Users', cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap' },
+  {
+    name: 'Users',
+    cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password',
+  },
+  {
+    name: 'Users_Siswa',
+    cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password',
+  },
+  {
+    name: 'Users_Guru',
+    cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password',
+  },
   {
     name: 'Siswa',
     cols: 'NISN | Nama | Kelas | No_HP_Ortu | NISN_Ortu_Login | Foto_Wajah_URL | Face_Descriptor_JSON | QR_Code_Data',
@@ -130,15 +141,15 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
   { name: 'Kelas', cols: 'Nama_Kelas | Tingkat | Wali_Kelas_NIP | Kapasitas' },
   {
     name: 'Presensi',
-    cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode',
+    cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode | Mata_Pelajaran | Dicatat_Oleh',
   },
   {
     name: 'Izin',
-    cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis | Alasan | Bukti_Foto_URL | Status_Approve | Diapprove_Oleh | Durasi_Hari',
+    cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis | Alasan | Bukti_Foto_URL | Status_Approve | Diapprove_Oleh | Durasi_Hari | Tipe_Pemohon',
   },
   {
     name: 'Setting_Sekolah',
-    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif',
+    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Logo_Sekolah_URL | Banner_Sekolah_URL | JWT_Secret',
   },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
 ];
@@ -148,31 +159,32 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
     {
       title: 'Koneksi Database Otomatis, Login & Navigasi Side Menu / Top Bar',
       points: [
-        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet dan Google Apps Script bawaan sekolah secara otomatis tanpa perlu memasukkan link atau script secara manual.',
-        'Side menu dapat dilipat rapi (ikon tidak bertumpuk) dan menampilkan identitas sekolah beserta status koneksi database.',
-        'Klik Profil Pengguna di pojok kanan atas untuk Reset Password tanpa password lama, lengkap dengan tombol ikon Mata untuk melihat/menyembunyikan sandi.',
+        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet (10 Sheet) dan Google Apps Script v1.2.2 bawaan SMA Tarakanita Citra Raya secara otomatis.',
+        'Top Bar dirapikan khusus pintasan utama, sedangkan menu Scan Barcode Sekolah tersedia di Side Menu dan Manajemen User mendukung filter Role & Status Password.',
+        'Akun baru hasil generate massal memakai Password awal = Username, dengan saran ubah password saat login pertama lewat Profil Pengguna (dilengkapi ikon Mata).',
       ],
     },
     {
-      title: 'Data Siswa, Data Guru & Data Kelas (Import Excel, Sortir & Bulk Edit)',
+      title: 'Data Siswa, Data Guru & Data Kelas (NISN Angka 0 & Generate Idempoten)',
       points: [
-        'Data Siswa, Data Guru, dan Data Kelas memiliki Template Excel (.xlsx), Import Excel massal, pencarian, sortir kolom, serta Bulk Edit massal.',
-        'Data Siswa mendukung Enrollment Wajah 3 Sudut dan Cetak Kartu QR Code massal PDF.',
+        'Data Siswa, Data Guru, dan Data Kelas memiliki Template Excel (.xlsx), Import Excel massal, pencarian, sortir kolom, Bulk Edit, dan Hapus Masal.',
+        'NISN dengan angka 0 di depan (mis. 0012345678 untuk Siswa dan ortu_0012345678 untuk Orang Tua) dipertahankan otomatis di aplikasi, Excel, maupun Spreadsheet v1.2.2.',
+        'Tombol Generate Akun Siswa & Orang Tua serta Generate Akun Guru & Walas bersifat idempoten: jika dijalankan 2 kali atau lebih, akun yang sudah terbuat otomatis dilewati dan tidak dibuat ulang.',
       ],
     },
     {
-      title: 'Edit Kehadiran, Laporan 3 TTD Barcode & Backup/Restore',
+      title: 'Sekolah, Laporan 3 TTD Barcode, Backup 10-Sheet, Data Percobaan & Reset Non-Admin',
       points: [
-        'Admin, Kepala Sekolah, WKS Kesiswaan, dan Wali Kelas dapat mengubah status maupun jam masuk/pulang kehadiran siswa melalui tombol Edit Kehadiran di tabel Laporan/Absensi Kelas.',
-        'Menu Laporan mendukung filter Bulan, Kelas, Status, dan Nama/NISN dengan Export Excel dan PDF ber-3 QR Barcode pengesahan.',
-        'Pengaturan Backup & Restore menyediakan ekspor/impor .json/.xlsx, Data Percobaan seluruh halaman, serta Reset Seluruh Data ke 0 kecuali akun Users.',
+        'Pengaturan default SMA Tarakanita Citra Raya (Radius 100 meter, Batas Terlambat 06:55, Jam Pulang 14:35) dengan pencarian lokasi pada Peta Leaflet serta tombol Simpan Seluruh Pengaturan di bagian paling bawah halaman.',
+        'Menu Laporan mendukung Muat Ulang data, filter Bulan, Kelas, Status, Nama/NISN, sortir tabel, Edit Kehadiran, Export Excel, dan PDF ber-3 QR Barcode pengesahan.',
+        'Muat Data Percobaan hanya mengisi data contoh sekolah (Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, Log WA) tanpa membuat akun pengguna—gunakan tombol Generate Akun untuk membuat akun. Reset Seluruh Data ke 0 / Default menghapus semua data sekolah beserta seluruh akun selain Admin.',
       ],
     },
     {
-      title: 'Sinkronisasi Database, Auto-Sync & Integrasi WhatsApp Fonnte',
+      title: 'Sinkronisasi Database 10-Sheet, Auto-Sync & WhatsApp Fonnte',
       points: [
-        'Menu Database & Fonnte menyediakan tombol Kirim Data, Tarik Data, serta pengaturan interval Auto-Sync.',
-        'Token WhatsApp Fonnte, Admin Passcode darurat (default 123456), dan JWT Secret otomatis diatur di menu Pengaturan Admin.',
+        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, tombol Kirim/Tarik Data, Auto-Sync, struktur 10-Sheet, serta salin Code.gs v1.2.2.',
+        'Tab Fonnte WhatsApp API mengatur token device Fonnte serta log notifikasi masuk/terlambat/alpa 08:00.',
       ],
     },
   ],
@@ -305,9 +317,9 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
     {
       title: 'Presensi Area Sekolah (GPS Lokasi, Barcode Siswa & Scan oleh Petugas)',
       points: [
-        'Langkah 1 (Lokasi Area Sekolah GPS): Siswa tiba di area sekolah dan menekan tombol Cek Lokasi / Absen Berdasarkan Lokasi (radius maks 150m dari titik sekolah).',
-        'Langkah 2 (Tunjukkan Barcode): Layar HP siswa otomatis menampilkan Barcode / QR Code Presensi Siswa. Tunjukkan layar ke Petugas Sekolah (WKS, Walas, atau Guru).',
-        'Langkah 3 (Di-scan Petugas): Petugas memindai barcode siswa menggunakan pemindai petugas. Presensi tercatat sah seketika, status Hadir/Terlambat otomatis tervalidasi, dan notifikasi WhatsApp terkirim ke Orang Tua.',
+        'Langkah 1 (Lokasi Area Sekolah GPS): Siswa tiba di area sekolah dan menekan tombol Cek Lokasi / Absen Berdasarkan Lokasi (radius default 100m dari titik sekolah SMA Tarakanita Citra Raya).',
+        'Langkah 2 (Tunjukkan Barcode): Layar HP siswa otomatis menampilkan Barcode / QR Code Presensi Siswa (batas tepat waktu 06:55, pulang minimal 14:35). Tunjukkan layar ke Petugas Sekolah (WKS, Walas, atau Guru).',
+        'Langkah 3 (Di-scan Petugas): Petugas memindai barcode siswa menggunakan menu Scan Barcode Sekolah di Side Menu. Presensi tercatat sah seketika dan notifikasi WhatsApp terkirim ke Orang Tua.',
       ],
     },
     {
@@ -532,7 +544,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               alt="Halaman Login STAR School of Tarakanita Attendance Record"
               caption={
                 role === 'Admin'
-                  ? 'Tampilan Login Admin: Setup database (termasuk shortlink s.id / bit.ly) dilakukan khusus oleh Admin.'
+                  ? 'Tampilan Login Admin: Database Google Spreadsheet 10-Sheet terhubung otomatis untuk SMA Tarakanita Citra Raya.'
                   : `Tampilan Login ${roleLabel}: Langsung masuk menggunakan akun sekolah Anda tanpa perlu mengatur link database.`
               }
             />
@@ -550,15 +562,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             {role === 'Admin' ? (
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  1. Akses Database Otomatis &amp; Login Langsung
+                  1. Akses Database Otomatis &amp; Rekomendasi Ganti Sandi Awal
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
                   <li>
-                    Aplikasi STAR langsung terhubung ke database Google Spreadsheet sekolah begitu dibuka tanpa perlu
-                    memasukkan tautan database atau Google Apps Script secara manual.
+                    Aplikasi STAR langsung terhubung ke database Google Spreadsheet 10-Sheet bawaan{' '}
+                    <strong>SMA Tarakanita Citra Raya</strong> tanpa perlu setup manual dari halaman Login.
                   </li>
                   <li>
-                    Seluruh Admin, Guru, Siswa, dan Orang Tua dapat langsung login menggunakan akun masing-masing.
+                    Akun hasil generate awal memakai <strong>Password = Username</strong> (termasuk NISN berawalan angka{' '}
+                    <code>0</code> seperti <code>0012345678</code> &amp; <code>ortu_0012345678</code>), dan sistem otomatis
+                    menyarankan penggantian password saat login pertama kali.
                   </li>
                 </ul>
               </div>
@@ -570,11 +584,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
                   <li>
                     Masuk memakai <strong>Username</strong> dan <strong>Password</strong> yang diberikan oleh Admin /
-                    Operator TU sekolah. Anda tidak perlu mengatur link spreadsheet database.
+                    Operator TU sekolah (password awal standar sama dengan username).
                   </li>
                   <li>
-                    Jika aplikasi di handphone tidak sengaja tertutup, saat dibuka kembali halaman akan otomatis
-                    melanjutkan dari posisi menu terakhir Anda.
+                    Jika baru pertama kali masuk dengan sandi bawaan, sistem akan menampilkan banner rekomendasi untuk
+                    mengubah password agar akun lebih aman.
                   </li>
                 </ul>
               </div>
@@ -582,16 +596,16 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                2. Side Menu Lipat &amp; Top Bar Ikon Khusus {roleLabel}
+                2. Side Menu Lipat &amp; Top Bar Ringkas untuk {roleLabel}
               </p>
               <ol className="list-decimal pl-5 space-y-1 text-xs">
                 <li>
-                  Side menu dapat ditutup dan dibuka kembali lewat tombol panah di pojok atas sidebar (ikon logo dan
-                  tombol tersusun rapi dan tidak bertumpuk saat dilipat).
+                  Side menu dapat ditutup dan dibuka kembali lewat tombol panah di pojok atas sidebar serta memuat akses ke{' '}
+                  <strong>Scan Barcode Sekolah</strong> bagi petugas berwenang.
                 </li>
                 <li>
-                  Bagian atas (Top Bar) menampilkan ikon-ikon pintasan cepat yang disesuaikan khusus untuk{' '}
-                  <strong>{roleLabel}</strong>, tombol ubah Tema (Terang/Gelap), serta ikon Profil Pengguna.
+                  Bagian atas (Top Bar) menampilkan pintasan ringkas yang rapi tanpa tombol berlebih, tombol ubah Tema
+                  (Terang/Gelap), serta ikon Profil Pengguna.
                 </li>
                 <li>Banner sekolah di Dashboard menampilkan identitas sekolah, tanggal hari ini, dan ringkasan kehadiran.</li>
               </ol>
@@ -618,7 +632,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <GuideImageCard
               src="/src/assets/images/guide_siswa_guru_kelas_1796403391553.jpg"
               alt="Pengelolaan Tabel Data Siswa Guru dan Kelas dengan Sortir Import Excel dan Bulk Edit"
-              caption="Modul Data Siswa, Data Guru, dan Data Kelas lengkap dengan Template & Import Excel, Sortir Kolom, serta Bulk Edit massal."
+              caption="Modul Data Siswa, Data Guru, dan Data Kelas lengkap dengan Template & Import Excel, NISN berawalan 0, Sortir Kolom, serta Bulk Edit & Hapus Masal."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -627,22 +641,24 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             </h3>
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                A. Template &amp; Import Excel Siswa, Guru, dan Kelas
+                A. Template &amp; Import Excel (Preservasi Angka 0 di Depan NISN)
               </p>
               <p>
-                Setiap halaman master menyediakan tombol <strong>Template Excel</strong> dan <strong>Import Excel</strong>{' '}
-                masing-masing. Data yang diimpor langsung tersimpan dan siap dikirim ke Google Spreadsheet lewat tombol{' '}
-                <strong>Kirim Data</strong>.
+                Setiap halaman master menyediakan <strong>Template Excel (.xlsx)</strong> dan <strong>Import Excel</strong>.
+                NISN yang diawali angka <code>0</code> (contoh: <code>0012345678</code>) dipertahankan sebagai teks agar
+                tidak terpotong saat diimpor atau disinkronkan ke Spreadsheet.
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                B. Pencarian, Pengurutan Tabel &amp; Bulk Edit Sekaligus
+                B. Pencarian, Sortir Kolom, Bulk Edit, Hapus Masal &amp; Generate Akun
               </p>
               <p>
-                Gunakan kotak pencarian, dropdown urutan kolom (Naik/Turun), dan kotak centang di kiri baris untuk memilih
-                banyak data lalu menekan <strong>Edit Massal</strong> atau <strong>Hapus Terpilih</strong>. Data Siswa
-                juga mendukung <strong>Enrollment Wajah 3 Sudut</strong> dan <strong>Cetak Kartu QR PDF</strong>.
+                Gunakan kotak pencarian, dropdown sortir, dan centang baris untuk <strong>Edit Massal</strong> atau{' '}
+                <strong>Hapus Terpilih</strong>. Tombol <strong>Generate Akun Siswa &amp; Ortu</strong> serta{' '}
+                <strong>Generate Akun Guru &amp; Walas</strong> tersedia di bagian atas tabel akun bawah (Password awal
+                otomatis disamakan dengan Username, dan jika dijalankan berulang kali, akun yang sudah terbuat otomatis
+                dilewati tanpa duplikasi).
               </p>
             </div>
           </div>
@@ -715,7 +731,8 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
                 Saring data menggunakan filter <strong>Bulan</strong>, <strong>Kelas</strong>,{' '}
-                <strong>Status</strong>, serta kotak pencarian <strong>Nama/NISN</strong>.
+                <strong>Status Kehadiran</strong>, kotak pencarian <strong>Nama/NISN</strong>, serta dropdown{' '}
+                <strong>Urutkan Kolom</strong> pada Rekap Per Siswa maupun Log Presensi Harian.
               </li>
               <li>
                 Pada tab <strong>Log Presensi Harian</strong>, peran <strong>Admin, Kepala Sekolah, WKS, dan Wali Kelas</strong>{' '}
@@ -737,12 +754,12 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <GuideImageCard
               src="/src/assets/images/guide_dashboard_export_1796306412409.jpg"
               alt="Dashboard Eksekutif Grafik Mingguan"
-              caption="Dashboard interaktif dengan banner sekolah dan grafik mingguan."
+              caption="Dashboard interaktif dengan banner sekolah, grafik mingguan, dan daftar siswa yang dapat diurutkan."
             />
             <GuideImageCard
               src="/src/assets/images/guide_backup_users_1796395716341.jpg"
               alt="Menu Backup Restore dan Manajemen User Hak Akses 7 Role"
-              caption="Submenu Backup & Restore (.json/.xlsx) serta Manajemen User & Matriks Hak Akses 7 Role."
+              caption="Submenu Backup & Restore 10-Sheet (.json/.xlsx) serta Manajemen User berfilter Role & Status Password."
             />
           </div>
           <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
@@ -753,7 +770,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               {[
                 {
                   role: '1. Admin / Operator TU',
-                  desc: 'Kelola Data Siswa, Guru & Kelas (import Excel, sortir, bulk edit), Edit Kehadiran, Spreadsheet & shortlink s.id, Backup/Restore, User & Role.',
+                  desc: 'Kelola Siswa (NISN berawalan 0), Guru & Kelas (sortir, bulk edit, hapus masal), Edit Kehadiran, Sekolah/Peta Cari Lokasi, Spreadsheet 10-Sheet, Backup/Restore, User & Role (filter).',
                 },
                 {
                   role: '2. Kepala Sekolah (Kepsek)',
@@ -796,8 +813,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </p>
               <p className="text-slate-700 dark:text-slate-300">
                 Menu <strong>Pengaturan &rarr; Backup &amp; Restore</strong> menyediakan ekspor/impor <code>.json</code>{' '}
-                maupun <code>.xlsx</code>, muat <strong>Data Percobaan</strong> seluruh halaman, dan tombol{' '}
-                <strong>Reset Seluruh Data ke 0 / Default</strong> tanpa menghapus akun pengguna.
+                maupun <code>.xlsx</code> (10 sheet lengkap termasuk <code>Users_Siswa</code> &amp; <code>Users_Guru</code>),
+                tombol <strong>Muat Data Percobaan</strong> yang mengisi contoh data sekolah (Siswa, Guru, Kelas, Presensi,
+                Izin, Pelanggaran, Log WA) <strong>tanpa membuat akun pengguna</strong> (akun dibuat via tombol{' '}
+                <em>Generate Massal</em>), serta tombol <strong>Reset Seluruh Data ke 0 / Default</strong> yang menghapus
+                seluruh data sekolah beserta semua akun pengguna selain <strong>Admin</strong>.
               </p>
             </div>
           </div>
@@ -810,45 +830,50 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <div className="lg:col-span-5 space-y-4">
               <GuideImageCard
                 src="/src/assets/images/guide_pengaturan_reset_sample_1796404877912.jpg"
-                alt="Pengaturan Data Percobaan, Reset Data dan Koneksi Spreadsheet"
-                caption="Pengaturan Data Percobaan, Reset Data ke 0 kecuali akun, serta pengaturan Spreadsheet & tombol Putuskan Koneksi Database."
+                alt="Pengaturan Identitas Sekolah Peta Cari Lokasi Radius 100m dan Tombol Simpan Bawah"
+                caption="Pengaturan Sekolah, Logo & TTD: default SMA Tarakanita Citra Raya (Radius 100m, 06:55/14:35), cari alamat di peta, dan tombol Simpan di paling bawah."
               />
               <GuideImageCard
                 src="/src/assets/images/guide_sheets_sync_1796306412306.jpg"
-                alt="Pengaturan Database Google Spreadsheet dengan Dukungan Shortlink s.id"
-                caption="Link Google Spreadsheet & URL Web App mendukung link penuh maupun shortlink (s.id, bit.ly), Kirim/Tarik Data, dan Auto-Sync."
+                alt="Pengaturan Database & Auto-Sync Google Spreadsheet dan Script v1.2.2"
+                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 10-Sheet, dan Script Code.gs v1.2.2."
               />
             </div>
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Koneksi Google Spreadsheet, Shortlink s.id &amp; Putuskan Koneksi
+                Pengaturan Sekolah, Peta Lokasi &amp; Tab Database &amp; Auto-Sync
               </h3>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  A. Menghubungkan &amp; Memutus Database (Mendukung s.id)
+                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.2)
                 </p>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>
-                    Di menu <strong>Pengaturan &rarr; Spreadsheet, Script &amp; Fonnte</strong>, masukkan Link Google
-                    Spreadsheet dan URL Web App (<code>/exec</code>). Anda boleh memakai tautan asli Google maupun
-                    shortlink HTTPS seperti <code>https://s.id/...</code> atau <code>bit.ly</code> — server akan
-                    menyelesaikan tautan aman secara otomatis.
+                    Di menu <strong>Pengaturan &rarr; Database &amp; Fonnte</strong>, tab{' '}
+                    <strong>Database &amp; Auto-Sync</strong> kini menyatukan banner <em>Buka Google Spreadsheet</em>,
+                    interval Auto-Sync, tombol <strong>Kirim Data</strong> / <strong>Tarik Data</strong>,
+                    dan daftar struktur 10-Sheet.
                   </li>
                   <li>
-                    Gunakan tombol <strong>Putuskan Koneksi Database</strong> apabila sekolah ingin mengganti spreadsheet
-                    tujuan atau menonaktifkan koneksi database aktif.
+                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.2)</strong> juga berada langsung di tab{' '}
+                    <strong>Database &amp; Auto-Sync</strong> dengan format kolom Teks Polos (<code>@</code>) agar angka{' '}
+                    <code>0</code> di depan NISN selalu terjaga, sinkronisasi reset non-Admin, serta generate akun tanpa duplikasi.
                   </li>
                 </ol>
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="inline-flex items-center gap-1.5 font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
                   <Settings className="h-3.5 w-3.5" />
-                  <span>B. Data Percobaan, Reset Data &amp; Logo Sekolah</span>
+                  <span>B. Sekolah, Peta Cari Lokasi, Logo &amp; Pejabat TTD</span>
                 </p>
                 <p>
-                  Pada menu Pengaturan tersedia <strong>Data Percobaan</strong>, <strong>Reset Seluruh Data ke 0</strong>{' '}
-                  (akun Users tetap aman), unggah Logo Sekolah berbingkai tipis 2px, Banner Dashboard, dan Pengesahan 3 TTD
-                  Barcode.
+                  Pada menu <strong>Sekolah, Logo &amp; TTD</strong>, identitas bawaan adalah{' '}
+                  <strong>SMA Tarakanita Citra Raya</strong> (Radius <strong>100m</strong>, Terlambat{' '}
+                  <strong>06:55</strong>, Pulang Min <strong>14:35</strong>). Ketik nama lokasi pada kolom pencarian Peta
+                  Geofencing untuk memindahkan pin koordinat, atur Logo/Banner &amp; 3 Pejabat TTD (nama &amp; NIP{' '}
+                  <strong>Kepala Sekolah</strong> serta <strong>WKS</strong> otomatis terisi dari <strong>Data Guru</strong>{' '}
+                  maupun saat memuat <strong>Data Percobaan</strong>), lalu tekan{' '}
+                  <strong>Simpan Seluruh Pengaturan</strong> di bagian paling bawah halaman.
                 </p>
               </div>
             </div>
@@ -858,7 +883,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <div className="px-5 py-3.5 flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Struktur Kolom Database Google Spreadsheet (STAR)
+                Struktur Kolom 10-Sheet Google Spreadsheet (Code.gs v1.2.2)
               </h4>
             </div>
             {SHEET_HEADERS.map((s) => (
@@ -886,11 +911,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Kode Lengkap Google Apps Script (<code>Code.gs</code>) — Siap Copy-Paste
+                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.2</code>) — Siap Copy-Paste
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mendukung pembuatan Spreadsheet &amp; sheet otomatis (<code>setupSheets</code> /{' '}
-                <code>getTargetSpreadsheet</code>), kirim/tarik data massal, dan cek Alpa jam 08:00.
+                Mendukung 10-Sheet, format Teks Polos (<code>@</code>) agar angka <code>0</code> di depan NISN terjaga,
+                riwayat versi perubahan, sinkronisasi reset bersih non-Admin, kirim/tarik data massal, dan cek Alpa jam 08:00.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -915,16 +940,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
           <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
             <li>
-              Buka Google Spreadsheet Anda &rarr; klik menu <strong>Extensions &rarr; Apps Script</strong>.
+              Buka Google Spreadsheet Anda &rarr; klik menu <strong>Extensions &rarr; Apps Script</strong> (kode juga bisa
+              disalin langsung dari <strong>Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync</strong>).
             </li>
             <li>
               Hapus isi bawaan editor, klik tombol <strong>Salin Semua Script Google</strong> di atas, lalu tempel dan
               Simpan.
             </li>
             <li>
-              Jalankan fungsi <code>setupSheets</code> untuk membuat seluruh sheet otomatis, lalu{' '}
+              Jalankan fungsi <code>setupSheets</code> untuk membuat seluruh 10 sheet otomatis, lalu{' '}
               <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: <em>Me</em>, Who has access:{' '}
-              <em>Anyone</em>) dan tempel URL <code>/exec</code> (atau shortlink <code>s.id</code>) ke Pengaturan STAR.
+              <em>Anyone</em>) dan kelola sinkronisasinya di tab <strong>Database &amp; Auto-Sync</strong>.
             </li>
           </ol>
 
@@ -972,7 +998,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                   </h3>
                 </div>
                 <p>
-                  Masukkan token device Fonnte di <strong>Pengaturan &rarr; Spreadsheet, Script &amp; Fonnte</strong>{' '}
+                  Masukkan token device Fonnte di <strong>Pengaturan &rarr; Database &amp; Fonnte &rarr; Tab WhatsApp Fonnte</strong>{' '}
                   untuk mengirim notifikasi hadir, terlambat berulang, alpa 08:00, dan rekap bulanan wali kelas.
                 </p>
               </div>

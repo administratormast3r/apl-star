@@ -1,22 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Code2, Copy, FileSpreadsheet, KeyRound, Rocket } from 'lucide-react';
 
-const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs
-// 1. Buat Google Spreadsheet baru dengan 7 Sheet:
-//    Users | Siswa | Guru | Presensi | Izin | Setting_Sekolah | Pelanggaran
+const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs (v1.2.2)
+// 1. Buat Google Spreadsheet dengan 10 Sheet:
+//    Users | Users_Siswa | Users_Guru | Siswa | Guru | Kelas | Presensi | Izin | Setting_Sekolah | Pelanggaran
 // 2. Buka Extensions -> Apps Script -> Tempel kode Code.gs
-// 3. Jalankan fungsi setupSheets() sekali untuk membuat header otomatis
+// 3. Jalankan fungsi setupSheets() sekali untuk membuat header & format teks '@' otomatis
 // 4. Deploy -> New deployment -> Web app (Execute as: Me, Who has access: Anyone)
-// 5. Salin URL Web App (/exec) ke menu Setting Sekolah di STAR`;
+// 5. URL Web App (/exec) sudah terhubung otomatis di Pengaturan -> Database & Fonnte`;
 
 const SHEET_HEADERS = [
-  { name: 'Users', cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap' },
+  { name: 'Users (+ Users_Siswa / Users_Guru)', cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password' },
   { name: 'Siswa', cols: 'NISN | Nama | Kelas | No_HP_Ortu | NISN_Ortu_Login | Foto_Wajah_URL | Face_Descriptor_JSON | QR_Code_Data' },
   { name: 'Guru', cols: 'NIP | Nama_Guru | Role_Guru | Kelas_Wali | Mata_Pelajaran | No_HP_Guru' },
   { name: 'Kelas', cols: 'Nama_Kelas | Tingkat | Wali_Kelas_NIP | Kapasitas' },
-  { name: 'Presensi', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode' },
-  { name: 'Izin', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis | Alasan | Bukti_Foto_URL | Status_Approve | Diapprove_Oleh | Durasi_Hari' },
-  { name: 'Setting_Sekolah', cols: 'Nama_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Fonnte_Token' },
+  { name: 'Presensi', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode | Mata_Pelajaran | Dicatat_Oleh' },
+  { name: 'Izin', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis | Alasan | Bukti_Foto_URL | Status_Approve | Diapprove_Oleh | Durasi_Hari | Tipe_Pemohon' },
+  { name: 'Setting_Sekolah', cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Logo_Sekolah_URL | Banner_Sekolah_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | JWT_Secret' },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
 ];
 
@@ -50,13 +50,13 @@ export const SetupAndApiDocsView: React.FC = () => {
             Panduan Integrasi Google Sheets, Fonnte, &amp; Dokumentasi REST API (JWT)
           </h3>
           <p className="text-xs text-slate-500">
-            Referensi setup produksi, struktur 7 Sheet, Apps Script trigger 08:00, dan endpoint pihak ketiga.
+            Referensi setup produksi, struktur 10 Sheet, Apps Script v1.2.2 trigger 08:00, dan endpoint pihak ketiga.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
           {[
-            { id: 'sheets', label: '7 Google Sheets', icon: FileSpreadsheet },
+            { id: 'sheets', label: '10 Google Sheets', icon: FileSpreadsheet },
             { id: 'gas', label: 'Apps Script', icon: Code2 },
             { id: 'fonnte', label: 'Fonnte & Deploy', icon: Rocket },
             { id: 'api', label: 'API & JWT Docs', icon: KeyRound },
@@ -107,7 +107,7 @@ export const SetupAndApiDocsView: React.FC = () => {
           <h4 className="text-sm font-bold text-slate-900">Integrasi Google Apps Script (Real-Time Sync Bawaan)</h4>
           <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-700 leading-relaxed">
             <li>Aplikasi STAR sudah terhubung langsung ke Google Spreadsheet dan Google Apps Script bawaan sekolah secara otomatis saat dibuka.</li>
-            <li>Struktur 7 Sheet dibuat otomatis melalui fungsi <code>setupSheets</code> di Apps Script sekolah.</li>
+            <li>Struktur 10 Sheet dibuat otomatis melalui fungsi <code>setupSheets</code> di Apps Script sekolah.</li>
             <li>Untuk pengecekan Alpa pukul 08:00 otomatis di Google Sheet, menu <strong>Triggers</strong> di Apps Script menjadwalkan fungsi <code>cekAlpaOtomatis</code> setiap hari pukul 08:00–09:00.</li>
           </ol>
           <pre className="overflow-x-auto rounded-xl bg-slate-900 p-4 text-xs text-slate-100 font-mono">

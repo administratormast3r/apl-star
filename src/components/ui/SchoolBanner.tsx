@@ -65,7 +65,7 @@ export const SchoolBanner: React.FC<SchoolBannerProps> = ({
               </span>
             </div>
             <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
-              {settings?.Nama_Sekolah || 'SMA Tarakanita — School of Tarakanita'}
+              {settings?.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
             </h2>
             <p className="text-xs sm:text-sm font-medium text-amber-200">
               &ldquo;Kedisiplinan yang Terdata dengan Presisi.&rdquo;

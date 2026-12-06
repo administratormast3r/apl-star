@@ -272,7 +272,7 @@ export async function exportSuratPanggilanPDF(params: {
 }): Promise<void> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const logoInfo = await loadLogoBase64(params.setting.Logo_Sekolah_URL);
-  const wksName = params.setting.Nama_WKS || 'Maria Magdalena Sari, S.Pd.';
+  const wksName = params.setting.Nama_WKS || 'Wakil Kepala Sekolah';
   const wksNip = params.setting.NIP_WKS || '';
   const qrDataUrl = await QRCode.toDataURL(
     `SURAT-PANGGILAN|${params.siswa.NISN}|WKS:${wksName}|${new Date().toISOString().slice(0, 10)}`,
@@ -409,7 +409,7 @@ export function exportDatabaseExcelWorkbook(data: {
   const wb = XLSX.utils.book_new();
 
   // 1. Users
-  const usersHeaders = ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'];
+  const usersHeaders = ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'];
   const usersRows = (data.Users || []).map((u) => [
     u.Username,
     u.Password_Hash || '',
@@ -417,25 +417,26 @@ export function exportDatabaseExcelWorkbook(data: {
     u.NISN_NIP_Terkait || '',
     u.No_HP || '',
     u.Nama_Lengkap || '',
+    u.Must_Change_Password ? 'TRUE' : 'FALSE',
   ]);
   const wsUsers = XLSX.utils.aoa_to_sheet([usersHeaders, ...usersRows]);
-  wsUsers['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }];
+  wsUsers['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }, { wch: 20 }];
   XLSX.utils.book_append_sheet(wb, wsUsers, 'Users');
 
   // 1b. Users_Siswa (Terpisah)
   const usersSiswaRows = (data.Users || [])
     .filter((u) => u.Role === 'Siswa' || u.Role === 'Ortu')
-    .map((u) => [u.Username, u.Password_Hash || '', u.Role, u.NISN_NIP_Terkait || '', u.No_HP || '', u.Nama_Lengkap || '']);
+    .map((u) => [u.Username, u.Password_Hash || '', u.Role, u.NISN_NIP_Terkait || '', u.No_HP || '', u.Nama_Lengkap || '', u.Must_Change_Password ? 'TRUE' : 'FALSE']);
   const wsUsersSiswa = XLSX.utils.aoa_to_sheet([usersHeaders, ...usersSiswaRows]);
-  wsUsersSiswa['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }];
+  wsUsersSiswa['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }, { wch: 20 }];
   XLSX.utils.book_append_sheet(wb, wsUsersSiswa, 'Users_Siswa');
 
   // 1c. Users_Guru (Terpisah)
   const usersGuruRows = (data.Users || [])
     .filter((u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek')
-    .map((u) => [u.Username, u.Password_Hash || '', u.Role, u.NISN_NIP_Terkait || '', u.No_HP || '', u.Nama_Lengkap || '']);
+    .map((u) => [u.Username, u.Password_Hash || '', u.Role, u.NISN_NIP_Terkait || '', u.No_HP || '', u.Nama_Lengkap || '', u.Must_Change_Password ? 'TRUE' : 'FALSE']);
   const wsUsersGuru = XLSX.utils.aoa_to_sheet([usersHeaders, ...usersGuruRows]);
-  wsUsersGuru['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }];
+  wsUsersGuru['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 26 }, { wch: 20 }];
   XLSX.utils.book_append_sheet(wb, wsUsersGuru, 'Users_Guru');
 
   // 2. Siswa
@@ -501,6 +502,8 @@ export function exportDatabaseExcelWorkbook(data: {
     'Longitude',
     'Jarak_Meter',
     'Metode',
+    'Mata_Pelajaran',
+    'Dicatat_Oleh',
   ];
   const presensiRows = (data.Presensi || []).map((p) => [
     p.ID,
@@ -516,6 +519,8 @@ export function exportDatabaseExcelWorkbook(data: {
     p.Longitude,
     p.Jarak_Meter,
     p.Metode,
+    p.Mata_Pelajaran || '',
+    p.Dicatat_Oleh || '',
   ]);
   const wsPresensi = XLSX.utils.aoa_to_sheet([presensiHeaders, ...presensiRows]);
   wsPresensi['!cols'] = [
@@ -532,6 +537,8 @@ export function exportDatabaseExcelWorkbook(data: {
     { wch: 13 },
     { wch: 12 },
     { wch: 18 },
+    { wch: 18 },
+    { wch: 20 },
   ];
   XLSX.utils.book_append_sheet(wb, wsPresensi, 'Presensi');
 
@@ -548,6 +555,7 @@ export function exportDatabaseExcelWorkbook(data: {
     'Status_Approve',
     'Diapprove_Oleh',
     'Durasi_Hari',
+    'Tipe_Pemohon',
   ];
   const izinRows = (data.Izin || []).map((i) => [
     i.ID,
@@ -561,6 +569,7 @@ export function exportDatabaseExcelWorkbook(data: {
     i.Status_Approve,
     i.Diapprove_Oleh || '',
     i.Durasi_Hari || 1,
+    i.Tipe_Pemohon || 'Siswa',
   ]);
   const wsIzin = XLSX.utils.aoa_to_sheet([izinHeaders, ...izinRows]);
   wsIzin['!cols'] = [
@@ -575,6 +584,7 @@ export function exportDatabaseExcelWorkbook(data: {
     { wch: 14 },
     { wch: 22 },
     { wch: 12 },
+    { wch: 14 },
   ];
   XLSX.utils.book_append_sheet(wb, wsIzin, 'Izin');
 
@@ -590,6 +600,8 @@ export function exportDatabaseExcelWorkbook(data: {
     'Jam_Pulang_Min',
     'Auto_Sync_Interval_Min',
     'Spreadsheet_URL',
+    'Logo_Sekolah_URL',
+    'Banner_Sekolah_URL',
     'Nama_Kepsek',
     'NIP_Kepsek',
     'Nama_WKS',
@@ -608,6 +620,8 @@ export function exportDatabaseExcelWorkbook(data: {
           s.Jam_Pulang_Min,
           s.Auto_Sync_Interval_Min ?? 5,
           s.Spreadsheet_URL || '',
+          s.Logo_Sekolah_URL || '',
+          s.Banner_Sekolah_URL || '',
           s.Nama_Kepsek || '',
           s.NIP_Kepsek || '',
           s.Nama_WKS || '',
@@ -627,6 +641,8 @@ export function exportDatabaseExcelWorkbook(data: {
     { wch: 16 },
     { wch: 20 },
     { wch: 36 },
+    { wch: 26 },
+    { wch: 26 },
     { wch: 26 },
     { wch: 20 },
     { wch: 26 },
@@ -722,7 +738,7 @@ export async function exportBukuPanduanPDF(params: {
 }): Promise<string> {
   const doc = new jsPDF('p', 'mm', 'a4');
   const logoInfo = await loadLogoBase64(params.setting?.Logo_Sekolah_URL);
-  const schoolName = params.setting?.Nama_Sekolah || 'SMA Tarakanita — School of Tarakanita';
+  const schoolName = params.setting?.Nama_Sekolah || 'SMA Tarakanita Citra Raya';
 
   if (logoInfo) {
     doc.addImage(logoInfo.dataUrl, logoInfo.format, 14, 10, 20, 20);
@@ -743,7 +759,7 @@ export async function exportBukuPanduanPDF(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.0.0 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
+  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.2.2 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
   doc.setDrawColor(212, 175, 55);
   doc.setLineWidth(0.8);
   doc.line(14, 33, 196, 33);
@@ -798,7 +814,7 @@ export async function exportBukuPanduanPDF(params: {
   const safeRole = params.roleLabel
     ? `_${params.roleLabel.replace(/[^a-zA-Z0-9]+/g, '_')}`
     : '';
-  const fileName = `Buku_Panduan_STAR${safeRole}_v1.0.0_${new Date().toISOString().slice(0, 10)}.pdf`;
+  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.2_${new Date().toISOString().slice(0, 10)}.pdf`;
   doc.save(fileName);
   return fileName;
 }
@@ -810,7 +826,7 @@ export function parseDatabaseExcelWorkbook(buffer: ArrayBuffer): Record<string, 
   for (const name of sheetNames) {
     const ws = wb.Sheets[name];
     if (!ws) continue;
-    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
     if (name === 'Setting_Sekolah') {
       if (rows[0]) {
         const s = { ...rows[0] };

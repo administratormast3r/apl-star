@@ -323,12 +323,16 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   };
 
   const handleApproveIzin = async (id: string, statusApprove: 'Disetujui' | 'Ditolak') => {
-    await apiFetch(`/api/izin/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ statusApprove }),
-    });
-    setNotice(`Status izin diperbarui menjadi ${statusApprove}.`);
-    await loadAll();
+    try {
+      await apiFetch(`/api/izin/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ statusApprove }),
+      });
+      setNotice(`Status izin diperbarui menjadi ${statusApprove}.`);
+      await loadAll();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal memperbarui status izin.');
+    }
   };
 
   const handleSubmitIzinGuru = async (e: React.FormEvent) => {
@@ -371,17 +375,24 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   };
 
   const handleDownloadPdf = async () => {
-    if (!setting) return;
-    const file = await exportRekapPDF({
-      setting,
-      kelas: activeKelas || 'Kelas',
-      bulanLabel: selectedMonth,
-      waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
-      waliKelasNip: guru?.NIP || '',
-      rows: rekapRows,
-    });
-    setLastExportedFile(file);
-    setNotice(`File PDF resmi ${file} berhasil diunduh.`);
+    if (!setting) {
+      setNotice('Pengaturan sekolah belum dimuat.');
+      return;
+    }
+    try {
+      const file = await exportRekapPDF({
+        setting,
+        kelas: activeKelas || 'Kelas',
+        bulanLabel: selectedMonth,
+        waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
+        waliKelasNip: guru?.NIP || '',
+        rows: rekapRows,
+      });
+      setLastExportedFile(file);
+      setNotice(`File PDF resmi ${file} berhasil diunduh.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal membuat file PDF rekap.');
+    }
   };
 
   const handleSendWaRekap = async () => {

@@ -44,6 +44,7 @@ import {
   setFonnteToken,
   setJwtSecret,
   syncDerivedKelas,
+  syncDerivedPejabatFromGuru,
   toPublicUser,
   verifyAdminPasscode,
 } from './server/store.ts';
@@ -151,22 +152,29 @@ async function startServer() {
   app.get('/api/docs', (_req, res) => {
     res.json({
       title: 'STAR Attendance REST API (JWT Protected)',
-      version: '1.0.0',
+      version: '1.2.2',
       authScheme: 'Authorization: Bearer <JWT_TOKEN>',
       endpoints: [
-        { method: 'GET', path: '/api/auth/status', auth: 'Public', desc: 'Cek status inisialisasi admin pertama kali.' },
+        { method: 'GET', path: '/api/auth/status', auth: 'Public', desc: 'Cek status inisialisasi admin pertama kali & koneksi database.' },
         { method: 'POST', path: '/api/auth/bootstrap', auth: 'Public (One-Time)', desc: 'Klaim akun Admin sekolah pertama kali.' },
-        { method: 'POST', path: '/api/auth/login', auth: 'Public', desc: 'Login dengan Username & Password untuk mendapatkan token JWT.' },
+        { method: 'POST', path: '/api/auth/login', auth: 'Public', desc: 'Login dengan Username & Password (termasuk NISN 0-leading).' },
         { method: 'GET', path: '/api/auth/me', auth: 'Bearer JWT', desc: 'Mengambil profil pengguna dan data Siswa/Guru terkait.' },
+        { method: 'POST', path: '/api/auth/change-password', auth: 'Bearer JWT', desc: 'Reset password mandiri (disarankan pada login awal).' },
         { method: 'GET', path: '/api/dashboard/summary', auth: 'Bearer JWT', desc: 'Statistik real-time & grafik mingguan sesuai Role (RBAC).' },
         { method: 'GET/POST/PUT/DELETE', path: '/api/siswa', auth: 'Bearer JWT', desc: 'Kelola data siswa, import Excel massal, dan enrollment deskriptor wajah.' },
+        { method: 'POST', path: '/api/users/bulk-generate-siswa', auth: 'Bearer JWT (Admin)', desc: 'Generate akun Siswa & Orang Tua secara idempoten (skip akun yang sudah ada).' },
+        { method: 'POST', path: '/api/users/bulk-generate-guru', auth: 'Bearer JWT (Admin)', desc: 'Generate akun Guru & Walas secara idempoten (skip akun yang sudah ada).' },
         { method: 'GET/POST', path: '/api/presensi', auth: 'Bearer JWT', desc: 'Catat absen masuk/pulang (GPS+QR+Wajah) & trigger WhatsApp Fonnte otomatis.' },
+        { method: 'POST', path: '/api/presensi/scan-gerbang', auth: 'Bearer JWT (Petugas)', desc: 'Validasi scan barcode siswa oleh petugas sekolah (Admin/WKS/Walas/Guru).' },
         { method: 'POST', path: '/api/presensi/sync', auth: 'Bearer JWT', desc: 'Sinkronisasi antrean absensi offline ke server & Google Sheets.' },
         { method: 'GET/POST/PATCH', path: '/api/izin', auth: 'Bearer JWT', desc: 'Pengajuan & persetujuan Izin/Sakit berjenjang (Walas/WKS/Kepsek).' },
         { method: 'GET/POST/PATCH', path: '/api/pelanggaran', auth: 'Bearer JWT', desc: 'Catatan pelanggaran keterlambatan/alpa & tindak lanjut.' },
         { method: 'POST', path: '/api/notifications/whatsapp', auth: 'Bearer JWT', desc: 'Proxy aman pengiriman pesan WhatsApp melalui Fonnte API.' },
         { method: 'POST', path: '/api/cron/check-alpa', auth: 'Bearer JWT (Admin/WKS)', desc: 'Pengecekan otomatis jam 08:00 untuk siswa yang belum hadir + kirim WA Alpa.' },
-        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script (7 Sheet).' },
+        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.2 (10 Sheet).' },
+        { method: 'GET/POST', path: '/api/backup & /api/restore', auth: 'Bearer JWT (Admin)', desc: 'Cadangkan & pulihkan 10-Sheet database (.json/.xlsx).' },
+        { method: 'POST', path: '/api/admin/seed-sample', auth: 'Bearer JWT (Admin)', desc: 'Muat data percobaan Siswa, Guru, Kelas, Presensi, Izin & Pelanggaran tanpa membuat akun login.' },
+        { method: 'POST', path: '/api/admin/reset-data', auth: 'Bearer JWT (Admin)', desc: 'Reset seluruh data ke 0/default dan hapus semua akun selain Admin.' },
       ],
     });
   });
@@ -423,27 +431,18 @@ async function startServer() {
       return;
     }
     db.Users[idx].Password_Hash = hashPassword(newPassword);
+    db.Users[idx].Must_Change_Password = newPassword === db.Users[idx].Username;
     saveDb(db);
-    if (db.Setting_Sekolah.Apps_Script_URL) {
-      void pushToAppsScript(
-        db.Setting_Sekolah.Apps_Script_URL,
-        'upsert',
-        'Users',
-        db.Users[idx],
-        db.Setting_Sekolah.Spreadsheet_URL
-      );
-    }
-    res.json({ message: 'Password akun Anda berhasil direset.' });
+    pushUsersToSheets(db);
+    res.json({
+      message: 'Password akun Anda berhasil direset.',
+      user: toPublicUser(db.Users[idx]),
+    });
   });
 
-  // Admin: Seed sample school dataset across all pages with admin-specified temporary password
-  app.post('/api/admin/seed-sample', requireRoles('Admin'), (req, res) => {
-    const { samplePassword } = req.body as { samplePassword?: string };
-    if (!samplePassword || samplePassword.length < 6) {
-      res.status(400).json({ error: 'Masukkan password sementara minimal 6 karakter untuk akun sampel.' });
-      return;
-    }
-    const result = seedSampleSchoolDataset(samplePassword);
+  // Admin: Seed sample school dataset across all pages without creating user accounts
+  app.post('/api/admin/seed-sample', requireRoles('Admin'), (_req, res) => {
+    const result = seedSampleSchoolDataset();
     const db = getDb();
     if (db.Setting_Sekolah.Apps_Script_URL) {
       void pushToAppsScript(
@@ -461,19 +460,20 @@ async function startServer() {
           Kelas: db.Kelas,
           Presensi: db.Presensi,
           Izin: db.Izin,
-          Setting_Sekolah: db.Setting_Sekolah,
+          Setting_Sekolah: getSettingSekolahForSheetsSync(),
           Pelanggaran: db.Pelanggaran,
         },
         db.Setting_Sekolah.Spreadsheet_URL
       );
     }
     res.json({
-      message: 'Data percobaan lengkap untuk seluruh halaman & 7 Role berhasil dimuat.',
+      message:
+        'Data percobaan (Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, Log WA) berhasil dimuat tanpa membuat akun otomatis. Tekan tombol Generate Massal Akun untuk membuat akun login.',
       ...result,
     });
   });
 
-  // Admin: Reset all data back to 0 / default while preserving registered user accounts
+  // Admin: Reset all data back to 0 / default and delete all non-Admin accounts
   app.post('/api/admin/reset-data', requireRoles('Admin'), (req, res) => {
     const { confirmReset } = req.body as { confirmReset?: boolean };
     if (confirmReset !== true) {
@@ -489,24 +489,23 @@ async function startServer() {
         'ALL',
         {
           Users: db.Users,
-          Users_Siswa: db.Users.filter((u) => u.Role === 'Siswa' || u.Role === 'Ortu'),
-          Users_Guru: db.Users.filter(
-            (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
-          ),
+          Users_Siswa: [],
+          Users_Guru: [],
           Siswa: [],
           Guru: [],
-          Kelas: [],
+          Kelas: db.Kelas,
           Presensi: [],
           Izin: [],
-          Setting_Sekolah: db.Setting_Sekolah,
+          Setting_Sekolah: getSettingSekolahForSheetsSync(),
           Pelanggaran: [],
         },
         db.Setting_Sekolah.Spreadsheet_URL
       );
     }
     res.json({
-      message: `Seluruh data berhasil direset ke 0 / Default. ${result.preservedUsers} akun pengguna tetap dipertahankan.`,
+      message: `Seluruh data berhasil direset ke 0 / Default dan ${result.deletedUsers} akun non-Admin dihapus. ${result.preservedUsers} akun Admin tetap dipertahankan.`,
       preservedUsers: result.preservedUsers,
+      deletedUsers: result.deletedUsers,
       settings: result.settings,
     });
   });
@@ -627,18 +626,32 @@ async function startServer() {
       res.status(400).json({ error: 'Username, Password, dan Role valid wajib diisi.' });
       return;
     }
+    let cleanUsername = Username.trim();
+    let cleanRef = (NISN_NIP_Terkait || '').trim();
+    if (Role === 'Siswa') {
+      if (/^\d+$/.test(cleanUsername)) cleanUsername = formatNisn(cleanUsername) || cleanUsername;
+      if (cleanRef && /^\d+$/.test(cleanRef)) cleanRef = formatNisn(cleanRef) || cleanRef;
+    } else if (Role === 'Ortu') {
+      if (/^ortu_\d+$/i.test(cleanUsername)) {
+        cleanUsername = `ortu_${formatNisn(cleanUsername.slice(5)) || cleanUsername.slice(5)}`;
+      } else if (/^\d+$/.test(cleanUsername)) {
+        cleanUsername = formatNisn(cleanUsername) || cleanUsername;
+      }
+      if (cleanRef && /^\d+$/.test(cleanRef)) cleanRef = formatNisn(cleanRef) || cleanRef;
+    }
     const db = getDb();
-    if (db.Users.some((u) => u.Username.toLowerCase() === Username.trim().toLowerCase())) {
+    if (db.Users.some((u) => u.Username.toLowerCase() === cleanUsername.toLowerCase())) {
       res.status(409).json({ error: 'Username sudah terdaftar.' });
       return;
     }
     const newUser: SheetUser = {
-      Username: Username.trim(),
+      Username: cleanUsername,
       Password_Hash: hashPassword(Password),
       Role,
-      NISN_NIP_Terkait: (NISN_NIP_Terkait || '').trim(),
+      NISN_NIP_Terkait: cleanRef,
       No_HP: (No_HP || '').trim(),
-      Nama_Lengkap: (Nama_Lengkap || Username).trim(),
+      Nama_Lengkap: (Nama_Lengkap || cleanUsername).trim(),
+      Must_Change_Password: Password === cleanUsername,
     };
     db.Users.push(newUser);
     saveDb(db);
@@ -646,54 +659,92 @@ async function startServer() {
     res.status(201).json(toPublicUser(newUser));
   });
 
+  function findExistingSiswaOrOrtuUser(db: ReturnType<typeof getDb>, role: 'Siswa' | 'Ortu', nisn: string, targetUsername: string) {
+    const targetUserLower = targetUsername.toLowerCase();
+    return db.Users.find((u) => {
+      if (u.Username.toLowerCase() === targetUserLower) return true;
+      if (u.Role !== role) return false;
+      const refRaw = String(u.NISN_NIP_Terkait || '').trim().replace(/^'/, '');
+      const refNorm = /^\d+$/.test(refRaw) ? formatNisn(refRaw) || refRaw : refRaw;
+      return refNorm === nisn;
+    });
+  }
+
+  function findExistingGuruUser(db: ReturnType<typeof getDb>, g: SheetGuru, fallbackUsername: string) {
+    const cleanNip = String(g.NIP || '').trim();
+    const cleanNama = String(g.Nama_Guru || '').trim().toLowerCase();
+    const targetUserLower = fallbackUsername.toLowerCase();
+    return db.Users.find((u) => {
+      if (u.Username.toLowerCase() === targetUserLower) return true;
+      if (cleanNip && String(u.NISN_NIP_Terkait || '').trim() === cleanNip) return true;
+      if (String(u.NISN_NIP_Terkait || '').trim().toLowerCase() === targetUserLower) return true;
+      if (
+        cleanNama &&
+        ['Kepsek', 'WKS', 'Walas', 'Guru_Mapel'].includes(u.Role) &&
+        u.Nama_Lengkap.trim().toLowerCase() === cleanNama
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }
+
   app.post('/api/users/bulk-generate-all', requireRoles('Admin'), (_req, res) => {
     const db = getDb();
     let createdCount = 0;
+    let skippedCount = 0;
+    let siswaMutated = false;
 
-    // 1. Siswa & Ortu
+    // 1. Siswa & Ortu (idempoten & menjaga angka 0 di depan NISN 10 digit, misal 0012345678 & ortu_0012345678)
     for (const s of db.Siswa) {
-      const nisn = s.NISN.trim();
+      const nisn = formatNisn(s.NISN) || s.NISN.trim();
       if (!nisn) continue;
+      if (s.NISN !== nisn) {
+        s.NISN = nisn;
+        s.NISN_Ortu_Login = nisn;
+        s.QR_Code_Data = `STAR:${nisn}`;
+        siswaMutated = true;
+      }
 
       const siswaUsername = nisn;
-      if (!db.Users.some((u) => u.Username.toLowerCase() === siswaUsername.toLowerCase())) {
+      if (!findExistingSiswaOrOrtuUser(db, 'Siswa', nisn, siswaUsername)) {
         const uSiswa: SheetUser = {
           Username: siswaUsername,
-          Password_Hash: hashPassword(nisn),
+          Password_Hash: hashPassword(siswaUsername),
           Role: 'Siswa',
           NISN_NIP_Terkait: nisn,
           No_HP: s.No_HP_Ortu || '',
           Nama_Lengkap: s.Nama,
+          Must_Change_Password: true,
         };
         db.Users.push(uSiswa);
         createdCount++;
+      } else {
+        skippedCount++;
       }
 
       const ortuUsername = `ortu_${nisn}`;
-      if (!db.Users.some((u) => u.Username.toLowerCase() === ortuUsername.toLowerCase())) {
+      if (!findExistingSiswaOrOrtuUser(db, 'Ortu', nisn, ortuUsername)) {
         const uOrtu: SheetUser = {
           Username: ortuUsername,
-          Password_Hash: hashPassword('ortu12345'),
+          Password_Hash: hashPassword(ortuUsername),
           Role: 'Ortu',
           NISN_NIP_Terkait: nisn,
           No_HP: s.No_HP_Ortu || '',
           Nama_Lengkap: `Orang Tua / Wali ${s.Nama}`,
+          Must_Change_Password: true,
         };
         db.Users.push(uOrtu);
         createdCount++;
+      } else {
+        skippedCount++;
       }
     }
 
-    // 2. Guru (Walas, Mapel, WKS, Kepsek)
+    // 2. Guru (Walas, Mapel, WKS, Kepsek) — idempoten
     for (const g of db.Guru) {
-      const nip = g.NIP.trim() || `guru_${g.Nama_Guru.replace(/\s+/g, '_').toLowerCase()}`;
-      const existingUser = db.Users.find(
-        (u) =>
-          (g.NIP && u.NISN_NIP_Terkait === g.NIP) ||
-          u.Username.toLowerCase() === nip.toLowerCase() ||
-          u.Nama_Lengkap.toLowerCase() === g.Nama_Guru.toLowerCase()
-      );
-      if (!existingUser) {
+      const nip = g.NIP.trim() || `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
+      if (!findExistingGuruUser(db, g, nip)) {
         const role: UserRole =
           g.Role_Guru === 'Kepsek'
             ? 'Kepsek'
@@ -704,23 +755,34 @@ async function startServer() {
             : 'Guru_Mapel';
         const uGuru: SheetUser = {
           Username: nip,
-          Password_Hash: hashPassword('guru12345'),
+          Password_Hash: hashPassword(nip),
           Role: role,
-          NISN_NIP_Terkait: g.NIP || nip,
+          NISN_NIP_Terkait: g.NIP.trim() || nip,
           No_HP: g.No_HP_Guru || '',
           Nama_Lengkap: g.Nama_Guru,
+          Must_Change_Password: true,
         };
         db.Users.push(uGuru);
         createdCount++;
+      } else {
+        skippedCount++;
       }
     }
 
-    saveDb(db);
-    pushUsersToSheets(db);
+    if (createdCount > 0 || siswaMutated) {
+      saveDb(db);
+      pushUsersToSheets(db);
+    }
+
+    const message =
+      createdCount === 0
+        ? `Semua akun sudah terbuat (${skippedCount} akun dilewati, tidak dibuat ulang).`
+        : `Berhasil generate ${createdCount} akun baru (password awal = username)${skippedCount > 0 ? `, ${skippedCount} akun yang sudah ada dilewati` : ''} dan disimpan ke Google Spreadsheet.`;
 
     res.json({
-      message: `Berhasil generate massal ${createdCount} akun (Siswa, Ortu, Walas, Guru Mapel) dan disimpan ke Google Spreadsheet (Sheet Users, Users_Siswa, Users_Guru).`,
+      message,
       createdCount,
+      skippedCount,
       totalUsers: db.Users.length,
     });
   });
@@ -728,46 +790,68 @@ async function startServer() {
   app.post('/api/users/bulk-generate-siswa', requireRoles('Admin'), (_req, res) => {
     const db = getDb();
     let createdCount = 0;
+    let skippedCount = 0;
+    let siswaMutated = false;
 
     for (const s of db.Siswa) {
-      const nisn = s.NISN.trim();
+      const nisn = formatNisn(s.NISN) || s.NISN.trim();
       if (!nisn) continue;
+      if (s.NISN !== nisn) {
+        s.NISN = nisn;
+        s.NISN_Ortu_Login = nisn;
+        s.QR_Code_Data = `STAR:${nisn}`;
+        siswaMutated = true;
+      }
 
       const siswaUsername = nisn;
-      if (!db.Users.some((u) => u.Username.toLowerCase() === siswaUsername.toLowerCase())) {
+      if (!findExistingSiswaOrOrtuUser(db, 'Siswa', nisn, siswaUsername)) {
         const uSiswa: SheetUser = {
           Username: siswaUsername,
-          Password_Hash: hashPassword(nisn),
+          Password_Hash: hashPassword(siswaUsername),
           Role: 'Siswa',
           NISN_NIP_Terkait: nisn,
           No_HP: s.No_HP_Ortu || '',
           Nama_Lengkap: s.Nama,
+          Must_Change_Password: true,
         };
         db.Users.push(uSiswa);
         createdCount++;
+      } else {
+        skippedCount++;
       }
 
       const ortuUsername = `ortu_${nisn}`;
-      if (!db.Users.some((u) => u.Username.toLowerCase() === ortuUsername.toLowerCase())) {
+      if (!findExistingSiswaOrOrtuUser(db, 'Ortu', nisn, ortuUsername)) {
         const uOrtu: SheetUser = {
           Username: ortuUsername,
-          Password_Hash: hashPassword('ortu12345'),
+          Password_Hash: hashPassword(ortuUsername),
           Role: 'Ortu',
           NISN_NIP_Terkait: nisn,
           No_HP: s.No_HP_Ortu || '',
           Nama_Lengkap: `Orang Tua / Wali ${s.Nama}`,
+          Must_Change_Password: true,
         };
         db.Users.push(uOrtu);
         createdCount++;
+      } else {
+        skippedCount++;
       }
     }
 
-    saveDb(db);
-    pushUsersToSheets(db);
+    if (createdCount > 0 || siswaMutated) {
+      saveDb(db);
+      pushUsersToSheets(db);
+    }
+
+    const message =
+      createdCount === 0
+        ? `Semua akun Siswa & Orang Tua sudah terbuat (${skippedCount} akun dilewati, tidak dibuat ulang).`
+        : `Berhasil generate ${createdCount} akun baru Siswa & Orang Tua (password awal = username)${skippedCount > 0 ? `, ${skippedCount} akun yang sudah ada dilewati` : ''} dan disimpan ke Google Spreadsheet (Sheet Users_Siswa).`;
 
     res.json({
-      message: `Berhasil generate massal ${createdCount} akun Siswa & Orang Tua dan disimpan ke Google Spreadsheet (Sheet Users_Siswa).`,
+      message,
       createdCount,
+      skippedCount,
       totalUsers: db.Users.length,
     });
   });
@@ -775,16 +859,11 @@ async function startServer() {
   app.post('/api/users/bulk-generate-guru', requireRoles('Admin'), (_req, res) => {
     const db = getDb();
     let createdCount = 0;
+    let skippedCount = 0;
 
     for (const g of db.Guru) {
-      const nip = g.NIP.trim() || `guru_${g.Nama_Guru.replace(/\s+/g, '_').toLowerCase()}`;
-      const existingUser = db.Users.find(
-        (u) =>
-          (g.NIP && u.NISN_NIP_Terkait === g.NIP) ||
-          u.Username.toLowerCase() === nip.toLowerCase() ||
-          u.Nama_Lengkap.toLowerCase() === g.Nama_Guru.toLowerCase()
-      );
-      if (!existingUser) {
+      const nip = g.NIP.trim() || `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
+      if (!findExistingGuruUser(db, g, nip)) {
         const role: UserRole =
           g.Role_Guru === 'Kepsek'
             ? 'Kepsek'
@@ -795,23 +874,34 @@ async function startServer() {
             : 'Guru_Mapel';
         const uGuru: SheetUser = {
           Username: nip,
-          Password_Hash: hashPassword('guru12345'),
+          Password_Hash: hashPassword(nip),
           Role: role,
-          NISN_NIP_Terkait: g.NIP || nip,
+          NISN_NIP_Terkait: g.NIP.trim() || nip,
           No_HP: g.No_HP_Guru || '',
           Nama_Lengkap: g.Nama_Guru,
+          Must_Change_Password: true,
         };
         db.Users.push(uGuru);
         createdCount++;
+      } else {
+        skippedCount++;
       }
     }
 
-    saveDb(db);
-    pushUsersToSheets(db);
+    if (createdCount > 0) {
+      saveDb(db);
+      pushUsersToSheets(db);
+    }
+
+    const message =
+      createdCount === 0
+        ? `Semua akun Guru & Walas sudah terbuat (${skippedCount} akun dilewati, tidak dibuat ulang).`
+        : `Berhasil generate ${createdCount} akun baru Guru & Walas (password awal = username)${skippedCount > 0 ? `, ${skippedCount} akun yang sudah ada dilewati` : ''} dan disimpan ke Google Spreadsheet (Sheet Users_Guru).`;
 
     res.json({
-      message: `Berhasil generate massal ${createdCount} akun Guru & Walas dan disimpan ke Google Spreadsheet (Sheet Users_Guru).`,
+      message,
       createdCount,
+      skippedCount,
       totalUsers: db.Users.length,
     });
   });
@@ -841,6 +931,7 @@ async function startServer() {
         return;
       }
       db.Users[idx].Password_Hash = hashPassword(NewPassword);
+      db.Users[idx].Must_Change_Password = NewPassword === db.Users[idx].Username;
     }
     if (Role) db.Users[idx].Role = Role;
     if (NISN_NIP_Terkait !== undefined) db.Users[idx].NISN_NIP_Terkait = NISN_NIP_Terkait.trim();
@@ -867,6 +958,7 @@ async function startServer() {
       return;
     }
     db.Users[idx].Password_Hash = hashPassword(newPassword);
+    db.Users[idx].Must_Change_Password = newPassword === db.Users[idx].Username;
     saveDb(db);
     pushUsersToSheets(db);
     res.json({ message: `Password untuk ${db.Users[idx].Username} berhasil direset.` });
@@ -1077,13 +1169,14 @@ async function startServer() {
     const targetSet = new Set(nisnList.map((n) => String(n).trim()));
     const db = getDb();
     const before = db.Siswa.length;
-    db.Siswa = db.Siswa.filter((s) => !targetSet.has(s.NISN));
+    db.Siswa = db.Siswa.filter((s) => !targetSet.has(s.NISN.trim()));
+    syncDerivedKelas(db);
     saveDb(db);
     void pushToAppsScript(
       db.Setting_Sekolah.Apps_Script_URL,
       'syncAll',
       'ALL',
-      { Siswa: db.Siswa },
+      { Siswa: db.Siswa, Kelas: db.Kelas },
       db.Setting_Sekolah.Spreadsheet_URL
     );
     res.json({ deleted: before - db.Siswa.length });
@@ -1124,8 +1217,86 @@ async function startServer() {
     res.json(db.Siswa[idx]);
   });
 
+  app.put('/api/siswa/:nisn', requireRoles('Admin'), (req, res) => {
+    const origNisn = decodeURIComponent(req.params.nisn || '').trim();
+    const db = getDb();
+    const idx = db.Siswa.findIndex((s) => s.NISN === origNisn);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Data siswa tidak ditemukan.' });
+      return;
+    }
+    const payload = req.body as Partial<SheetSiswa>;
+    const nextNisn = payload.NISN ? formatNisn(payload.NISN) : origNisn;
+    if (!nextNisn || nextNisn.length !== 10 || !String(payload.Nama || '').trim() || !String(payload.Kelas || '').trim()) {
+      res.status(400).json({ error: 'NISN wajib 10 digit, serta Nama dan Kelas wajib diisi.' });
+      return;
+    }
+    if (nextNisn !== origNisn && db.Siswa.some((s) => s.NISN === nextNisn)) {
+      res.status(409).json({ error: `NISN ${nextNisn} sudah terdaftar pada siswa lain.` });
+      return;
+    }
+
+    const existing = db.Siswa[idx];
+    const updated: SheetSiswa = {
+      ...existing,
+      NISN: nextNisn,
+      Nama: String(payload.Nama).trim(),
+      Kelas: String(payload.Kelas).trim(),
+      No_HP_Ortu: payload.No_HP_Ortu !== undefined ? String(payload.No_HP_Ortu).trim() : existing.No_HP_Ortu,
+      NISN_Ortu_Login:
+        payload.NISN_Ortu_Login !== undefined && String(payload.NISN_Ortu_Login).trim()
+          ? String(payload.NISN_Ortu_Login).trim()
+          : nextNisn,
+      QR_Code_Data: nextNisn !== origNisn ? `STAR:${nextNisn}` : existing.QR_Code_Data || `STAR:${nextNisn}`,
+    };
+    db.Siswa[idx] = updated;
+
+    // Sinkronkan relasi NISN/Nama/Kelas jika berubah
+    for (const p of db.Presensi) {
+      if (p.NISN === origNisn) {
+        p.NISN = nextNisn;
+        p.Nama = updated.Nama;
+        p.Kelas = updated.Kelas;
+      }
+    }
+    for (const iz of db.Izin) {
+      if (iz.NISN === origNisn && iz.Tipe_Pemohon !== 'Guru') {
+        iz.NISN = nextNisn;
+        iz.Nama = updated.Nama;
+        iz.Kelas = updated.Kelas;
+      }
+    }
+    for (const pl of db.Pelanggaran) {
+      if (pl.NISN === origNisn) {
+        pl.NISN = nextNisn;
+        pl.Nama = updated.Nama;
+        pl.Kelas = updated.Kelas;
+      }
+    }
+    for (const u of db.Users) {
+      if ((u.Role === 'Siswa' || u.Role === 'Ortu') && u.NISN_NIP_Terkait === origNisn) {
+        u.NISN_NIP_Terkait = nextNisn;
+        u.No_HP = updated.No_HP_Ortu || u.No_HP;
+        if (u.Role === 'Siswa') u.Nama_Lengkap = updated.Nama;
+      }
+    }
+
+    syncDerivedKelas(db);
+    saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      void pushToAppsScript(
+        db.Setting_Sekolah.Apps_Script_URL,
+        'syncAll',
+        'ALL',
+        { Siswa: db.Siswa, Presensi: db.Presensi, Izin: db.Izin, Pelanggaran: db.Pelanggaran, Kelas: db.Kelas },
+        db.Setting_Sekolah.Spreadsheet_URL
+      );
+    }
+    res.json(updated);
+  });
+
   app.delete('/api/siswa/:nisn', requireRoles('Admin'), (req, res) => {
-    const nisn = req.params.nisn;
+    const nisn = decodeURIComponent(req.params.nisn || '').trim();
     const db = getDb();
     const before = db.Siswa.length;
     db.Siswa = db.Siswa.filter((s) => s.NISN !== nisn);
@@ -1134,6 +1305,15 @@ async function startServer() {
       return;
     }
     saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      void pushToAppsScript(
+        db.Setting_Sekolah.Apps_Script_URL,
+        'syncAll',
+        'ALL',
+        { Siswa: db.Siswa },
+        db.Setting_Sekolah.Spreadsheet_URL
+      );
+    }
     res.json({ message: 'Data siswa dihapus.' });
   });
 
@@ -1175,8 +1355,12 @@ async function startServer() {
     if (idx >= 0) db.Guru[idx] = record;
     else db.Guru.push(record);
     syncDerivedKelas(db);
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, {
+      preferredKepsek: record.Role_Guru === 'Kepsek' ? record : undefined,
+      preferredWks: record.Role_Guru === 'WKS' ? record : undefined,
+    });
     saveDb(db);
-    if (nip) {
+    if (nip && !pejabatChanged) {
       void pushToAppsScript(
         db.Setting_Sekolah.Apps_Script_URL,
         'upsert',
@@ -1189,7 +1373,9 @@ async function startServer() {
         db.Setting_Sekolah.Apps_Script_URL,
         'syncAll',
         'ALL',
-        { Guru: db.Guru },
+        pejabatChanged
+          ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
+          : { Guru: db.Guru },
         db.Setting_Sekolah.Spreadsheet_URL
       );
     }
@@ -1206,6 +1392,8 @@ async function startServer() {
     const db = getDb();
     let added = 0;
     let updated = 0;
+    let preferredKepsek: SheetGuru | null = null;
+    let preferredWks: SheetGuru | null = null;
     for (const row of rows) {
       if (!row.Nama_Guru) continue;
       const nip = String(row.NIP || '').trim();
@@ -1220,6 +1408,8 @@ async function startServer() {
         Mata_Pelajaran: String(row.Mata_Pelajaran || '').trim(),
         No_HP_Guru: String(row.No_HP_Guru || '').trim(),
       };
+      if (item.Role_Guru === 'Kepsek') preferredKepsek = item;
+      if (item.Role_Guru === 'WKS') preferredWks = item;
       const existingIdx = nip
         ? db.Guru.findIndex((g) => g.NIP === nip)
         : db.Guru.findIndex((g) => !g.NIP.trim() && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
@@ -1232,12 +1422,15 @@ async function startServer() {
       }
     }
     syncDerivedKelas(db);
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, { preferredKepsek, preferredWks });
     saveDb(db);
     void pushToAppsScript(
       db.Setting_Sekolah.Apps_Script_URL,
       'syncAll',
       'ALL',
-      { Guru: db.Guru },
+      pejabatChanged
+        ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
+        : { Guru: db.Guru },
       db.Setting_Sekolah.Spreadsheet_URL
     );
     res.json({ added, updated, total: db.Guru.length });
@@ -1256,8 +1449,14 @@ async function startServer() {
     const identifiers = nipList.map((n) => String(n).trim()).filter(Boolean);
     const db = getDb();
     let updatedCount = 0;
+    let preferredKepsek: SheetGuru | null = null;
+    let preferredWks: SheetGuru | null = null;
+    let removedKepsek: SheetGuru | null = null;
+    let removedWks: SheetGuru | null = null;
     for (let i = 0; i < db.Guru.length; i++) {
       if (!identifiers.some((id) => matchesGuruIdentifier(db.Guru[i], id))) continue;
+      const prevRole = db.Guru[i].Role_Guru;
+      const snapshot = { ...db.Guru[i] };
       if (updates.Role_Guru && validRoles.has(updates.Role_Guru)) {
         db.Guru[i].Role_Guru = updates.Role_Guru;
       }
@@ -1270,16 +1469,28 @@ async function startServer() {
       if (updates.No_HP_Guru !== undefined && updates.No_HP_Guru.trim()) {
         db.Guru[i].No_HP_Guru = updates.No_HP_Guru.trim();
       }
+      if (db.Guru[i].Role_Guru === 'Kepsek') preferredKepsek = db.Guru[i];
+      else if (prevRole === 'Kepsek') removedKepsek = snapshot;
+      if (db.Guru[i].Role_Guru === 'WKS') preferredWks = db.Guru[i];
+      else if (prevRole === 'WKS') removedWks = snapshot;
       updatedCount += 1;
     }
     syncDerivedKelas(db);
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, {
+      preferredKepsek,
+      preferredWks,
+      removedKepsek,
+      removedWks,
+    });
     saveDb(db);
     if (updatedCount > 0) {
       void pushToAppsScript(
         db.Setting_Sekolah.Apps_Script_URL,
         'syncAll',
         'ALL',
-        { Guru: db.Guru },
+        pejabatChanged
+          ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
+          : { Guru: db.Guru },
         db.Setting_Sekolah.Spreadsheet_URL
       );
     }
@@ -1295,33 +1506,115 @@ async function startServer() {
     const identifiers = nipList.map((n) => String(n).trim()).filter(Boolean);
     const db = getDb();
     const before = db.Guru.length;
+    const toRemove = db.Guru.filter((g) => identifiers.some((id) => matchesGuruIdentifier(g, id)));
+    const removedKepsek = toRemove.find((g) => g.Role_Guru === 'Kepsek') || null;
+    const removedWks = toRemove.find((g) => g.Role_Guru === 'WKS') || null;
     db.Guru = db.Guru.filter((g) => !identifiers.some((id) => matchesGuruIdentifier(g, id)));
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, { removedKepsek, removedWks });
     saveDb(db);
     void pushToAppsScript(
       db.Setting_Sekolah.Apps_Script_URL,
       'syncAll',
       'ALL',
-      { Guru: db.Guru },
+      pejabatChanged
+        ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
+        : { Guru: db.Guru },
       db.Setting_Sekolah.Spreadsheet_URL
     );
     res.json({ deleted: before - db.Guru.length });
+  });
+
+  app.put('/api/guru/:nip', requireRoles('Admin'), (req, res) => {
+    const db = getDb();
+    const rawId = decodeURIComponent(req.params.nip || '');
+    const idx = db.Guru.findIndex((g) => matchesGuruIdentifier(g, rawId));
+    if (idx === -1) {
+      res.status(404).json({ error: 'Data guru tidak ditemukan.' });
+      return;
+    }
+    const payload = req.body as Partial<SheetGuru>;
+    const namaGuru = String(payload.Nama_Guru || '').trim();
+    const roleGuru = payload.Role_Guru;
+    const validRoles = new Set<GuruRole>(['Walas', 'WKS', 'Kepsek', 'Mapel']);
+    if (!namaGuru || !roleGuru || !validRoles.has(roleGuru)) {
+      res.status(400).json({ error: 'Nama Guru dan Role Guru valid wajib diisi.' });
+      return;
+    }
+    const prev = db.Guru[idx];
+    const nextNip = String(payload.NIP ?? prev.NIP).trim();
+    const dupIdx = nextNip
+      ? db.Guru.findIndex((g, i) => i !== idx && g.NIP === nextNip)
+      : db.Guru.findIndex((g, i) => i !== idx && !g.NIP.trim() && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
+    if (dupIdx >= 0) {
+      res.status(409).json({ error: 'NIP atau Nama Guru tanpa NIP sudah terdaftar pada baris lain.' });
+      return;
+    }
+
+    const updated: SheetGuru = {
+      NIP: nextNip,
+      Nama_Guru: namaGuru,
+      Role_Guru: roleGuru,
+      Kelas_Wali: String(payload.Kelas_Wali ?? '').trim(),
+      Mata_Pelajaran: String(payload.Mata_Pelajaran ?? '').trim(),
+      No_HP_Guru: String(payload.No_HP_Guru ?? '').trim(),
+    };
+    db.Guru[idx] = updated;
+
+    // Sinkronkan referensi wali kelas jika NIP/Nama berubah
+    const prevRef = prev.NIP.trim() || prev.Nama_Guru.trim();
+    const nextRef = updated.NIP || updated.Nama_Guru;
+    for (const k of db.Kelas) {
+      if (k.Wali_Kelas_NIP === prevRef) {
+        k.Wali_Kelas_NIP = updated.Kelas_Wali.toLowerCase() === k.Nama_Kelas.toLowerCase() ? nextRef : '';
+      }
+      if (updated.Kelas_Wali && k.Nama_Kelas.toLowerCase() === updated.Kelas_Wali.toLowerCase()) {
+        k.Wali_Kelas_NIP = nextRef;
+      }
+    }
+    syncDerivedKelas(db);
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, {
+      preferredKepsek: updated.Role_Guru === 'Kepsek' ? updated : undefined,
+      preferredWks: updated.Role_Guru === 'WKS' ? updated : undefined,
+      removedKepsek: prev.Role_Guru === 'Kepsek' && updated.Role_Guru !== 'Kepsek' ? prev : undefined,
+      removedWks: prev.Role_Guru === 'WKS' && updated.Role_Guru !== 'WKS' ? prev : undefined,
+    });
+    saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      void pushToAppsScript(
+        db.Setting_Sekolah.Apps_Script_URL,
+        'syncAll',
+        'ALL',
+        pejabatChanged
+          ? { Guru: db.Guru, Kelas: db.Kelas, Setting_Sekolah: getSettingSekolahForSheetsSync() }
+          : { Guru: db.Guru, Kelas: db.Kelas },
+        db.Setting_Sekolah.Spreadsheet_URL
+      );
+    }
+    res.json(updated);
   });
 
   app.delete('/api/guru/:nip', requireRoles('Admin'), (req, res) => {
     const db = getDb();
     const before = db.Guru.length;
     const rawId = decodeURIComponent(req.params.nip || '');
+    const removed = db.Guru.find((g) => matchesGuruIdentifier(g, rawId));
     db.Guru = db.Guru.filter((g) => !matchesGuruIdentifier(g, rawId));
     if (db.Guru.length === before) {
       res.status(404).json({ error: 'Guru tidak ditemukan.' });
       return;
     }
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, {
+      removedKepsek: removed?.Role_Guru === 'Kepsek' ? removed : undefined,
+      removedWks: removed?.Role_Guru === 'WKS' ? removed : undefined,
+    });
     saveDb(db);
     void pushToAppsScript(
       db.Setting_Sekolah.Apps_Script_URL,
       'syncAll',
       'ALL',
-      { Guru: db.Guru },
+      pejabatChanged
+        ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
+        : { Guru: db.Guru },
       db.Setting_Sekolah.Spreadsheet_URL
     );
     res.json({ message: 'Data guru dihapus.' });
@@ -1471,6 +1764,78 @@ async function startServer() {
     res.json({ deleted: before - db.Kelas.length });
   });
 
+  app.put('/api/kelas/:namaKelas', requireRoles('Admin'), (req, res) => {
+    const origName = decodeURIComponent(req.params.namaKelas || '').trim();
+    const db = getDb();
+    const idx = db.Kelas.findIndex((k) => k.Nama_Kelas.toLowerCase() === origName.toLowerCase());
+    if (idx === -1) {
+      res.status(404).json({ error: 'Data kelas tidak ditemukan.' });
+      return;
+    }
+    const payload = req.body as Partial<SheetKelas>;
+    const nextName = String(payload.Nama_Kelas || '').trim();
+    if (!nextName) {
+      res.status(400).json({ error: 'Nama_Kelas wajib diisi.' });
+      return;
+    }
+    if (
+      nextName.toLowerCase() !== origName.toLowerCase() &&
+      db.Kelas.some((k) => k.Nama_Kelas.toLowerCase() === nextName.toLowerCase())
+    ) {
+      res.status(409).json({ error: `Kelas ${nextName} sudah terdaftar.` });
+      return;
+    }
+
+    const waliNip = String(payload.Wali_Kelas_NIP ?? '').trim();
+    const updated: SheetKelas = {
+      Nama_Kelas: nextName,
+      Tingkat: String(payload.Tingkat || db.Kelas[idx].Tingkat || 'X').trim(),
+      Wali_Kelas_NIP: waliNip,
+      Kapasitas: Number(payload.Kapasitas) > 0 ? Number(payload.Kapasitas) : 36,
+    };
+    db.Kelas[idx] = updated;
+
+    // Jika Nama_Kelas berubah, perbarui seluruh siswa, presensi, izin, pelanggaran terkait
+    if (nextName !== origName) {
+      const origLower = origName.toLowerCase();
+      for (const s of db.Siswa) {
+        if (s.Kelas.trim().toLowerCase() === origLower) s.Kelas = nextName;
+      }
+      for (const p of db.Presensi) {
+        if (p.Kelas.trim().toLowerCase() === origLower) p.Kelas = nextName;
+      }
+      for (const iz of db.Izin) {
+        if (iz.Kelas.trim().toLowerCase() === origLower) iz.Kelas = nextName;
+      }
+      for (const pl of db.Pelanggaran) {
+        if (pl.Kelas.trim().toLowerCase() === origLower) pl.Kelas = nextName;
+      }
+      for (const g of db.Guru) {
+        if (g.Kelas_Wali.trim().toLowerCase() === origLower) g.Kelas_Wali = nextName;
+      }
+    }
+
+    for (const g of db.Guru) {
+      if (waliNip && (g.NIP === waliNip || (!g.NIP.trim() && g.Nama_Guru === waliNip))) {
+        g.Kelas_Wali = nextName;
+      } else if (g.Kelas_Wali.toLowerCase() === nextName.toLowerCase()) {
+        g.Kelas_Wali = '';
+      }
+    }
+
+    saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      void pushToAppsScript(
+        db.Setting_Sekolah.Apps_Script_URL,
+        'syncAll',
+        'ALL',
+        { Kelas: db.Kelas, Guru: db.Guru, Siswa: db.Siswa, Presensi: db.Presensi },
+        db.Setting_Sekolah.Spreadsheet_URL
+      );
+    }
+    res.json(updated);
+  });
+
   app.delete('/api/kelas/:namaKelas', requireRoles('Admin'), (req, res) => {
     const target = decodeURIComponent(req.params.namaKelas).toLowerCase();
     const db = getDb();
@@ -1481,6 +1846,15 @@ async function startServer() {
       return;
     }
     saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      void pushToAppsScript(
+        db.Setting_Sekolah.Apps_Script_URL,
+        'syncAll',
+        'ALL',
+        { Kelas: db.Kelas },
+        db.Setting_Sekolah.Spreadsheet_URL
+      );
+    }
     res.json({ message: 'Data kelas dihapus.' });
   });
 
@@ -1683,9 +2057,11 @@ async function startServer() {
       }
 
       const cleanNisn = rawInput.replace(/^STAR:/i, '').trim();
+      const normalizedNisn = formatNisn(cleanNisn);
       const siswa = db.Siswa.find(
         (s) =>
           s.NISN === cleanNisn ||
+          (normalizedNisn && s.NISN === normalizedNisn) ||
           s.NISN.toLowerCase() === rawInput.toLowerCase() ||
           s.QR_Code_Data === rawInput
       );
@@ -2032,7 +2408,13 @@ async function startServer() {
       if (existingIdx >= 0) db.Presensi[existingIdx] = record;
       else db.Presensi.push(record);
       synced += 1;
-      void pushToAppsScript(setting.Apps_Script_URL, 'upsert', 'Presensi', record);
+      void pushToAppsScript(
+        setting.Apps_Script_URL,
+        'upsert',
+        'Presensi',
+        record,
+        setting.Spreadsheet_URL
+      );
     }
 
     saveDb(db);
@@ -2103,7 +2485,13 @@ async function startServer() {
 
     db.Izin.unshift(record);
     saveDb(db);
-    void pushToAppsScript(db.Setting_Sekolah.Apps_Script_URL, 'upsert', 'Izin', record);
+    void pushToAppsScript(
+      db.Setting_Sekolah.Apps_Script_URL,
+      'upsert',
+      'Izin',
+      record,
+      db.Setting_Sekolah.Spreadsheet_URL
+    );
     res.status(201).json(record);
   });
 
@@ -2156,7 +2544,13 @@ async function startServer() {
     }
 
     saveDb(db);
-    void pushToAppsScript(db.Setting_Sekolah.Apps_Script_URL, 'upsert', 'Izin', item);
+    void pushToAppsScript(
+      db.Setting_Sekolah.Apps_Script_URL,
+      'upsert',
+      'Izin',
+      item,
+      db.Setting_Sekolah.Spreadsheet_URL
+    );
     res.json(item);
   });
 
@@ -2191,7 +2585,13 @@ async function startServer() {
     };
     db.Pelanggaran.unshift(record);
     saveDb(db);
-    void pushToAppsScript(db.Setting_Sekolah.Apps_Script_URL, 'upsert', 'Pelanggaran', record);
+    void pushToAppsScript(
+      db.Setting_Sekolah.Apps_Script_URL,
+      'upsert',
+      'Pelanggaran',
+      record,
+      db.Setting_Sekolah.Spreadsheet_URL
+    );
     res.status(201).json(record);
   });
 
@@ -2543,6 +2943,10 @@ async function startServer() {
     res.json({
       exportedAt: new Date().toISOString(),
       Users: db.Users,
+      Users_Siswa: db.Users.filter((u) => u.Role === 'Siswa' || u.Role === 'Ortu'),
+      Users_Guru: db.Users.filter(
+        (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
+      ),
       Siswa: db.Siswa,
       Guru: db.Guru,
       Kelas: db.Kelas,
@@ -2581,6 +2985,10 @@ async function startServer() {
       'ALL',
       {
         Users: updatedDb.Users,
+        Users_Siswa: updatedDb.Users.filter((u) => u.Role === 'Siswa' || u.Role === 'Ortu'),
+        Users_Guru: updatedDb.Users.filter(
+          (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
+        ),
         Siswa: updatedDb.Siswa,
         Guru: updatedDb.Guru,
         Kelas: updatedDb.Kelas,

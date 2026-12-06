@@ -131,6 +131,7 @@ export interface SheetUser {
   NISN_NIP_Terkait: string;
   No_HP: string;
   Nama_Lengkap: string;
+  Must_Change_Password?: boolean;
 }
 
 export type PublicUser = Omit<SheetUser, 'Password_Hash'>;

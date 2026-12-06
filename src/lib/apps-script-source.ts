@@ -1,21 +1,65 @@
 export const FULL_GOOGLE_APPS_SCRIPT = `/**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.0.0 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.2.2 - 2026 | Developer: Antonius Seno Pratomo
+ *
+ * =========================================================================
+ * CATATAN PERUBAHAN (VERSION HISTORY)
+ * =========================================================================
+ * [Versi 1.2.2 - 2026] (Penyatuan Tab Database & Data Percobaan Non-Akun)
+ * - Penyatuan banner Google Spreadsheet, struktur 10-Sheet, dan Code.gs ke
+ *   dalam tab "Database & Auto-Sync" di menu Database & Fonnte.
+ * - Pemisahan akun dari fitur Muat Data Percobaan: data percobaan hanya
+ *   mengisi Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, dan Log WA,
+ *   sedangkan sheet Users, Users_Siswa, dan Users_Guru diisi melalui tombol
+ *   Generate Massal Akun secara idempoten.
+ *
+ * [Versi 1.2.1 - 2026] (Idempoten Akun, Reset Non-Admin & Sinkronisasi Penuh)
+ * - Mendukung sinkronisasi reset total (ensureAndSyncAll dengan array kosong [])
+ *   untuk membersihkan sheet Users_Siswa, Users_Guru, serta menghapus seluruh
+ *   akun non-Admin pada sheet Users (hanya akun Admin yang dipertahankan).
+ * - Mendukung pembuatan akun massal yang idempoten di server agar generate
+ *   berulang pada Users, Users_Siswa, dan Users_Guru tidak membuat akun ganda.
+ * - Menyempurnakan cekAlpaOtomatis() dengan isian Dicatat_Oleh dan penjagaan
+ *   format NISN berawalan angka 0.
+ *
+ * [Versi 1.2.0 - 2026] (Preservasi Angka 0 di Depan NISN/NIP/Username)
+ * - Menambahkan daftar TEXT_COLUMNS dan helper applyTextColumnFormats() dengan
+ *   format Plain Text ('@') sebelum menulis baris pada replaceSheetRows() & upsertRow().
+ * - Menjaga angka 0 di depan pada kolom NISN, NISN_Ortu_Login, Username (Siswa & Ortu),
+ *   NISN_NIP_Terkait, NIP, No_HP, serta format waktu '06:55'/'14:35' agar tidak berubah
+ *   menjadi angka atau objek tanggal otomatis oleh Google Sheets (contoh: 0012345678).
+ * - Memperbarui sheetToObjects() agar membaca getDisplayValues() untuk kolom teks ID/jam/tanggal.
+ *
+ * [Versi 1.1.0 - 2026] (SMA Tarakanita Citra Raya Schema Update)
+ * - Menambahkan kolom 'Must_Change_Password' pada sheet Users, Users_Siswa, dan Users_Guru
+ *   untuk mendukung rekomendasi ganti password saat login pertama kali (password awal = username).
+ * - Menambahkan kolom 'Tipe_Pemohon' ('Siswa' | 'Guru') pada sheet Izin.
+ * - Menambahkan kolom 'Logo_Sekolah_URL' & 'Banner_Sekolah_URL' pada sheet Setting_Sekolah.
+ * - Menambahkan endpoint GET action=version untuk verifikasi versi Apps Script aktif.
+ * - Penyesuaian default identitas sekolah: SMA Tarakanita Citra Raya
+ *   (Radius 100m, Batas Terlambat 06:55, Jam Pulang Min 14:35).
+ *
+ * [Versi 1.0.0 - 2026] (Rilis Awal)
+ * - Rilis awal REST API doGet/doPost untuk 10 sheet (Users, Users_Siswa, Users_Guru,
+ *   Siswa, Guru, Kelas, Presensi, Izin, Setting_Sekolah, Pelanggaran).
+ * - Penjadwalan otomatis cekAlpaOtomatis() pukul 08:00 & pengiriman notifikasi WhatsApp Fonnte.
+ * =========================================================================
  */
 
+const SCRIPT_VERSION = '1.2.2';
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
 const SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
 
 const SHEET_SCHEMA = {
-  Users: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'],
-  Users_Siswa: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'],
-  Users_Guru: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap'],
+  Users: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
+  Users_Siswa: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
+  Users_Guru: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
   Siswa: ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu', 'NISN_Ortu_Login', 'Foto_Wajah_URL', 'Face_Descriptor_JSON', 'QR_Code_Data'],
   Guru: ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru'],
   Kelas: ['Nama_Kelas', 'Tingkat', 'Wali_Kelas_NIP', 'Kapasitas'],
   Presensi: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jam_Masuk', 'Jam_Pulang', 'Status', 'Foto_Bukti_URL', 'Latitude', 'Longitude', 'Jarak_Meter', 'Metode', 'Mata_Pelajaran', 'Dicatat_Oleh'],
-  Izin: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis', 'Alasan', 'Bukti_Foto_URL', 'Status_Approve', 'Diapprove_Oleh', 'Durasi_Hari'],
+  Izin: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis', 'Alasan', 'Bukti_Foto_URL', 'Status_Approve', 'Diapprove_Oleh', 'Durasi_Hari', 'Tipe_Pemohon'],
   Setting_Sekolah: [
     'Nama_Sekolah',
     'Alamat_Sekolah',
@@ -26,6 +70,8 @@ const SHEET_SCHEMA = {
     'Jam_Pulang_Min',
     'Auto_Sync_Interval_Min',
     'Spreadsheet_URL',
+    'Logo_Sekolah_URL',
+    'Banner_Sekolah_URL',
     'Nama_Kepsek',
     'NIP_Kepsek',
     'Nama_WKS',
@@ -35,6 +81,42 @@ const SHEET_SCHEMA = {
   ],
   Pelanggaran: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis_Pelanggaran', 'Keterangan', 'Tindak_Lanjut']
 };
+
+const TEXT_COLUMNS = {
+  Username: true,
+  NISN_NIP_Terkait: true,
+  No_HP: true,
+  NISN: true,
+  NISN_Ortu_Login: true,
+  No_HP_Ortu: true,
+  NIP: true,
+  No_HP_Guru: true,
+  Wali_Kelas_NIP: true,
+  NIP_Kepsek: true,
+  NIP_WKS: true,
+  Tanggal: true,
+  Jam_Masuk: true,
+  Jam_Pulang: true,
+  Jam_Batas_Terlambat: true,
+  Jam_Pulang_Min: true
+};
+
+function applyTextColumnFormats(sheet, headers, startRow, numRows) {
+  if (!sheet || numRows <= 0) return;
+  headers.forEach(function (h, idx) {
+    if (TEXT_COLUMNS[h]) {
+      sheet.getRange(startRow, idx + 1, numRows, 1).setNumberFormat('@');
+    }
+  });
+}
+
+function formatCellValueForWrite(headerName, val) {
+  if (val === undefined || val === null) return '';
+  if (TEXT_COLUMNS[headerName]) {
+    return String(val);
+  }
+  return val;
+}
 
 function extractSpreadsheetId(urlOrId) {
   if (!urlOrId) return '';
@@ -102,17 +184,21 @@ function setupSheets(spreadsheetUrlOrId) {
     if (!sheet) {
       sheet = ss.insertSheet(name);
     }
+    const headers = SHEET_SCHEMA[name];
     if (sheet.getLastRow() === 0) {
-      sheet.appendRow(SHEET_SCHEMA[name]);
+      sheet.appendRow(headers);
     } else {
-      const firstRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), SHEET_SCHEMA[name].length)).getValues()[0];
-      const needsHeaderUpdate = SHEET_SCHEMA[name].some(function (col, idx) {
+      const firstRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), headers.length)).getValues()[0];
+      const needsHeaderUpdate = headers.some(function (col, idx) {
         return String(firstRow[idx] || '') !== col;
       });
       if (needsHeaderUpdate) {
-        sheet.getRange(1, 1, 1, SHEET_SCHEMA[name].length).setValues([SHEET_SCHEMA[name]]);
+        sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       }
     }
+    // Pastikan seluruh kolom ID/NISN/NIP/Username/Jam berformat Plain Text '@'
+    const maxRows = Math.max(sheet.getMaxRows() - 1, 1);
+    applyTextColumnFormats(sheet, headers, 2, maxRows);
   });
   return ss;
 }
@@ -120,12 +206,19 @@ function setupSheets(spreadsheetUrlOrId) {
 function sheetToObjects(ss, sheetName) {
   const sheet = ss.getSheetByName(sheetName);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  const values = sheet.getDataRange().getValues();
+  const range = sheet.getDataRange();
+  const values = range.getValues();
+  const displayValues = range.getDisplayValues();
   const headers = values[0];
-  return values.slice(1).map(function (row) {
+  return values.slice(1).map(function (row, rIdx) {
+    const dispRow = displayValues[rIdx + 1] || [];
     const obj = {};
     headers.forEach(function (h, idx) {
-      obj[h] = row[idx];
+      if (TEXT_COLUMNS[h] || row[idx] instanceof Date) {
+        obj[h] = dispRow[idx] !== undefined ? String(dispRow[idx]).replace(/^'/, '') : String(row[idx] || '');
+      } else {
+        obj[h] = row[idx];
+      }
     });
     return obj;
   });
@@ -142,21 +235,28 @@ function upsertRow(ss, sheetName, keyField, dataObj) {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow(headers);
   }
-  const values = sheet.getDataRange().getValues();
+  const range = sheet.getDataRange();
+  const values = range.getValues();
+  const displayValues = range.getDisplayValues();
   const keyIdx = headers.indexOf(keyField);
   const rowArray = headers.map(function (h) {
-    return dataObj[h] !== undefined && dataObj[h] !== null ? dataObj[h] : '';
+    return formatCellValueForWrite(h, dataObj[h]);
   });
 
   if (keyIdx >= 0 && dataObj[keyField]) {
+    const targetKey = String(dataObj[keyField]).trim();
     for (let r = 1; r < values.length; r++) {
-      if (String(values[r][keyIdx]) === String(dataObj[keyField])) {
+      const cellStr = String(displayValues[r][keyIdx] || values[r][keyIdx] || '').trim().replace(/^'/, '');
+      if (cellStr === targetKey) {
+        applyTextColumnFormats(sheet, headers, r + 1, 1);
         sheet.getRange(r + 1, 1, 1, headers.length).setValues([rowArray]);
         return;
       }
     }
   }
-  sheet.appendRow(rowArray);
+  const nextRow = sheet.getLastRow() + 1;
+  applyTextColumnFormats(sheet, headers, nextRow, 1);
+  sheet.getRange(nextRow, 1, 1, headers.length).setValues([rowArray]);
 }
 
 function replaceSheetRows(ss, sheetName, rawRows) {
@@ -169,9 +269,10 @@ function replaceSheetRows(ss, sheetName, rawRows) {
   if (rows.length > 0) {
     const matrix = rows.map(function (item) {
       return headers.map(function (h) {
-        return item && item[h] !== undefined && item[h] !== null ? item[h] : '';
+        return item ? formatCellValueForWrite(h, item[h]) : '';
       });
     });
+    applyTextColumnFormats(s, headers, 2, matrix.length);
     s.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
   }
 }
@@ -187,15 +288,20 @@ function doGet(e) {
         payload[name] = sheetToObjects(ss, name);
       });
       return ContentService
-        .createTextOutput(JSON.stringify({ status: 'ok', spreadsheetUrl: ss.getUrl(), data: payload }))
+        .createTextOutput(JSON.stringify({ status: 'ok', version: SCRIPT_VERSION, spreadsheetUrl: ss.getUrl(), data: payload }))
         .setMimeType(ContentService.MimeType.JSON);
     }
     return ContentService
-      .createTextOutput(JSON.stringify({ status: 'ok', spreadsheetUrl: ss.getUrl(), message: 'STAR Apps Script Active' }))
+      .createTextOutput(JSON.stringify({
+        status: 'ok',
+        version: SCRIPT_VERSION,
+        spreadsheetUrl: ss.getUrl(),
+        message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ')'
+      }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService
-      .createTextOutput(JSON.stringify({ status: 'error', message: String(err && err.message ? err.message : err) }))
+      .createTextOutput(JSON.stringify({ status: 'error', version: SCRIPT_VERSION, message: String(err && err.message ? err.message : err) }))
       .setMimeType(ContentService.MimeType.JSON);
   }
 }
@@ -246,6 +352,7 @@ function doPost(e) {
     return ContentService
       .createTextOutput(JSON.stringify({
         status: 'ok',
+        version: SCRIPT_VERSION,
         spreadsheetUrl: ss.getUrl(),
         timestamp: new Date().toISOString()
       }))
@@ -284,17 +391,20 @@ function cekAlpaOtomatis() {
   presensiToday.forEach(function (p) { hadirSet[String(p.NISN)] = true; });
 
   siswaList.forEach(function (s) {
-    if (!hadirSet[String(s.NISN)]) {
+    const nisnStr = String(s.NISN || '').trim();
+    if (!nisnStr) return;
+    if (!hadirSet[nisnStr]) {
       upsertRow(ss, 'Presensi', 'ID', {
-        ID: 'PRS-' + today + '-' + s.NISN,
+        ID: 'PRS-' + today + '-' + nisnStr,
         Tanggal: today,
-        NISN: s.NISN,
+        NISN: nisnStr,
         Nama: s.Nama,
         Kelas: s.Kelas,
         Jam_Masuk: '-',
         Jam_Pulang: '-',
         Status: 'Alpa',
-        Metode: 'Auto Trigger 08:00'
+        Metode: 'Auto Trigger 08:00',
+        Dicatat_Oleh: 'Auto Trigger 08:00'
       });
       const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas. Terima kasih - STAR';
       kirimFonnteWA(token, s.No_HP_Ortu, msg);

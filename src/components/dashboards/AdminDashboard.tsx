@@ -44,6 +44,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { FULL_GOOGLE_APPS_SCRIPT } from '../../lib/apps-script-source';
 import {
+  exportDatabaseExcelWorkbook,
   exportGuruTemplateExcel,
   exportKartuSiswaMassalPDF,
   exportKelasTemplateExcel,
@@ -53,6 +54,7 @@ import { averageFaceDescriptors, getFaceDescriptor, loadFaceModels } from '../..
 import { sendWhatsAppViaServer } from '../../lib/fonnte';
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  formatNisn,
   PERMISSION_CATALOG,
   type AttendanceStatus,
   type GuruRole,
@@ -71,6 +73,7 @@ import {
 } from '../../types/star';
 import { SchoolBanner } from '../ui/SchoolBanner';
 import { SchoolGeofenceMap } from '../ui/SchoolGeofenceMap';
+import { TablePagination } from '../ui/TablePagination';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
 interface AdminDashboardProps {
@@ -139,6 +142,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   }, [sheetSection, sheetSectionKey]);
 
+  // Pagination states (default 10 items per page)
+  const [presensiPage, setPresensiPage] = useState(1);
+  const [presensiPageSize, setPresensiPageSize] = useState(10);
+  const [siswaPage, setSiswaPage] = useState(1);
+  const [siswaPageSize, setSiswaPageSize] = useState(10);
+  const [guruPage, setGuruPage] = useState(1);
+  const [guruPageSize, setGuruPageSize] = useState(10);
+  const [kelasPage, setKelasPage] = useState(1);
+  const [kelasPageSize, setKelasPageSize] = useState(10);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersPageSize, setUsersPageSize] = useState(10);
+  const [siswaUsersPage, setSiswaUsersPage] = useState(1);
+  const [siswaUsersPageSize, setSiswaUsersPageSize] = useState(10);
+  const [pelanggaranPage, setPelanggaranPage] = useState(1);
+  const [pelanggaranPageSize, setPelanggaranPageSize] = useState(10);
+  const [syncLogPage, setSyncLogPage] = useState(1);
+  const [syncLogPageSize, setSyncLogPageSize] = useState(10);
+
   const [summary, setSummary] = useState<{
     totalSiswa: number;
     totalGuru: number;
@@ -162,7 +183,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Forms state
-  const [samplePass, setSamplePass] = useState('');
   const [sampleBusy, setSampleBusy] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
@@ -215,10 +235,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   }>({ field: 'Nama_Kelas', dir: 'asc' });
 
   const [userQuery, setUserQuery] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'ALL' | UserRole>('ALL');
+  const [userPassStatusFilter, setUserPassStatusFilter] = useState<'ALL' | 'INITIAL' | 'CUSTOM'>('ALL');
   const [userSort, setUserSort] = useState<{
     field: 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait';
     dir: 'asc' | 'desc';
   }>({ field: 'Role', dir: 'asc' });
+  const [saveSettingsBusy, setSaveSettingsBusy] = useState(false);
 
   // Bulk Select & Bulk Edit States (Req #15)
   const [selectedSiswaIds, setSelectedSiswaIds] = useState<string[]>([]);
@@ -250,7 +273,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [showResetPassword, setShowResetPassword] = useState(false);
   const [showFonnteToken, setShowFonnteToken] = useState(false);
   const [showRestorePass, setShowRestorePass] = useState(false);
-  const [showSamplePass, setShowSamplePass] = useState(false);
   const [showNewUserPass, setShowNewUserPass] = useState(false);
   const [showEditUserPass, setShowEditUserPass] = useState(false);
 
@@ -294,12 +316,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     'Uji koneksi WhatsApp STAR - Kedisiplinan yang Terdata dengan Presisi.'
   );
 
-  // Dashboard Attendance Table Filters & Edit Modal State
+  // Dashboard Attendance Table Filters, Sort & Edit Modal State
   const todayISO = new Date().toISOString().slice(0, 10);
   const [presensiQuery, setPresensiQuery] = useState('');
   const [presensiKelasFilter, setPresensiKelasFilter] = useState('ALL');
   const [presensiStatusFilter, setPresensiStatusFilter] = useState('ALL');
   const [presensiDateFilter, setPresensiDateFilter] = useState('');
+  const [presensiSort, setPresensiSort] = useState<{
+    field: 'Tanggal' | 'NISN' | 'Nama' | 'Kelas' | 'Jam_Masuk' | 'Status' | 'Metode';
+    dir: 'asc' | 'desc';
+  }>({ field: 'Tanggal', dir: 'desc' });
   const [editPresensiTarget, setEditPresensiTarget] = useState<{
     ID: string;
     Nama: string;
@@ -312,12 +338,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   } | null>(null);
   const [editPresensiBusy, setEditPresensiBusy] = useState(false);
 
+  // Dedicated Edit Modals for Siswa, Guru & Kelas
+  const [editSiswaTarget, setEditSiswaTarget] = useState<{
+    originalNisn: string;
+    NISN: string;
+    Nama: string;
+    Kelas: string;
+    No_HP_Ortu: string;
+  } | null>(null);
+  const [editSiswaBusy, setEditSiswaBusy] = useState(false);
+
+  const [editGuruTarget, setEditGuruTarget] = useState<{
+    originalId: string;
+    NIP: string;
+    Nama_Guru: string;
+    Role_Guru: GuruRole;
+    Kelas_Wali: string;
+    Mata_Pelajaran: string;
+    No_HP_Guru: string;
+  } | null>(null);
+  const [editGuruBusy, setEditGuruBusy] = useState(false);
+
+  const [editKelasTarget, setEditKelasTarget] = useState<{
+    originalName: string;
+    Nama_Kelas: string;
+    Tingkat: string;
+    Wali_Kelas_NIP: string;
+    Kapasitas: number;
+  } | null>(null);
+  const [editKelasBusy, setEditKelasBusy] = useState(false);
+
+  // In-app Confirmation Modal (replaces window.confirm in iframe sandbox)
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
   // Backup & Restore + Google Apps Script Viewer State
   const [restoreDefaultPass, setRestoreDefaultPass] = useState('');
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [backupExcelBusy, setBackupExcelBusy] = useState(false);
+  const [generateUsersBusy, setGenerateUsersBusy] = useState(false);
   const [restoreResult, setRestoreResult] = useState<Record<string, number> | null>(null);
   const [showBackupScript, setShowBackupScript] = useState(true);
   const [copiedScript, setCopiedScript] = useState(false);
+  const [copiedSheetUrl, setCopiedSheetUrl] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -355,10 +423,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     try {
       const res = await apiFetch<{ message: string }>('/api/admin/seed-sample', {
         method: 'POST',
-        body: JSON.stringify({ samplePassword: samplePass }),
+        body: JSON.stringify({}),
       });
       setNotice({ type: 'ok', text: res.message });
-      setSamplePass('');
       await loadAll();
       await refreshMe();
     } catch (err) {
@@ -409,13 +476,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf);
       const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws);
-      const mapped = rows.map((r) => ({
-        NISN: String(r.NISN ?? r.nisn ?? '').trim(),
-        Nama: String(r.Nama ?? r.nama ?? '').trim(),
-        Kelas: String(r.Kelas ?? r.kelas ?? '').trim(),
-        No_HP_Ortu: String(r.No_HP_Ortu ?? r.no_hp_ortu ?? '').trim(),
-      }));
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
+      const mapped = rows.map((r) => {
+        const rawNisn = String(r.NISN ?? r.nisn ?? '').trim();
+        return {
+          NISN: formatNisn(rawNisn) || rawNisn,
+          Nama: String(r.Nama ?? r.nama ?? '').trim(),
+          Kelas: String(r.Kelas ?? r.kelas ?? '').trim(),
+          No_HP_Ortu: String(r.No_HP_Ortu ?? r.no_hp_ortu ?? '').trim(),
+        };
+      });
       const res = await apiFetch<{ added: number; updated: number }>('/api/siswa/bulk', {
         method: 'POST',
         body: JSON.stringify({ rows: mapped }),
@@ -436,8 +506,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([
       ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu'],
-      ['0079990001', 'Contoh Siswa Satu', 'X.A', '6281234567890'],
+      ['0012345678', 'Contoh Siswa Satu', 'X.A', '6281234567890'],
     ]);
+    ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 12 }, { wch: 18 }];
+    if (ws['A2']) {
+      ws['A2'].t = 's';
+      ws['A2'].z = '@';
+    }
     XLSX.utils.book_append_sheet(wb, ws, 'Template_Siswa');
     XLSX.writeFile(wb, 'Template_Import_Siswa_STAR.xlsx');
   };
@@ -520,7 +595,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       await apiFetch('/api/guru', { method: 'POST', body: JSON.stringify(newGuru) });
       setNotice({ type: 'ok', text: `Guru ${newGuru.Nama_Guru} berhasil disimpan.` });
       setNewGuru({ NIP: '', Nama_Guru: '', Role_Guru: 'Walas', Kelas_Wali: '', Mata_Pelajaran: '', No_HP_Guru: '' });
-      await loadAll();
+      await Promise.all([loadAll(), refreshMe()]);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan guru.' });
     }
@@ -533,7 +608,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf);
       const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws);
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
       const mapped = rows.map((r) => ({
         NIP: String(r.NIP ?? r.nip ?? '').trim(),
         Nama_Guru: String(r.Nama_Guru ?? r.nama_guru ?? r.Nama ?? '').trim(),
@@ -550,7 +625,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
         type: 'ok',
         text: `Import Excel Guru selesai: ${res.added} guru baru, ${res.updated} diperbarui.`,
       });
-      await loadAll();
+      await Promise.all([loadAll(), refreshMe()]);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membaca file Excel Guru.' });
     } finally {
@@ -577,7 +652,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf);
       const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws);
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
       const mapped = rows.map((r) => ({
         Nama_Kelas: String(r.Nama_Kelas ?? r.nama_kelas ?? r.Kelas ?? '').trim(),
         Tingkat: String(r.Tingkat ?? r.tingkat ?? 'X').trim(),
@@ -622,18 +697,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   };
 
-  const handleBulkDeleteSiswa = async () => {
+  const handleBulkDeleteSiswa = () => {
     if (selectedSiswaIds.length === 0) return;
+    const targetIds = [...selectedSiswaIds];
+    setConfirmDialog({
+      title: 'Hapus Massal Data Siswa',
+      message: `Yakin ingin menghapus ${targetIds.length} data siswa yang dipilih? Tindakan ini tidak dapat dibatalkan.`,
+      confirmLabel: `Ya, Hapus ${targetIds.length} Siswa`,
+      onConfirm: async () => {
+        const res = await apiFetch<{ deleted: number }>('/api/siswa/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ nisnList: targetIds }),
+        });
+        setNotice({ type: 'ok', text: `${res.deleted} siswa terpilih berhasil dihapus.` });
+        setSelectedSiswaIds([]);
+        await loadAll();
+      },
+    });
+  };
+
+  const handleSaveEditSiswa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editSiswaTarget) return;
+    setEditSiswaBusy(true);
     try {
-      const res = await apiFetch<{ deleted: number }>('/api/siswa/bulk-delete', {
-        method: 'POST',
-        body: JSON.stringify({ nisnList: selectedSiswaIds }),
-      });
-      setNotice({ type: 'ok', text: `${res.deleted} siswa terpilih berhasil dihapus.` });
-      setSelectedSiswaIds([]);
+      const res = await apiFetch<{ message: string }>(
+        `/api/siswa/${encodeURIComponent(editSiswaTarget.originalNisn)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            NISN: editSiswaTarget.NISN,
+            Nama: editSiswaTarget.Nama,
+            Kelas: editSiswaTarget.Kelas,
+            No_HP_Ortu: editSiswaTarget.No_HP_Ortu,
+          }),
+        }
+      );
+      setNotice({ type: 'ok', text: res.message || `Data siswa ${editSiswaTarget.Nama} berhasil diperbarui.` });
+      setEditSiswaTarget(null);
       await loadAll();
     } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus siswa terpilih.' });
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memperbarui data siswa.' });
+    } finally {
+      setEditSiswaBusy(false);
     }
   };
 
@@ -659,24 +765,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setNotice({ type: 'ok', text: `${res.updated} data guru berhasil diperbarui sekaligus.` });
       setSelectedGuruIds([]);
       setBulkGuruDraft({ Role_Guru: '', Kelas_Wali: '', Mata_Pelajaran: '' });
-      await loadAll();
+      await Promise.all([loadAll(), refreshMe()]);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal edit massal guru.' });
     }
   };
 
-  const handleBulkDeleteGuru = async () => {
+  const handleBulkDeleteGuru = () => {
     if (selectedGuruIds.length === 0) return;
+    const targetIds = [...selectedGuruIds];
+    setConfirmDialog({
+      title: 'Hapus Massal Data Guru',
+      message: `Yakin ingin menghapus ${targetIds.length} data guru yang dipilih? Tindakan ini tidak dapat dibatalkan.`,
+      confirmLabel: `Ya, Hapus ${targetIds.length} Guru`,
+      onConfirm: async () => {
+        const res = await apiFetch<{ deleted: number }>('/api/guru/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ nipList: targetIds }),
+        });
+        setNotice({ type: 'ok', text: `${res.deleted} guru terpilih berhasil dihapus.` });
+        setSelectedGuruIds([]);
+        await Promise.all([loadAll(), refreshMe()]);
+      },
+    });
+  };
+
+  const handleSaveEditGuru = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editGuruTarget) return;
+    setEditGuruBusy(true);
     try {
-      const res = await apiFetch<{ deleted: number }>('/api/guru/bulk-delete', {
-        method: 'POST',
-        body: JSON.stringify({ nipList: selectedGuruIds }),
-      });
-      setNotice({ type: 'ok', text: `${res.deleted} guru terpilih berhasil dihapus.` });
-      setSelectedGuruIds([]);
-      await loadAll();
+      const res = await apiFetch<{ message: string }>(
+        `/api/guru/${encodeURIComponent(editGuruTarget.originalId)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            NIP: editGuruTarget.NIP,
+            Nama_Guru: editGuruTarget.Nama_Guru,
+            Role_Guru: editGuruTarget.Role_Guru,
+            Kelas_Wali: editGuruTarget.Kelas_Wali,
+            Mata_Pelajaran: editGuruTarget.Mata_Pelajaran,
+            No_HP_Guru: editGuruTarget.No_HP_Guru,
+          }),
+        }
+      );
+      setNotice({ type: 'ok', text: res.message || `Data guru ${editGuruTarget.Nama_Guru} berhasil diperbarui.` });
+      setEditGuruTarget(null);
+      await Promise.all([loadAll(), refreshMe()]);
     } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus guru terpilih.' });
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memperbarui data guru.' });
+    } finally {
+      setEditGuruBusy(false);
     }
   };
 
@@ -712,34 +851,87 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   };
 
-  const handleBulkDeleteKelas = async () => {
+  const handleBulkDeleteKelas = () => {
     if (selectedKelasIds.length === 0) return;
+    const targetIds = [...selectedKelasIds];
+    setConfirmDialog({
+      title: 'Hapus Massal Data Kelas',
+      message: `Yakin ingin menghapus ${targetIds.length} data kelas yang dipilih?`,
+      confirmLabel: `Ya, Hapus ${targetIds.length} Kelas`,
+      onConfirm: async () => {
+        const res = await apiFetch<{ deleted: number }>('/api/kelas/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ namaList: targetIds }),
+        });
+        setNotice({ type: 'ok', text: `${res.deleted} kelas terpilih berhasil dihapus.` });
+        setSelectedKelasIds([]);
+        await loadAll();
+      },
+    });
+  };
+
+  const handleSaveEditKelas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editKelasTarget) return;
+    setEditKelasBusy(true);
     try {
-      const res = await apiFetch<{ deleted: number }>('/api/kelas/bulk-delete', {
-        method: 'POST',
-        body: JSON.stringify({ namaList: selectedKelasIds }),
-      });
-      setNotice({ type: 'ok', text: `${res.deleted} kelas terpilih berhasil dihapus.` });
-      setSelectedKelasIds([]);
+      const res = await apiFetch<{ message: string }>(
+        `/api/kelas/${encodeURIComponent(editKelasTarget.originalName)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            Nama_Kelas: editKelasTarget.Nama_Kelas,
+            Tingkat: editKelasTarget.Tingkat,
+            Wali_Kelas_NIP: editKelasTarget.Wali_Kelas_NIP,
+            Kapasitas: Number(editKelasTarget.Kapasitas) || 36,
+          }),
+        }
+      );
+      setNotice({ type: 'ok', text: res.message || `Data kelas ${editKelasTarget.Nama_Kelas} berhasil diperbarui.` });
+      setEditKelasTarget(null);
       await loadAll();
     } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menghapus kelas terpilih.' });
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memperbarui data kelas.' });
+    } finally {
+      setEditKelasBusy(false);
     }
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!setting) return;
+    if (!setting.Nama_Sekolah.trim()) {
+      setNotice({ type: 'err', text: 'Nama Sekolah wajib diisi sebelum menyimpan.' });
+      return;
+    }
+    if (!Number.isFinite(setting.Latitude_Sekolah) || !Number.isFinite(setting.Longitude_Sekolah)) {
+      setNotice({ type: 'err', text: 'Koordinat Latitude dan Longitude sekolah wajib berupa angka valid.' });
+      return;
+    }
+    const radiusVal = Number(setting.Radius_Meter);
+    if (!Number.isFinite(radiusVal) || radiusVal < 20 || radiusVal > 2000) {
+      setNotice({ type: 'err', text: 'Radius geofencing harus antara 20 sampai 2000 meter.' });
+      return;
+    }
+    setSaveSettingsBusy(true);
     try {
       const updated = await apiFetch<SheetSettingSekolah>('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify(setting),
+        body: JSON.stringify({
+          ...setting,
+          Radius_Meter: radiusVal,
+        }),
       });
       setSetting(updated);
       await Promise.all([refreshMe(), refreshAuthStatus()]);
-      setNotice({ type: 'ok', text: 'Pengaturan sekolah, geofencing & auto-sync berhasil disimpan.' });
+      setNotice({
+        type: 'ok',
+        text: 'Seluruh pengaturan sekolah, geofencing, logo, banner & pejabat TTD Barcode berhasil disimpan.',
+      });
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan setting.' });
+    } finally {
+      setSaveSettingsBusy(false);
     }
   };
 
@@ -808,38 +1000,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   };
 
   const handleBulkGenerateAllUsers = async () => {
+    if (generateUsersBusy) return;
+    setGenerateUsersBusy(true);
     try {
-      const res = await apiFetch<{ message: string; createdCount: number }>('/api/users/bulk-generate-all', {
-        method: 'POST',
-      });
+      const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
+        '/api/users/bulk-generate-all',
+        { method: 'POST' }
+      );
       setNotice({ type: 'ok', text: res.message });
       await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun pengguna.' });
+    } finally {
+      setGenerateUsersBusy(false);
     }
   };
 
   const handleBulkGenerateSiswaUsers = async () => {
+    if (generateUsersBusy) return;
+    setGenerateUsersBusy(true);
     try {
-      const res = await apiFetch<{ message: string; createdCount: number }>('/api/users/bulk-generate-siswa', {
-        method: 'POST',
-      });
+      const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
+        '/api/users/bulk-generate-siswa',
+        { method: 'POST' }
+      );
       setNotice({ type: 'ok', text: res.message });
       await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun Siswa & Ortu.' });
+    } finally {
+      setGenerateUsersBusy(false);
     }
   };
 
   const handleBulkGenerateGuruUsers = async () => {
+    if (generateUsersBusy) return;
+    setGenerateUsersBusy(true);
     try {
-      const res = await apiFetch<{ message: string; createdCount: number }>('/api/users/bulk-generate-guru', {
-        method: 'POST',
-      });
+      const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
+        '/api/users/bulk-generate-guru',
+        { method: 'POST' }
+      );
       setNotice({ type: 'ok', text: res.message });
       await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun Guru & Walas.' });
+    } finally {
+      setGenerateUsersBusy(false);
     }
   };
 
@@ -917,6 +1124,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       );
       setNotice({ type: 'ok', text: res.message });
       setResetTarget(null);
+      setShowResetPassword(false);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal reset password.' });
     }
@@ -957,11 +1165,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `STAR_Backup_7Sheets_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `STAR_Backup_10Sheets_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
+      setNotice({ type: 'ok', text: 'Backup JSON lengkap 10-Sheet berhasil diunduh.' });
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat backup JSON.' });
+    }
+  };
+
+  const handleBackupExcelDownload = async () => {
+    if (backupExcelBusy) return;
+    setBackupExcelBusy(true);
+    try {
+      const data = await apiFetch<Parameters<typeof exportDatabaseExcelWorkbook>[0]>('/api/backup');
+      const fileName = exportDatabaseExcelWorkbook(data);
+      setNotice({ type: 'ok', text: `Backup Excel 10-Sheet (${fileName}) berhasil diunduh.` });
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat backup Excel.' });
+    } finally {
+      setBackupExcelBusy(false);
     }
   };
 
@@ -1064,7 +1287,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
         const buf = await file.arrayBuffer();
         payload = parseDatabaseExcelWorkbook(buf);
       } else {
-        throw new Error('Gunakan file cadangan berformat .json atau .xlsx (7-Sheet STAR).');
+        throw new Error('Gunakan file cadangan berformat .json atau .xlsx (10-Sheet STAR).');
       }
 
       if (restoreDefaultPass.trim().length >= 6) {
@@ -1117,6 +1340,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       return true;
     });
   }, [presensiList, presensiQuery, presensiKelasFilter, presensiStatusFilter, presensiDateFilter]);
+
+  const sortedDashboardPresensi = useMemo(() => {
+    return [...filteredDashboardPresensi].sort((a, b) => {
+      const va = String(a[presensiSort.field] || '').toLowerCase();
+      const vb = String(b[presensiSort.field] || '').toLowerCase();
+      const cmp = va.localeCompare(vb, 'id', { numeric: true });
+      return presensiSort.dir === 'asc' ? cmp : -cmp;
+    });
+  }, [filteredDashboardPresensi, presensiSort]);
 
   const sortedFilteredSiswa = useMemo(() => {
     const q = siswaQuery.trim().toLowerCase();
@@ -1203,21 +1435,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
   const sortedFilteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase();
-    const list = userList.filter(
-      (u) =>
-        !q ||
-        u.Username.toLowerCase().includes(q) ||
-        u.Nama_Lengkap.toLowerCase().includes(q) ||
-        u.Role.toLowerCase().includes(q) ||
-        (u.NISN_NIP_Terkait || '').toLowerCase().includes(q)
-    );
+    const list = userList.filter((u) => {
+      if (userRoleFilter !== 'ALL' && u.Role !== userRoleFilter) return false;
+      if (userPassStatusFilter === 'INITIAL' && !u.Must_Change_Password) return false;
+      if (userPassStatusFilter === 'CUSTOM' && u.Must_Change_Password) return false;
+      if (
+        q &&
+        !u.Username.toLowerCase().includes(q) &&
+        !u.Nama_Lengkap.toLowerCase().includes(q) &&
+        u.Role.toLowerCase().includes(q) &&
+        !(u.NISN_NIP_Terkait || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
     return [...list].sort((a, b) => {
       const va = (a[userSort.field] || '').toLowerCase();
       const vb = (b[userSort.field] || '').toLowerCase();
       const cmp = va.localeCompare(vb, 'id', { numeric: true });
       return userSort.dir === 'asc' ? cmp : -cmp;
     });
-  }, [userList, userQuery, userSort]);
+  }, [userList, userQuery, userRoleFilter, userPassStatusFilter, userSort]);
 
   const sortedFilteredSiswaUsers = useMemo(() => {
     const q = siswaUserQuery.trim().toLowerCase();
@@ -1403,14 +1642,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       Tabel Kehadiran Siswa
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      Menampilkan {Math.min(filteredDashboardPresensi.length, 100)} dari{' '}
-                      {filteredDashboardPresensi.length} catatan{' '}
+                      Menampilkan {Math.min(sortedDashboardPresensi.length, 100)} dari{' '}
+                      {sortedDashboardPresensi.length} catatan{' '}
                       {presensiDateFilter ? `(Tanggal ${presensiDateFilter})` : '(Semua Tanggal)'}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Urutkan:</span>
+                  <select
+                    value={presensiSort.field}
+                    onChange={(e) =>
+                      setPresensiSort((prev) => ({
+                        ...prev,
+                        field: e.target.value as
+                          | 'Tanggal'
+                          | 'NISN'
+                          | 'Nama'
+                          | 'Kelas'
+                          | 'Jam_Masuk'
+                          | 'Status'
+                          | 'Metode',
+                      }))
+                    }
+                    aria-label="Urutkan Tabel Kehadiran"
+                    className={inputCls}
+                  >
+                    <option value="Tanggal">Tanggal</option>
+                    <option value="Nama">Nama Siswa</option>
+                    <option value="NISN">NISN</option>
+                    <option value="Kelas">Kelas</option>
+                    <option value="Jam_Masuk">Jam Masuk</option>
+                    <option value="Status">Status</option>
+                    <option value="Metode">Metode</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPresensiSort((prev) => ({ ...prev, dir: prev.dir === 'asc' ? 'desc' : 'asc' }))
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    {presensiSort.dir === 'asc' ? (
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    )}
+                    <span>{presensiSort.dir === 'asc' ? 'A-Z' : 'Z-A'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -1495,80 +1775,110 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                   <tr>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Tanggal</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">NISN</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Nama Siswa</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Kelas</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Masuk / Pulang</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Status</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Metode</th>
+                    {(
+                      [
+                        { key: 'Tanggal', label: 'Tanggal' },
+                        { key: 'NISN', label: 'NISN' },
+                        { key: 'Nama', label: 'Nama Siswa' },
+                        { key: 'Kelas', label: 'Kelas' },
+                        { key: 'Jam_Masuk', label: 'Masuk / Pulang' },
+                        { key: 'Status', label: 'Status' },
+                        { key: 'Metode', label: 'Metode' },
+                      ] as const
+                    ).map((col) => (
+                      <th key={col.key} className="px-4 py-3 font-semibold whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPresensiSort((prev) => ({
+                              field: col.key,
+                              dir: prev.field === col.key && prev.dir === 'asc' ? 'desc' : 'asc',
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 hover:text-[#1E3A8A] dark:hover:text-[#D4AF37]"
+                        >
+                          <span>{col.label}</span>
+                          <ArrowUpDown className="h-3 w-3 opacity-60" />
+                        </button>
+                      </th>
+                    ))}
                     <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredDashboardPresensi.length === 0 ? (
+                  {sortedDashboardPresensi.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                         Belum ada catatan kehadiran siswa yang cocok dengan filter.
                       </td>
                     </tr>
                   ) : (
-                    filteredDashboardPresensi.slice(0, 100).map((p, idx) => {
-                      const statusBadge =
-                        p.Status === 'Hadir'
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : p.Status === 'Terlambat'
-                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                            : p.Status === 'Alpa'
-                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300';
-                      return (
-                        <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
-                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{p.Tanggal}</td>
-                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{p.NISN}</td>
-                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
-                          <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
-                            {p.Kelas}
-                          </td>
-                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">
-                            {p.Jam_Masuk || '-'} / {p.Jam_Pulang || '-'}
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusBadge}`}>
-                              {p.Status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
-                            {p.Mata_Pelajaran ? `${p.Metode} (${p.Mata_Pelajaran})` : p.Metode}
-                          </td>
-                          <td className="px-4 py-3 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditPresensiTarget({
-                                  ID: p.ID,
-                                  Nama: p.Nama,
-                                  Kelas: p.Kelas,
-                                  Tanggal: p.Tanggal,
-                                  Status: p.Status,
-                                  Jam_Masuk: p.Jam_Masuk || '-',
-                                  Jam_Pulang: p.Jam_Pulang || '',
-                                  Metode: p.Metode || '',
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800"
-                            >
-                              <Edit3 className="h-3 w-3" />
-                              <span>Edit</span>
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
+                    sortedDashboardPresensi
+                      .slice((presensiPage - 1) * presensiPageSize, presensiPage * presensiPageSize)
+                      .map((p, idx) => {
+                        const statusBadge =
+                          p.Status === 'Hadir'
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : p.Status === 'Terlambat'
+                              ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                              : p.Status === 'Alpa'
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300';
+                        return (
+                          <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                            <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{p.Tanggal}</td>
+                            <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{p.NISN}</td>
+                            <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
+                            <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
+                              {p.Kelas}
+                            </td>
+                            <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">
+                              {p.Jam_Masuk || '-'} / {p.Jam_Pulang || '-'}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusBadge}`}>
+                                {p.Status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                              {p.Mata_Pelajaran ? `${p.Metode} (${p.Mata_Pelajaran})` : p.Metode}
+                            </td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditPresensiTarget({
+                                    ID: p.ID,
+                                    Nama: p.Nama,
+                                    Kelas: p.Kelas,
+                                    Tanggal: p.Tanggal,
+                                    Status: p.Status,
+                                    Jam_Masuk: p.Jam_Masuk || '-',
+                                    Jam_Pulang: p.Jam_Pulang || '',
+                                    Metode: p.Metode || '',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>Edit</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                   )}
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={presensiPage}
+              totalPages={Math.ceil(sortedDashboardPresensi.length / presensiPageSize)}
+              pageSize={presensiPageSize}
+              totalItems={sortedDashboardPresensi.length}
+              onPageChange={setPresensiPage}
+              onPageSizeChange={setPresensiPageSize}
+            />
           </div>
         </div>
       )}
@@ -1602,34 +1912,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               {setting && siswaList.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void exportKartuSiswaMassalPDF(setting, siswaList)}
+                  onClick={async () => {
+                    try {
+                      await exportKartuSiswaMassalPDF(setting, siswaList);
+                      setNotice({ type: 'ok', text: `Kartu QR massal untuk ${siswaList.length} siswa berhasil diunduh.` });
+                    } catch (err) {
+                      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat PDF kartu QR massal.' });
+                    }
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#172e6e]"
                 >
                   <QrCode className="h-4 w-4 text-[#D4AF37]" />
                   Cetak QR Kartu Massal (PDF)
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => void handleBulkGenerateSiswaUsers()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 transition"
-              >
-                <Users className="h-4 w-4" />
-                Generate Akun Siswa &amp; Ortu
-              </button>
             </div>
           </div>
 
-          <form onSubmit={handleAddSiswa} className={cardCls}>
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Tambah / Perbarui Siswa</h4>
+          <form onSubmit={handleAddSiswa} className={`${cardCls} space-y-2.5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Tambah / Perbarui Siswa</h4>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Mendukung NISN berawalan angka 0 (mis. <code className="font-mono">0012345678</code>) untuk akun Siswa &amp; Ortu (<code className="font-mono">ortu_0012345678</code>).
+              </span>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <input
                 required
                 maxLength={10}
                 value={newSiswa.NISN}
                 onChange={(e) => setNewSiswa({ ...newSiswa, NISN: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                placeholder="NISN (10 digit)"
-                className={inputCls}
+                placeholder="NISN (mis. 0012345678)"
+                className={`${inputCls} font-mono`}
               />
               <input
                 required
@@ -1880,89 +2194,101 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredSiswa.map((s, idx) => {
-                  const checked = selectedSiswaIds.includes(s.NISN);
-                  return (
-                    <tr
-                      key={`${s.NISN}-${idx}`}
-                      className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
-                        checked ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
-                      }`}
-                    >
-                      <td className="px-3 py-3">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            setSelectedSiswaIds((prev) =>
-                              e.target.checked ? [...prev, s.NISN] : prev.filter((id) => id !== s.NISN)
-                            );
-                          }}
-                          className="h-4 w-4 rounded border-slate-300"
-                        />
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                        {s.NISN}
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{s.Nama}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {s.Kelas}
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {s.No_HP_Ortu || '-'}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span
-                          className={
-                            s.Face_Descriptor_JSON
-                              ? 'font-semibold text-emerald-700 dark:text-emerald-400'
-                              : 'text-amber-600 dark:text-amber-400'
-                          }
-                        >
-                          {s.Face_Descriptor_JSON ? 'Terdaftar' : 'Belum Enroll'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setNewSiswa({
-                              NISN: s.NISN,
-                              Nama: s.Nama,
-                              Kelas: s.Kelas,
-                              No_HP_Ortu: s.No_HP_Ortu || '',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEnrollSiswa(s);
-                            setAngleDescriptors([null, null, null]);
-                            setAnglePreviews(['', '', '']);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          <ScanFace className="h-3.5 w-3.5" /> Wajah
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/siswa/${s.NISN}`, { method: 'DELETE' });
-                            await loadAll();
-                          }}
-                          className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                          aria-label={`Hapus ${s.Nama}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {sortedFilteredSiswa
+                  .slice((siswaPage - 1) * siswaPageSize, siswaPage * siswaPageSize)
+                  .map((s, idx) => {
+                    const checked = selectedSiswaIds.includes(s.NISN);
+                    return (
+                      <tr
+                        key={`${s.NISN}-${idx}`}
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
+                          checked ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
+                        }`}
+                      >
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedSiswaIds((prev) =>
+                                e.target.checked ? [...prev, s.NISN] : prev.filter((id) => id !== s.NISN)
+                              );
+                            }}
+                            className="h-4 w-4 rounded border-slate-300"
+                          />
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {s.NISN}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{s.Nama}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {s.Kelas}
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {s.No_HP_Ortu || '-'}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={
+                              s.Face_Descriptor_JSON
+                                ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }
+                          >
+                            {s.Face_Descriptor_JSON ? 'Terdaftar' : 'Belum Enroll'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditSiswaTarget({
+                                originalNisn: s.NISN,
+                                NISN: s.NISN,
+                                Nama: s.Nama,
+                                Kelas: s.Kelas,
+                                No_HP_Ortu: s.No_HP_Ortu || '',
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEnrollSiswa(s);
+                              setAngleDescriptors([null, null, null]);
+                              setAnglePreviews(['', '', '']);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <ScanFace className="h-3.5 w-3.5" /> Wajah
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Hapus Data Siswa',
+                                message: `Yakin ingin menghapus data siswa "${s.Nama}" (${s.NISN})?`,
+                                confirmLabel: 'Ya, Hapus Siswa',
+                                onConfirm: async () => {
+                                  await apiFetch(`/api/siswa/${encodeURIComponent(s.NISN)}`, { method: 'DELETE' });
+                                  setSelectedSiswaIds((prev) => prev.filter((id) => id !== s.NISN));
+                                  setNotice({ type: 'ok', text: `Siswa ${s.Nama} berhasil dihapus.` });
+                                  await loadAll();
+                                },
+                              })
+                            }
+                            className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            aria-label={`Hapus ${s.Nama}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 {sortedFilteredSiswa.length === 0 && (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
@@ -1973,6 +2299,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={siswaPage}
+            totalPages={Math.ceil(sortedFilteredSiswa.length / siswaPageSize)}
+            pageSize={siswaPageSize}
+            totalItems={sortedFilteredSiswa.length}
+            onPageChange={setSiswaPage}
+            onPageSizeChange={setSiswaPageSize}
+          />
 
           {/* TABEL KHUSUS AKUN PENGGUNA SISWA & ORANG TUA (BISA DIEDIT MASSAL) */}
           <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800">
@@ -1984,17 +2318,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     Tabel Akun Pengguna Siswa &amp; Orang Tua
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Akun login aplikasi untuk Siswa (NISN) dan Orang Tua (ortu_NISN). Tersimpan terpisah di spreadsheet sheet <span className="font-semibold text-emerald-600">Users_Siswa</span> dan bisa diedit / reset massal.
+                    Akun login untuk Siswa (NISN) dan Orang Tua (ortu_NISN) disimpan di sheet{' '}
+                    <span className="font-semibold text-emerald-600">Users_Siswa</span>. Akun yang sudah terbuat otomatis dilewati bila di-generate ulang.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
+                disabled={generateUsersBusy}
                 onClick={() => void handleBulkGenerateSiswaUsers()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition shadow-sm"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Generate Massal Akun Siswa &amp; Ortu</span>
+                <span>{generateUsersBusy ? 'Memproses Akun...' : 'Generate Massal Akun Siswa & Ortu'}</span>
               </button>
             </div>
 
@@ -2091,9 +2427,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   <button
                     type="button"
                     onClick={() => {
-                      if (window.confirm(`Yakin ingin menghapus ${selectedSiswaUserIds.length} akun siswa/ortu terpilih?`)) {
-                        void handleBulkDeleteUsers(selectedSiswaUserIds, () => setSelectedSiswaUserIds([]));
-                      }
+                      const targetIds = [...selectedSiswaUserIds];
+                      setConfirmDialog({
+                        title: 'Hapus Massal Akun Siswa & Ortu',
+                        message: `Yakin ingin menghapus ${targetIds.length} akun siswa/ortu terpilih?`,
+                        confirmLabel: `Ya, Hapus ${targetIds.length} Akun`,
+                        onConfirm: () => handleBulkDeleteUsers(targetIds, () => setSelectedSiswaUserIds([])),
+                      });
                     }}
                     className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
                   >
@@ -2143,85 +2483,94 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {sortedFilteredSiswaUsers.map((u) => {
-                    const checked = selectedSiswaUserIds.includes(u.Username);
-                    return (
-                      <tr
-                        key={u.Username}
-                        className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
-                      >
-                        <td className="px-3 py-3">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedSiswaUserIds((prev) => [...prev, u.Username]);
-                              } else {
-                                setSelectedSiswaUserIds((prev) => prev.filter((id) => id !== u.Username));
+                  {sortedFilteredSiswaUsers
+                    .slice((siswaUsersPage - 1) * siswaUsersPageSize, siswaUsersPage * siswaUsersPageSize)
+                    .map((u) => {
+                      const checked = selectedSiswaUserIds.includes(u.Username);
+                      return (
+                        <tr
+                          key={u.Username}
+                          className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                        >
+                          <td className="px-3 py-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedSiswaUserIds((prev) => [...prev, u.Username]);
+                                } else {
+                                  setSelectedSiswaUserIds((prev) => prev.filter((id) => id !== u.Username));
+                                }
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                            />
+                          </td>
+                          <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                            {u.Username}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                                u.Role === 'Siswa'
+                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                  : 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800'
+                              }`}
+                            >
+                              {u.Role === 'Siswa' ? 'Siswa' : 'Orang Tua'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
+                          <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditUserTarget({
+                                  Username: u.Username,
+                                  Nama_Lengkap: u.Nama_Lengkap,
+                                  Role: u.Role,
+                                  NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
+                                  No_HP: u.No_HP || '',
+                                  NewPassword: '',
+                                })
                               }
-                            }}
-                            className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
-                          />
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                          {u.Username}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold ${
-                              u.Role === 'Siswa'
-                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                                : 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800'
-                            }`}
-                          >
-                            {u.Role === 'Siswa' ? 'Siswa' : 'Orang Tua'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
-                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
-                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditUserTarget({
-                                Username: u.Username,
-                                Nama_Lengkap: u.Nama_Lengkap,
-                                Role: u.Role,
-                                NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
-                                No_HP: u.No_HP || '',
-                                NewPassword: '',
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" /> Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setResetTarget({ username: u.Username, password: '' })}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" /> Reset
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (window.confirm(`Hapus akun ${u.Username}?`)) {
-                                await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
-                                await loadAll();
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setResetTarget({ username: u.Username, password: '' })}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" /> Reset
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmDialog({
+                                  title: 'Hapus Akun Pengguna',
+                                  message: `Yakin ingin menghapus akun "${u.Username}" (${u.Nama_Lengkap})?`,
+                                  confirmLabel: 'Ya, Hapus Akun',
+                                  onConfirm: async () => {
+                                    await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                                    setSelectedSiswaUserIds((prev) => prev.filter((id) => id !== u.Username));
+                                    setNotice({ type: 'ok', text: `Akun ${u.Username} berhasil dihapus.` });
+                                    await loadAll();
+                                  },
+                                })
                               }
-                            }}
-                            className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                            aria-label={`Hapus ${u.Username}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                              className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              aria-label={`Hapus ${u.Username}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   {sortedFilteredSiswaUsers.length === 0 && (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
@@ -2232,6 +2581,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={siswaUsersPage}
+              totalPages={Math.ceil(sortedFilteredSiswaUsers.length / siswaUsersPageSize)}
+              pageSize={siswaUsersPageSize}
+              totalItems={sortedFilteredSiswaUsers.length}
+              onPageChange={setSiswaUsersPage}
+              onPageSizeChange={setSiswaUsersPageSize}
+            />
           </div>
         </div>
       )}
@@ -2262,14 +2619,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 Import Excel (.xlsx)
                 <input type="file" accept=".xlsx,.xls" onChange={handleImportGuruExcel} className="hidden" />
               </label>
-              <button
-                type="button"
-                onClick={() => void handleBulkGenerateGuruUsers()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 transition"
-              >
-                <Users className="h-4 w-4" />
-                Generate Akun Guru &amp; Walas
-              </button>
             </div>
           </div>
 
@@ -2514,7 +2863,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         <button
                           type="button"
                           onClick={() =>
-                            setNewGuru({
+                            setEditGuruTarget({
+                              originalId: guruId,
                               NIP: g.NIP || '',
                               Nama_Guru: g.Nama_Guru,
                               Role_Guru: g.Role_Guru,
@@ -2529,10 +2879,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/guru/${encodeURIComponent(guruId)}`, { method: 'DELETE' });
-                            await loadAll();
-                          }}
+                          onClick={() =>
+                            setConfirmDialog({
+                              title: 'Hapus Data Guru',
+                              message: `Yakin ingin menghapus data guru "${g.Nama_Guru}"?`,
+                              confirmLabel: 'Ya, Hapus Guru',
+                              onConfirm: async () => {
+                                await apiFetch(`/api/guru/${encodeURIComponent(guruId)}`, { method: 'DELETE' });
+                                setSelectedGuruIds((prev) => prev.filter((id) => id !== guruId));
+                                setNotice({ type: 'ok', text: `Guru ${g.Nama_Guru} berhasil dihapus.` });
+                                await Promise.all([loadAll(), refreshMe()]);
+                              },
+                            })
+                          }
                           className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                           aria-label={`Hapus ${g.Nama_Guru}`}
                         >
@@ -2563,17 +2922,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     Tabel Akun Pengguna Guru, Wali Kelas &amp; Pimpinan
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Akun login aplikasi untuk Guru Mapel, Walas, WKS, dan Kepsek. Tersimpan terpisah di spreadsheet sheet <span className="font-semibold text-emerald-600">Users_Guru</span> dan bisa diedit peran / reset password massal.
+                    Akun login untuk Guru Mapel, Walas, WKS, dan Kepsek disimpan di sheet{' '}
+                    <span className="font-semibold text-emerald-600">Users_Guru</span>. Akun yang sudah ada otomatis dilewati bila di-generate ulang.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
+                disabled={generateUsersBusy}
                 onClick={() => void handleBulkGenerateGuruUsers()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition shadow-sm"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition shadow-sm"
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Generate Massal Akun Guru &amp; Walas</span>
+                <span>{generateUsersBusy ? 'Memproses Akun...' : 'Generate Massal Akun Guru & Walas'}</span>
               </button>
             </div>
 
@@ -2702,9 +3063,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   <button
                     type="button"
                     onClick={() => {
-                      if (window.confirm(`Yakin ingin menghapus ${selectedGuruUserIds.length} akun guru terpilih?`)) {
-                        void handleBulkDeleteUsers(selectedGuruUserIds, () => setSelectedGuruUserIds([]));
-                      }
+                      const targetIds = [...selectedGuruUserIds];
+                      setConfirmDialog({
+                        title: 'Hapus Massal Akun Guru',
+                        message: `Yakin ingin menghapus ${targetIds.length} akun guru terpilih?`,
+                        confirmLabel: `Ya, Hapus ${targetIds.length} Akun`,
+                        onConfirm: () => handleBulkDeleteUsers(targetIds, () => setSelectedGuruUserIds([])),
+                      });
                     }}
                     className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
                   >
@@ -2828,12 +3193,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (window.confirm(`Hapus akun ${u.Username}?`)) {
-                                await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
-                                await loadAll();
-                              }
-                            }}
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Hapus Akun Guru',
+                                message: `Yakin ingin menghapus akun "${u.Username}" (${u.Nama_Lengkap})?`,
+                                confirmLabel: 'Ya, Hapus Akun',
+                                onConfirm: async () => {
+                                  await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                                  setSelectedGuruUserIds((prev) => prev.filter((id) => id !== u.Username));
+                                  setNotice({ type: 'ok', text: `Akun ${u.Username} berhasil dihapus.` });
+                                  await loadAll();
+                                },
+                              })
+                            }
                             className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                             aria-label={`Hapus ${u.Username}`}
                           >
@@ -3140,7 +3512,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         <button
                           type="button"
                           onClick={() =>
-                            setNewKelas({
+                            setEditKelasTarget({
+                              originalName: k.Nama_Kelas,
                               Nama_Kelas: k.Nama_Kelas,
                               Tingkat: k.Tingkat,
                               Wali_Kelas_NIP: k.Wali_Kelas_NIP || '',
@@ -3153,12 +3526,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         </button>
                         <button
                           type="button"
-                          onClick={async () => {
-                            await apiFetch(`/api/kelas/${encodeURIComponent(k.Nama_Kelas)}`, {
-                              method: 'DELETE',
-                            });
-                            await loadAll();
-                          }}
+                          onClick={() =>
+                            setConfirmDialog({
+                              title: 'Hapus Data Kelas',
+                              message: `Yakin ingin menghapus kelas "${k.Nama_Kelas}"?`,
+                              confirmLabel: 'Ya, Hapus Kelas',
+                              onConfirm: async () => {
+                                await apiFetch(`/api/kelas/${encodeURIComponent(k.Nama_Kelas)}`, {
+                                  method: 'DELETE',
+                                });
+                                setSelectedKelasIds((prev) => prev.filter((id) => id !== k.Nama_Kelas));
+                                setNotice({ type: 'ok', text: `Kelas ${k.Nama_Kelas} berhasil dihapus.` });
+                                await loadAll();
+                              },
+                            })
+                          }
                           className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                           aria-label={`Hapus kelas ${k.Nama_Kelas}`}
                         >
@@ -3183,7 +3565,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
       {/* ROUTE 1: SETTING SEKOLAH, LOGO, BANNER, GEOFENCE & 3 TTD BARCODE */}
       {activeTab === 'pengaturan' && setting && (
-        <form onSubmit={handleSaveSettings} className="space-y-6">
+        <form onSubmit={handleSaveSettings} noValidate className="space-y-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Identitas & Geofence */}
             <div className={`lg:col-span-6 ${cardCls} space-y-4`}>
@@ -3220,8 +3602,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </label>
                   <input
                     type="number"
-                    step="0.000001"
-                    value={setting.Latitude_Sekolah}
+                    step="any"
+                    value={Number.isFinite(setting.Latitude_Sekolah) ? setting.Latitude_Sekolah : ''}
                     onChange={(e) => setSetting({ ...setting, Latitude_Sekolah: Number(e.target.value) })}
                     className={`w-full ${inputCls} font-mono tabular-nums`}
                   />
@@ -3232,8 +3614,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </label>
                   <input
                     type="number"
-                    step="0.000001"
-                    value={setting.Longitude_Sekolah}
+                    step="any"
+                    value={Number.isFinite(setting.Longitude_Sekolah) ? setting.Longitude_Sekolah : ''}
                     onChange={(e) => setSetting({ ...setting, Longitude_Sekolah: Number(e.target.value) })}
                     className={`w-full ${inputCls} font-mono tabular-nums`}
                   />
@@ -3396,12 +3778,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </div>
 
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Identitas Kepala Sekolah dan Wakil Kepala Sekolah di bawah otomatis menghasilkan QR Barcode tanda tangan digital pada dokumen PDF di halaman <strong>Laporan</strong>, sedangkan Wali Kelas mengikuti data wali masing-masing kelas. Kolom NIP bersifat opsional.
+                Identitas Kepala Sekolah dan Wakil Kepala Sekolah terisi <strong>otomatis dari Data Guru</strong> yang menjabat sebagai <code>Kepsek</code> atau <code>WKS</code> (termasuk saat memuat Data Percobaan) dan menghasilkan QR Barcode tanda tangan digital pada PDF halaman <strong>Laporan</strong>.
               </p>
 
               <div className="space-y-3">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
-                  <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">1. Kepala Sekolah</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">1. Kepala Sekolah</p>
+                    {guruList.some((g) => g.Role_Guru === 'Kepsek') && (
+                      <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Otomatis dari Data Guru
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <input
                       value={setting.Nama_Kepsek}
@@ -3419,7 +3808,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </div>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
-                  <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">2. Wakil Kepala Sekolah</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">2. Wakil Kepala Sekolah</p>
+                    {guruList.some((g) => g.Role_Guru === 'WKS') && (
+                      <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Otomatis dari Data Guru
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <input
                       value={setting.Nama_WKS || ''}
@@ -3436,19 +3832,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </div>
                 </div>
               </div>
-
-              <button
-                type="submit"
-                className="w-full sm:w-auto rounded-xl bg-[#1E3A8A] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#172e6e] transition"
-              >
-                Simpan Setting Sekolah, Logo &amp; TTD Barcode
-              </button>
             </div>
+          </div>
+
+          {/* Tombol Simpan Menyeluruh di Bagian Paling Bawah */}
+          <div className={`${cardCls} flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-2 border-[#1E3A8A]/20 dark:border-[#D4AF37]/30 bg-slate-50/80 dark:bg-slate-900`}>
+            <div className="space-y-0.5">
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                Simpan Seluruh Perubahan Halaman Ini
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Menerapkan Identitas Sekolah, Titik Koordinat &amp; Radius Peta, Logo/Banner Sekolah, serta Pejabat &amp; TTD Barcode ke server &amp; Google Spreadsheet.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={saveSettingsBusy}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] dark:bg-[#D4AF37] px-6 py-3 text-xs font-extrabold text-white dark:text-[#11295B] hover:opacity-95 disabled:opacity-50 transition shadow-sm"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>
+                {saveSettingsBusy ? 'Menyimpan Pengaturan...' : 'Simpan Seluruh Pengaturan Sekolah, Logo & TTD'}
+              </span>
+            </button>
           </div>
         </form>
       )}
 
-      {/* ROUTE 2: SINKRONISASI DATABASE, AUTO-SYNC & FONNTE */}
+      {/* ROUTE 2: SINKRONISASI DATABASE, GOOGLE SPREADSHEET & FONNTE */}
       {activeTab === 'pengaturan-sheet' && setting && (
         <div className="space-y-6">
           <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
@@ -3477,11 +3888,104 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           </div>
 
           {sheetSection === 'koneksi' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <form onSubmit={handleSaveSettings} className={`lg:col-span-6 ${cardCls} space-y-4`}>
-                <div className="flex items-center justify-between gap-2">
+            <div className="space-y-6">
+              {/* Banner Utama Google Spreadsheet */}
+              <div className="relative overflow-hidden rounded-2xl border border-emerald-700/40 bg-gradient-to-br from-[#11295B] via-[#1E3A8A] to-emerald-800 p-6 sm:p-7 text-white shadow-lg">
+                <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="space-y-2.5 max-w-2xl">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
+                      <FileSpreadsheet className="h-3.5 w-3.5" />
+                      <span>BASIS DATA GOOGLE SPREADSHEET · VERSI 1.2.2</span>
+                    </div>
+                    <h3 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+                      Basis Data Spreadsheet — {setting.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
+                      Seluruh data akun (Users, Users_Siswa, Users_Guru), data induk Siswa, Guru, Kelas, catatan Presensi harian, perizinan, pelanggaran, dan pengaturan sekolah tersimpan otomatis ke Google Spreadsheet 10-Sheet (termasuk menjaga angka 0 di depan NISN/NIP, pembuatan akun tanpa duplikasi, serta sinkronisasi bersih saat reset data).
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
+                      <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
+                        {siswaList.length} Siswa
+                      </span>
+                      <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
+                        {guruList.length} Guru
+                      </span>
+                      <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
+                        {kelasList.length} Kelas
+                      </span>
+                      <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
+                        {userList.length} Akun
+                      </span>
+                      <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
+                        {presensiList.length} Presensi
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 shrink-0 sm:min-w-[250px]">
+                    {setting.Spreadsheet_URL ? (
+                      <a
+                        href={setting.Spreadsheet_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-xs font-extrabold text-slate-950 hover:bg-emerald-400 transition shadow-md"
+                      >
+                        <ExternalLink className="h-4 w-4 shrink-0" />
+                        <span>Buka Google Spreadsheet</span>
+                      </a>
+                    ) : (
+                      <div className="rounded-xl border border-amber-300/40 bg-amber-500/20 px-4 py-2.5 text-xs font-semibold text-amber-100">
+                        Tautan Spreadsheet belum diatur di server.
+                      </div>
+                    )}
+
+                    {setting.Spreadsheet_URL && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(setting.Spreadsheet_URL);
+                            setCopiedSheetUrl(true);
+                            setTimeout(() => setCopiedSheetUrl(false), 2000);
+                          } catch {
+                            setNotice({ type: 'err', text: 'Gagal menyalin tautan spreadsheet.' });
+                          }
+                        }}
+                        className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20 transition"
+                      >
+                        {copiedSheetUrl ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
+                        <span>{copiedSheetUrl ? 'Tautan Tersalin!' : 'Salin Tautan Spreadsheet'}</span>
+                      </button>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={syncBusy}
+                        onClick={() => void handleSyncSheets('push')}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D4AF37] px-3 py-2 text-[11px] font-bold text-[#11295B] hover:brightness-105 disabled:opacity-50 transition"
+                      >
+                        <CloudUpload className="h-3.5 w-3.5" />
+                        <span>Kirim Data</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncBusy}
+                        onClick={() => void handleSyncSheets('pull')}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-[11px] font-bold text-white hover:bg-white/20 disabled:opacity-50 transition"
+                      >
+                        <CloudDownload className="h-3.5 w-3.5" />
+                        <span>Tarik Data</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveSettings} className={`${cardCls} space-y-4`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Koneksi Database Otomatis &amp; Auto-Sync
+                    Koneksi Basis Data Otomatis &amp; Sinkronisasi Berkala
                   </h4>
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
@@ -3490,103 +3994,153 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </div>
 
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Database Google Spreadsheet dan layanan sinkronisasi sudah tertanam di server dan aktif otomatis sejak aplikasi dibuka tanpa perlu pengaturan tautan manual.
+                  Basis data Google Spreadsheet dan layanan sinkronisasi sudah tertanam di server serta aktif otomatis sejak aplikasi dibuka tanpa perlu pengaturan tautan manual.
                 </p>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Interval Auto-Kirim Data ke Spreadsheet Database (Menit)
-                  </label>
-                  <select
-                    value={setting.Auto_Sync_Interval_Min ?? 5}
-                    onChange={(e) =>
-                      setSetting({ ...setting, Auto_Sync_Interval_Min: Number(e.target.value) })
-                    }
-                    className={`w-full ${inputCls}`}
-                  >
-                    <option value={0}>Nonaktif (Kirim &amp; Tarik Manual)</option>
-                    <option value={1}>Setiap 1 Menit</option>
-                    <option value={3}>Setiap 3 Menit</option>
-                    <option value={5}>Setiap 5 Menit (Direkomendasikan)</option>
-                    <option value={10}>Setiap 10 Menit</option>
-                    <option value={15}>Setiap 15 Menit</option>
-                    <option value={30}>Setiap 30 Menit</option>
-                    <option value={60}>Setiap 60 Menit</option>
-                  </select>
-                </div>
-
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] transition"
-                >
-                  Simpan Interval Auto-Sync
-                </button>
-
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-700 dark:text-slate-200">Status Sinkron Terakhir</span>
-                    <span
-                      className={`font-bold ${
-                        setting.Last_Sync_Status === 'Sukses'
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : setting.Last_Sync_Status === 'Gagal'
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                      }`}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end">
+                  <div className="lg:col-span-5 space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Interval Auto-Kirim Data ke Spreadsheet (Menit)
+                      </label>
+                      <select
+                        value={setting.Auto_Sync_Interval_Min ?? 5}
+                        onChange={(e) =>
+                          setSetting({ ...setting, Auto_Sync_Interval_Min: Number(e.target.value) })
+                        }
+                        className={`w-full ${inputCls}`}
+                      >
+                        <option value={0}>Nonaktif (Kirim &amp; Tarik Manual)</option>
+                        <option value={1}>Setiap 1 Menit</option>
+                        <option value={3}>Setiap 3 Menit</option>
+                        <option value={5}>Setiap 5 Menit (Direkomendasikan)</option>
+                        <option value={10}>Setiap 10 Menit</option>
+                        <option value={15}>Setiap 15 Menit</option>
+                        <option value={30}>Setiap 30 Menit</option>
+                        <option value={60}>Setiap 60 Menit</option>
+                      </select>
+                    </div>
+                    <button
+                      type="submit"
+                      className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] transition"
                     >
-                      {setting.Last_Sync_Status || 'Belum'}
-                    </span>
+                      Simpan Interval Auto-Sync
+                    </button>
                   </div>
-                  <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    Waktu: {setting.Last_Sync_At ? setting.Last_Sync_At.replace('T', ' ').slice(0, 19) : 'Belum pernah sinkron'}
-                  </p>
-                  {setting.Last_Sync_Message && (
-                    <p className="text-slate-600 dark:text-slate-300">{setting.Last_Sync_Message}</p>
-                  )}
+
+                  <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">Status Sinkron Terakhir</span>
+                      <span
+                        className={`font-bold ${
+                          setting.Last_Sync_Status === 'Sukses'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : setting.Last_Sync_Status === 'Gagal'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {setting.Last_Sync_Status || 'Belum'}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Waktu: {setting.Last_Sync_At ? setting.Last_Sync_At.replace('T', ' ').slice(0, 19) : 'Belum pernah sinkron'}
+                    </p>
+                    {setting.Last_Sync_Message && (
+                      <p className="text-slate-600 dark:text-slate-300">{setting.Last_Sync_Message}</p>
+                    )}
+                  </div>
                 </div>
               </form>
 
-              <div className={`lg:col-span-6 ${cardCls} space-y-4`}>
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Sinkronisasi Database 7 Sheet
-                </h4>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Gunakan tombol di bawah untuk mengirim data lokal ke Google Spreadsheet atau menarik data terbaru dari Spreadsheet.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {setting.Spreadsheet_URL && (
-                    <a
-                      href={setting.Spreadsheet_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition sm:col-span-2"
-                    >
-                      <ExternalLink className="h-4 w-4 shrink-0" />
-                      <span>Buka Google Spreadsheet Database</span>
-                    </a>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={syncBusy}
-                    onClick={() => void handleSyncSheets('push')}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
-                  >
-                    <CloudUpload className="h-4 w-4 shrink-0" />
-                    <span>Kirim Data ke Spreadsheet</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={syncBusy}
-                    onClick={() => void handleSyncSheets('pull')}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
-                  >
-                    <CloudDownload className="h-4 w-4 shrink-0" />
-                    <span>Tarik Data dari Spreadsheet</span>
-                  </button>
+              <div className={`${cardCls} space-y-3`}>
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Struktur 10 Sheet Tersinkronisasi (Google Apps Script v1.2.2)
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
+                  </p>
                 </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                  {[
+                    'Users',
+                    'Users_Siswa',
+                    'Users_Guru',
+                    'Siswa',
+                    'Guru',
+                    'Kelas',
+                    'Presensi',
+                    'Izin',
+                    'Setting_Sekolah',
+                    'Pelanggaran',
+                  ].map((sheetName) => (
+                    <div
+                      key={sheetName}
+                      className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 font-mono font-semibold text-slate-800 dark:text-slate-200"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span className="truncate">{sheetName}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Script Google Apps Script (Code.gs) — terintegrasi di Tab Database & Auto-Sync */}
+              <div className={`${cardCls} space-y-4`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-100 dark:bg-blue-950/60 text-[#1E3A8A] dark:text-[#D4AF37]">
+                      <Code2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Script Google Apps Script (Database Spreadsheet v1.2.2)
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet 10-Sheet (setup sheet, format Plain Text angka 0 di depan, sinkronisasi reset non-Admin &amp; REST API, JWT_Secret, dan cek Alpa 08:00).
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowBackupScript((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      {showBackupScript ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                      <span>{showBackupScript ? 'Sembunyikan Script' : 'Tampilkan Script'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyGoogleScript()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172e6e] dark:bg-[#D4AF37] dark:text-[#11295B] transition whitespace-nowrap"
+                    >
+                      {copiedScript ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                      <span>{copiedScript ? 'Script Berhasil Disalin!' : 'Salin Semua Script Google'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <li>
+                    Buka Google Spreadsheet Anda &rarr; menu <strong>Extensions &rarr; Apps Script</strong>.
+                  </li>
+                  <li>
+                    Tempel script di bawah ke editor <code>Code.gs</code>, simpan, lalu jalankan fungsi{' '}
+                    <code>setupSheets</code> untuk memperbarui header kolom &amp; format teks <code>@</code> secara otomatis.
+                  </li>
+                  <li>
+                    Pilih <strong>Deploy &rarr; Manage deployments / New deployment &rarr; Web app</strong> (Execute as:{' '}
+                    <em>Me</em>, Who has access: <em>Anyone</em>).
+                  </li>
+                </ol>
+
+                {showBackupScript && (
+                  <pre className="max-h-[420px] overflow-auto rounded-xl bg-slate-950 p-4 text-xs text-emerald-300 font-mono leading-relaxed">
+                    {FULL_GOOGLE_APPS_SCRIPT}
+                  </pre>
+                )}
               </div>
             </div>
           )}
@@ -3733,10 +4287,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Backup / Cadangkan Database Lengkap (7 Sheet)
+                    Backup / Cadangkan Database Lengkap (10 Sheet)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Unduh seluruh data Users, Siswa, Guru, Presensi, Izin, Setting Sekolah, dan Pelanggaran.
+                    Unduh seluruh data Users, Users_Siswa, Users_Guru, Siswa, Guru, Kelas, Presensi, Izin, Setting Sekolah, dan Pelanggaran.
                   </p>
                 </div>
               </div>
@@ -3747,8 +4301,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </p>
                 <p className="tabular-nums">
                   Users: <strong>{userList.length}</strong> &middot; Siswa: <strong>{siswaList.length}</strong> &middot; Guru:{' '}
-                  <strong>{guruList.length}</strong> &middot; Kelas: <strong>{kelasList.length}</strong> &middot; Log WA:{' '}
-                  <strong>{waLogs.length}</strong>
+                  <strong>{guruList.length}</strong> &middot; Kelas: <strong>{kelasList.length}</strong> &middot; Presensi:{' '}
+                  <strong>{presensiList.length}</strong> &middot; Log WA: <strong>{waLogs.length}</strong>
                 </p>
               </div>
 
@@ -3760,6 +4314,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 >
                   <Download className="h-4 w-4 shrink-0" />
                   <span>Backup JSON Lengkap (.json)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={backupExcelBusy}
+                  onClick={() => void handleBackupExcelDownload()}
+                  className="inline-flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+                >
+                  <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                  <span>{backupExcelBusy ? 'Menyiapkan Excel...' : 'Backup Excel 10-Sheet (.xlsx)'}</span>
                 </button>
               </div>
             </div>
@@ -3774,7 +4337,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     Restore / Pulihkan Database dari File
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Unggah file <code>.json</code> hasil Backup STAR atau file <code>.xlsx</code> 7-Sheet untuk memulihkan database.
+                    Unggah file <code>.json</code> hasil Backup STAR atau file <code>.xlsx</code> 10-Sheet untuk memulihkan database.
                   </p>
                 </div>
               </div>
@@ -3842,38 +4405,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Data Percobaan (Seluruh Halaman &amp; 7 Role)
+                  Data Percobaan (Data Sekolah Lengkap)
                 </h4>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Membuat contoh data lengkap untuk <strong>semua halaman</strong> (Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, Log Notifikasi WA, dan 7 role pengguna).
+                Membuat contoh data lengkap untuk <strong>Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, dan Log Notifikasi WA</strong> tanpa membuat akun pengguna. Gunakan tombol <strong>Generate Akun Massal</strong> di halaman Data Siswa / Data Guru untuk membuat akun login.
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
-                <div className="relative flex-1 min-w-[210px]">
-                  <input
-                    type={showSamplePass ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    value={samplePass}
-                    onChange={(e) => setSamplePass(e.target.value)}
-                    placeholder="Password sementara akun percobaan (min 6 char)"
-                    className={`w-full pr-10 ${inputCls}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowSamplePass((v) => !v)}
-                    aria-label={showSamplePass ? 'Sembunyikan password' : 'Lihat password'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                  >
-                    {showSamplePass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
                 <button
                   type="submit"
                   disabled={sampleBusy}
-                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50 transition whitespace-nowrap"
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e] disabled:opacity-50 transition whitespace-nowrap"
                 >
-                  {sampleBusy ? 'Memuat Data...' : 'Muat Data Percobaan'}
+                  <Sparkles className="h-4 w-4" />
+                  <span>{sampleBusy ? 'Memuat Data...' : 'Muat Data Percobaan'}</span>
                 </button>
               </div>
             </form>
@@ -3882,11 +4427,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className="flex items-center gap-2">
                 <RotateCcw className="h-5 w-5 text-rose-600 dark:text-rose-400" />
                 <h4 className="text-sm font-bold text-rose-900 dark:text-rose-200">
-                  Reset Seluruh Data ke 0 / Default (Kecuali Akun Pengguna)
+                  Reset Seluruh Data ke 0 / Default (Hanya Akun Admin Dipertahankan)
                 </h4>
               </div>
               <p className="text-xs text-rose-800/80 dark:text-rose-200/80 leading-relaxed">
-                Menghapus Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran &amp; Log WA lalu mengembalikan Pengaturan Sekolah ke awal tanpa menghapus akun login <code>Users</code>.
+                Menghapus seluruh data Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, Log WA, serta{' '}
+                <strong>seluruh akun pengguna selain Admin</strong> (Siswa, Ortu, Walas, Guru Mapel, WKS &amp; Kepsek ikut terhapus), lalu mengembalikan Pengaturan Sekolah ke awal dan menyinkronkannya ke Google Spreadsheet.
               </p>
               {!resetConfirmOpen ? (
                 <button
@@ -3900,7 +4446,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               ) : (
                 <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
                   <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
-                    Yakin ingin mereset seluruh data sekolah kembali ke 0/default? Akun pengguna tetap dipertahankan.
+                    Yakin ingin mereset seluruh data sekolah ke 0/default? Semua akun pengguna selain Admin (Siswa, Ortu, Walas, Guru Mapel, WKS, Kepsek) juga akan dihapus, hanya akun Admin yang dipertahankan.
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -3924,63 +4470,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               )}
             </div>
           </div>
-
-          {/* Script Google Apps Script (Code.gs) di Menu Backup & Restore */}
-          <div className={`${cardCls} space-y-4`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-100 dark:bg-blue-950/60 text-[#1E3A8A] dark:text-[#D4AF37]">
-                  <Code2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Script Google Apps Script (Database Spreadsheet)
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet (setup sheet, sinkronisasi REST API, JWT_Secret &amp; cek Alpa 08:00).
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowBackupScript((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                >
-                  {showBackupScript ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                  <span>{showBackupScript ? 'Sembunyikan Script' : 'Tampilkan Script'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyGoogleScript()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172e6e] dark:bg-[#D4AF37] dark:text-[#11295B] transition whitespace-nowrap"
-                >
-                  {copiedScript ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                  <span>{copiedScript ? 'Script Berhasil Disalin!' : 'Salin Semua Script Google'}</span>
-                </button>
-              </div>
-            </div>
-
-            <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              <li>
-                Buka Google Spreadsheet Anda &rarr; menu <strong>Extensions &rarr; Apps Script</strong>.
-              </li>
-              <li>
-                Tempel script di bawah ke editor <code>Code.gs</code>, simpan, lalu jalankan fungsi{' '}
-                <code>setupSheets</code> untuk membuat atau memperbarui header kolom sheet secara otomatis.
-              </li>
-              <li>
-                Pilih <strong>Deploy &rarr; Manage deployments / New deployment &rarr; Web app</strong> (Execute as:{' '}
-                <em>Me</em>, Who has access: <em>Anyone</em>).
-              </li>
-            </ol>
-
-            {showBackupScript && (
-              <pre className="max-h-[420px] overflow-auto rounded-xl bg-slate-950 p-4 text-xs text-emerald-300 font-mono leading-relaxed">
-                {FULL_GOOGLE_APPS_SCRIPT}
-              </pre>
-            )}
-          </div>
         </div>
       )}
 
@@ -4002,11 +4491,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={generateUsersBusy}
                 onClick={() => void handleBulkGenerateAllUsers()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
               >
                 <Users className="h-4 w-4" />
-                <span>Generate Massal Akun (Siswa, Ortu, Walas, Mapel)</span>
+                <span>
+                  {generateUsersBusy
+                    ? 'Memproses Akun...'
+                    : 'Generate Massal Akun (Siswa, Ortu, Walas, Mapel)'}
+                </span>
               </button>
               <button
                 type="button"
@@ -4020,17 +4514,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           </div>
 
           {/* Create New User */}
-          <form onSubmit={handleAddUser} className={cardCls}>
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Buat Akun Pengguna Baru</h4>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <form onSubmit={handleAddUser} className={`${cardCls} space-y-3`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Buat Akun Pengguna Baru</h4>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Angka 0 di depan NISN dijaga otomatis (contoh: <code className="font-mono">0012345678</code> / <code className="font-mono">ortu_0012345678</code>). Password = Username memicu anjuran ganti sandi saat login awal.
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6 items-stretch">
               <input
                 required
                 value={newUser.Username}
                 onChange={(e) => setNewUser({ ...newUser, Username: e.target.value })}
-                placeholder="Username"
-                className={inputCls}
+                placeholder="Username (mis. 0012345678)"
+                className={`w-full min-w-0 h-[38px] ${inputCls}`}
               />
-              <div className="relative">
+              <div className="relative w-full min-w-0">
                 <input
                   required
                   minLength={6}
@@ -4038,7 +4537,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   value={newUser.Password}
                   onChange={(e) => setNewUser({ ...newUser, Password: e.target.value })}
                   placeholder="Password (min 6)"
-                  className={`w-full pr-9 ${inputCls}`}
+                  className={`w-full min-w-0 h-[38px] pr-9 ${inputCls}`}
                 />
                 <button
                   type="button"
@@ -4052,7 +4551,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <select
                 value={newUser.Role}
                 onChange={(e) => setNewUser({ ...newUser, Role: e.target.value as UserRole })}
-                className={inputCls}
+                className={`w-full min-w-0 h-[38px] ${inputCls}`}
               >
                 <option value="Admin">Admin (TU/Operator)</option>
                 <option value="Kepsek">Kepala Sekolah</option>
@@ -4065,194 +4564,111 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <input
                 value={newUser.NISN_NIP_Terkait}
                 onChange={(e) => setNewUser({ ...newUser, NISN_NIP_Terkait: e.target.value })}
-                placeholder="NISN / NIP Terkait"
-                className={inputCls}
+                placeholder="NISN / NIP (mis. 0012345678)"
+                className={`w-full min-w-0 h-[38px] ${inputCls}`}
               />
               <input
                 required
                 value={newUser.Nama_Lengkap}
                 onChange={(e) => setNewUser({ ...newUser, Nama_Lengkap: e.target.value })}
                 placeholder="Nama Lengkap"
-                className={inputCls}
+                className={`w-full min-w-0 h-[38px] ${inputCls}`}
               />
               <button
                 type="submit"
-                className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#172e6e]"
+                className="w-full min-w-0 h-[38px] inline-flex items-center justify-center rounded-xl bg-[#1E3A8A] px-4 text-xs font-semibold text-white hover:bg-[#172e6e] transition"
               >
                 Tambah User
               </button>
             </div>
           </form>
 
-          {/* Edit User Modal/Card */}
-          {editUserTarget && (
-            <form
-              onSubmit={handleSaveEditUser}
-              className="rounded-2xl border border-[#D4AF37] bg-amber-50/40 dark:bg-amber-950/20 p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Edit Data Akun: <span className="font-mono">{editUserTarget.Username}</span>
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => setEditUserTarget(null)}
-                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {/* Global Edit User & Reset Password rendered as overlay modals below */}
+
+          {/* User Search, Filter, Sort & Table */}
+          <div className={`${cardCls} space-y-3`}>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12 items-center">
+              <div className="relative lg:col-span-4 min-w-0">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
-                  required
-                  value={editUserTarget.Nama_Lengkap}
-                  onChange={(e) => setEditUserTarget({ ...editUserTarget, Nama_Lengkap: e.target.value })}
-                  placeholder="Nama Lengkap"
-                  className={inputCls}
+                  value={userQuery}
+                  onChange={(e) => setUserQuery(e.target.value)}
+                  placeholder="Cari Username, Nama Lengkap, atau NISN/NIP..."
+                  className={`w-full h-[38px] pl-9 ${inputCls}`}
                 />
+              </div>
+              <div className="lg:col-span-3 min-w-0">
                 <select
-                  value={editUserTarget.Role}
-                  onChange={(e) => setEditUserTarget({ ...editUserTarget, Role: e.target.value as UserRole })}
-                  className={inputCls}
+                  value={userRoleFilter}
+                  onChange={(e) => setUserRoleFilter(e.target.value as 'ALL' | UserRole)}
+                  aria-label="Filter Role Akun"
+                  className={`w-full h-[38px] ${inputCls}`}
                 >
+                  <option value="ALL">Semua Role ({userList.length})</option>
                   {ALL_ROLES.map((r) => (
                     <option key={r} value={r}>
-                      {r}
+                      Role: {r}
                     </option>
                   ))}
                 </select>
-                <input
-                  value={editUserTarget.NISN_NIP_Terkait}
-                  onChange={(e) =>
-                    setEditUserTarget({ ...editUserTarget, NISN_NIP_Terkait: e.target.value })
-                  }
-                  placeholder="NISN / NIP Terkait"
-                  className={inputCls}
-                />
-                <input
-                  value={editUserTarget.No_HP}
-                  onChange={(e) => setEditUserTarget({ ...editUserTarget, No_HP: e.target.value })}
-                  placeholder="No. HP / WhatsApp"
-                  className={inputCls}
-                />
-                <div className="relative">
-                  <input
-                    type={showEditUserPass ? 'text' : 'password'}
-                    value={editUserTarget.NewPassword}
-                    onChange={(e) => setEditUserTarget({ ...editUserTarget, NewPassword: e.target.value })}
-                    placeholder="Password Baru (opsional)"
-                    className={`w-full pr-9 ${inputCls}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowEditUserPass((v) => !v)}
-                    aria-label={showEditUserPass ? 'Sembunyikan password' : 'Lihat password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                  >
-                    {showEditUserPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  </button>
-                </div>
               </div>
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#1E3A8A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#172e6e]"
+              <div className="lg:col-span-2 min-w-0">
+                <select
+                  value={userPassStatusFilter}
+                  onChange={(e) => setUserPassStatusFilter(e.target.value as 'ALL' | 'INITIAL' | 'CUSTOM')}
+                  aria-label="Filter Status Password"
+                  className={`w-full h-[38px] ${inputCls}`}
                 >
-                  Simpan Perubahan User
-                </button>
+                  <option value="ALL">Semua Status Sandi</option>
+                  <option value="INITIAL">Password Awal (Belum Ubah)</option>
+                  <option value="CUSTOM">Sandi Sudah Diubah</option>
+                </select>
+              </div>
+              <div className="lg:col-span-3 flex flex-wrap items-center gap-2">
+                <select
+                  value={userSort.field}
+                  onChange={(e) =>
+                    setUserSort((prev) => ({
+                      ...prev,
+                      field: e.target.value as 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait',
+                    }))
+                  }
+                  aria-label="Urutkan Akun"
+                  className={`flex-1 min-w-0 h-[38px] ${inputCls}`}
+                >
+                  <option value="Role">Urut: Role</option>
+                  <option value="Username">Urut: Username</option>
+                  <option value="Nama_Lengkap">Urut: Nama</option>
+                  <option value="NISN_NIP_Terkait">Urut: NISN/NIP</option>
+                </select>
                 <button
                   type="button"
-                  onClick={() => setEditUserTarget(null)}
-                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  onClick={() =>
+                    setUserSort((prev) => ({ ...prev, dir: prev.dir === 'asc' ? 'desc' : 'asc' }))
+                  }
+                  className="inline-flex h-[38px] items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
                 >
-                  Batal
+                  {userSort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+                  <span>{userSort.dir === 'asc' ? 'A-Z' : 'Z-A'}</span>
                 </button>
+                {(userQuery || userRoleFilter !== 'ALL' || userPassStatusFilter !== 'ALL') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserQuery('');
+                      setUserRoleFilter('ALL');
+                      setUserPassStatusFilter('ALL');
+                    }}
+                    className="inline-flex h-[38px] items-center rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    Reset
+                  </button>
+                )}
               </div>
-            </form>
-          )}
-
-          {resetTarget && (
-            <form
-              onSubmit={handleResetPassword}
-              className="rounded-2xl border border-[#D4AF37] bg-amber-50/40 dark:bg-amber-950/20 p-4 flex flex-wrap items-center gap-3"
-            >
-              <span className="text-xs font-bold text-slate-900 dark:text-white">
-                Reset Password untuk {resetTarget.username}:
-              </span>
-              <input
-                type={showResetPassword ? 'text' : 'password'}
-                required
-                minLength={6}
-                value={resetTarget.password}
-                onChange={(e) => setResetTarget({ ...resetTarget, password: e.target.value })}
-                placeholder="Password baru (min 6 karakter)"
-                className={inputCls}
-              />
-              <button
-                type="button"
-                onClick={() => setShowResetPassword((v) => !v)}
-                aria-label={showResetPassword ? 'Sembunyikan password' : 'Lihat password'}
-                title={showResetPassword ? 'Sembunyikan password' : 'Lihat password'}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
-              >
-                {showResetPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                <span>{showResetPassword ? 'Sembunyikan' : 'Lihat'}</span>
-              </button>
-              <button type="submit" className="rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-semibold text-white">
-                Simpan Password
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setResetTarget(null);
-                  setShowResetPassword(false);
-                }}
-                className="text-xs text-slate-600 dark:text-slate-300"
-              >
-                Batal
-              </button>
-            </form>
-          )}
-
-          {/* User Search, Sort & Table */}
-          <div className={`${cardCls} flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
-            <div className="relative flex-1 min-w-0">
-              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                value={userQuery}
-                onChange={(e) => setUserQuery(e.target.value)}
-                placeholder="Cari Username, Nama Lengkap, Role, atau NISN/NIP..."
-                className={`w-full pl-9 ${inputCls}`}
-              />
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Urutkan:</span>
-              <select
-                value={userSort.field}
-                onChange={(e) =>
-                  setUserSort((prev) => ({
-                    ...prev,
-                    field: e.target.value as 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait',
-                  }))
-                }
-                className={inputCls}
-              >
-                <option value="Role">Role</option>
-                <option value="Username">Username</option>
-                <option value="Nama_Lengkap">Nama Lengkap</option>
-                <option value="NISN_NIP_Terkait">NISN / NIP</option>
-              </select>
-              <button
-                type="button"
-                onClick={() =>
-                  setUserSort((prev) => ({ ...prev, dir: prev.dir === 'asc' ? 'desc' : 'asc' }))
-                }
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-              >
-                {userSort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
-                <span>{userSort.dir === 'asc' ? 'A-Z' : 'Z-A'}</span>
-              </button>
-            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              Menampilkan {sortedFilteredUsers.length} dari {userList.length} akun terdaftar.
+            </p>
           </div>
 
           {/* Bulk Action Toolbar for Master Users */}
@@ -4328,9 +4744,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 <button
                   type="button"
                   onClick={() => {
-                    if (window.confirm(`Yakin ingin menghapus ${selectedUserIds.length} akun terpilih?`)) {
-                      void handleBulkDeleteUsers(selectedUserIds, () => setSelectedUserIds([]));
-                    }
+                    const targetIds = [...selectedUserIds];
+                    setConfirmDialog({
+                      title: 'Hapus Massal Akun Pengguna',
+                      message: `Yakin ingin menghapus ${targetIds.length} akun pengguna terpilih?`,
+                      confirmLabel: `Ya, Hapus ${targetIds.length} Akun`,
+                      onConfirm: () => handleBulkDeleteUsers(targetIds, () => setSelectedUserIds([])),
+                    });
                   }}
                   className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
                 >
@@ -4393,81 +4813,108 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </th>
                   ))}
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">No. HP</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Status Sandi</th>
                   <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredUsers.map((u, idx) => {
-                  const checked = selectedUserIds.includes(u.Username);
-                  return (
-                    <tr
-                      key={`${u.Username}-${idx}`}
-                      className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
-                    >
-                      <td className="px-3 py-3">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedUserIds((prev) => [...prev, u.Username]);
-                            } else {
-                              setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
+                {sortedFilteredUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                      Tidak ada akun pengguna yang sesuai dengan filter saat ini.
+                    </td>
+                  </tr>
+                ) : (
+                  sortedFilteredUsers.map((u, idx) => {
+                    const checked = selectedUserIds.includes(u.Username);
+                    return (
+                      <tr
+                        key={`${u.Username}-${idx}`}
+                        className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                      >
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedUserIds((prev) => [...prev, u.Username]);
+                              } else {
+                                setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                          />
+                        </td>
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                          {u.Username}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
+                        <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
+                          {u.Role}
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
+                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {u.Must_Change_Password ? (
+                            <span className="inline-flex rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                              Password Awal
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              Sudah Diubah
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditUserTarget({
+                                Username: u.Username,
+                                Nama_Lengkap: u.Nama_Lengkap,
+                                Role: u.Role,
+                                NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
+                                No_HP: u.No_HP || '',
+                                NewPassword: '',
+                              })
                             }
-                          }}
-                          className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
-                        />
-                      </td>
-                      <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                        {u.Username}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
-                      <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
-                        {u.Role}
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
-                      <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditUserTarget({
-                              Username: u.Username,
-                              Nama_Lengkap: u.Nama_Lengkap,
-                              Role: u.Role,
-                              NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
-                              No_HP: u.No_HP || '',
-                              NewPassword: '',
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" /> Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setResetTarget({ username: u.Username, password: '' })}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          <KeyRound className="h-3.5 w-3.5" /> Reset
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (window.confirm(`Hapus akun ${u.Username}?`)) {
-                              await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
-                              await loadAll();
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setResetTarget({ username: u.Username, password: '' })}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" /> Reset
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Hapus Akun Pengguna',
+                                message: `Yakin ingin menghapus akun "${u.Username}" (${u.Nama_Lengkap})?`,
+                                confirmLabel: 'Ya, Hapus Akun',
+                                onConfirm: async () => {
+                                  await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                                  setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
+                                  setNotice({ type: 'ok', text: `Akun ${u.Username} berhasil dihapus.` });
+                                  await loadAll();
+                                },
+                              })
                             }
-                          }}
-                          className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                          aria-label={`Hapus ${u.Username}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                            className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                            aria-label={`Hapus ${u.Username}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -4659,6 +5106,544 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL: EDIT SISWA */}
+      {editSiswaTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditSiswa}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Edit Data Siswa</h3>
+                <p className="text-[11px] text-[#FCD34D] font-mono">NISN Awal: {editSiswaTarget.originalNisn}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditSiswaTarget(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">NISN (10 digit)</label>
+                <input
+                  required
+                  maxLength={10}
+                  value={editSiswaTarget.NISN}
+                  onChange={(e) =>
+                    setEditSiswaTarget({
+                      ...editSiswaTarget,
+                      NISN: e.target.value.replace(/\D/g, '').slice(0, 10),
+                    })
+                  }
+                  className={`w-full ${inputCls} font-mono`}
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama Lengkap</label>
+                <input
+                  required
+                  value={editSiswaTarget.Nama}
+                  onChange={(e) => setEditSiswaTarget({ ...editSiswaTarget, Nama: e.target.value })}
+                  className={`w-full ${inputCls}`}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Kelas</label>
+                  <input
+                    required
+                    value={editSiswaTarget.Kelas}
+                    onChange={(e) => setEditSiswaTarget({ ...editSiswaTarget, Kelas: e.target.value })}
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">WA Orang Tua</label>
+                  <input
+                    value={editSiswaTarget.No_HP_Ortu}
+                    onChange={(e) => setEditSiswaTarget({ ...editSiswaTarget, No_HP_Ortu: e.target.value })}
+                    placeholder="628..."
+                    className={`w-full ${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditSiswaTarget(null)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSiswaBusy}
+                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                >
+                  {editSiswaBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: EDIT GURU */}
+      {editGuruTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditGuru}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Edit Data Guru &amp; Wali Kelas</h3>
+                <p className="text-[11px] text-[#FCD34D]">{editGuruTarget.Nama_Guru}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditGuruTarget(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">NIP (Opsional)</label>
+                  <input
+                    value={editGuruTarget.NIP}
+                    onChange={(e) => setEditGuruTarget({ ...editGuruTarget, NIP: e.target.value })}
+                    className={`w-full ${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Jabatan</label>
+                  <select
+                    value={editGuruTarget.Role_Guru}
+                    onChange={(e) =>
+                      setEditGuruTarget({ ...editGuruTarget, Role_Guru: e.target.value as GuruRole })
+                    }
+                    className={`w-full ${inputCls}`}
+                  >
+                    <option value="Walas">Wali Kelas</option>
+                    <option value="WKS">WKS Kesiswaan</option>
+                    <option value="Kepsek">Kepala Sekolah</option>
+                    <option value="Mapel">Guru Mapel</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nama Guru &amp; Gelar
+                </label>
+                <input
+                  required
+                  value={editGuruTarget.Nama_Guru}
+                  onChange={(e) => setEditGuruTarget({ ...editGuruTarget, Nama_Guru: e.target.value })}
+                  className={`w-full ${inputCls}`}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Kelas Wali</label>
+                  <input
+                    value={editGuruTarget.Kelas_Wali}
+                    onChange={(e) => setEditGuruTarget({ ...editGuruTarget, Kelas_Wali: e.target.value })}
+                    placeholder="Mis. X.A"
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Mata Pelajaran</label>
+                  <input
+                    value={editGuruTarget.Mata_Pelajaran}
+                    onChange={(e) =>
+                      setEditGuruTarget({ ...editGuruTarget, Mata_Pelajaran: e.target.value })
+                    }
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  No. HP / WhatsApp Guru
+                </label>
+                <input
+                  value={editGuruTarget.No_HP_Guru}
+                  onChange={(e) => setEditGuruTarget({ ...editGuruTarget, No_HP_Guru: e.target.value })}
+                  placeholder="628..."
+                  className={`w-full ${inputCls} font-mono`}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditGuruTarget(null)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={editGuruBusy}
+                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                >
+                  {editGuruBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: EDIT KELAS */}
+      {editKelasTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditKelas}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Edit Data Kelas</h3>
+                <p className="text-[11px] text-[#FCD34D]">Kelas Awal: {editKelasTarget.originalName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditKelasTarget(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama Kelas</label>
+                  <input
+                    required
+                    value={editKelasTarget.Nama_Kelas}
+                    onChange={(e) => setEditKelasTarget({ ...editKelasTarget, Nama_Kelas: e.target.value })}
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Tingkat</label>
+                  <select
+                    value={editKelasTarget.Tingkat}
+                    onChange={(e) => setEditKelasTarget({ ...editKelasTarget, Tingkat: e.target.value })}
+                    className={`w-full ${inputCls}`}
+                  >
+                    <option value="X">Tingkat X</option>
+                    <option value="XI">Tingkat XI</option>
+                    <option value="XII">Tingkat XII</option>
+                    <option value="Umum">Umum</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Wali Kelas</label>
+                <select
+                  value={editKelasTarget.Wali_Kelas_NIP}
+                  onChange={(e) =>
+                    setEditKelasTarget({ ...editKelasTarget, Wali_Kelas_NIP: e.target.value })
+                  }
+                  className={`w-full ${inputCls}`}
+                >
+                  <option value="">-- Belum ditetapkan --</option>
+                  {guruList.map((g, idx) => {
+                    const val = g.NIP?.trim() || g.Nama_Guru.trim();
+                    return (
+                      <option key={`${getGuruId(g)}-${idx}`} value={val}>
+                        {g.NIP?.trim() ? `${g.Nama_Guru} (${g.NIP})` : g.Nama_Guru}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Kapasitas Siswa</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={editKelasTarget.Kapasitas}
+                  onChange={(e) =>
+                    setEditKelasTarget({
+                      ...editKelasTarget,
+                      Kapasitas: Number(e.target.value) || 36,
+                    })
+                  }
+                  className={`w-full ${inputCls} font-mono tabular-nums`}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditKelasTarget(null)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={editKelasBusy}
+                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                >
+                  {editKelasBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: EDIT USER GLOBAL (Berfungsi dari tab Siswa, Guru & Pengaturan User) */}
+      {editUserTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveEditUser}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Edit Data Akun Pengguna</h3>
+                <p className="text-[11px] text-[#FCD34D] font-mono">Username: {editUserTarget.Username}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditUserTarget(null)}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Nama Lengkap</label>
+                <input
+                  required
+                  value={editUserTarget.Nama_Lengkap}
+                  onChange={(e) => setEditUserTarget({ ...editUserTarget, Nama_Lengkap: e.target.value })}
+                  className={`w-full ${inputCls}`}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Role</label>
+                  <select
+                    value={editUserTarget.Role}
+                    onChange={(e) => setEditUserTarget({ ...editUserTarget, Role: e.target.value as UserRole })}
+                    className={`w-full ${inputCls}`}
+                  >
+                    {ALL_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    NISN / NIP Terkait
+                  </label>
+                  <input
+                    value={editUserTarget.NISN_NIP_Terkait}
+                    onChange={(e) =>
+                      setEditUserTarget({ ...editUserTarget, NISN_NIP_Terkait: e.target.value })
+                    }
+                    className={`w-full ${inputCls} font-mono`}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    No. HP / WhatsApp
+                  </label>
+                  <input
+                    value={editUserTarget.No_HP}
+                    onChange={(e) => setEditUserTarget({ ...editUserTarget, No_HP: e.target.value })}
+                    className={`w-full ${inputCls} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Password Baru (Opsional, min 6)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showEditUserPass ? 'text' : 'password'}
+                      value={editUserTarget.NewPassword}
+                      onChange={(e) => setEditUserTarget({ ...editUserTarget, NewPassword: e.target.value })}
+                      placeholder="Kosongkan jika tetap"
+                      className={`w-full pr-9 ${inputCls}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditUserPass((v) => !v)}
+                      aria-label={showEditUserPass ? 'Sembunyikan password' : 'Lihat password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      {showEditUserPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditUserTarget(null)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e]"
+                >
+                  Simpan Perubahan User
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: RESET PASSWORD GLOBAL */}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleResetPassword}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between bg-[#11295B] px-5 py-3.5 text-white">
+              <div>
+                <h3 className="text-sm font-bold">Reset Password Akun</h3>
+                <p className="text-[11px] text-[#FCD34D] font-mono">Username: {resetTarget.username}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTarget(null);
+                  setShowResetPassword(false);
+                }}
+                className="rounded-lg p-1 text-slate-300 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Password Baru (Minimal 6 karakter)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showResetPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={resetTarget.password}
+                    onChange={(e) => setResetTarget({ ...resetTarget, password: e.target.value })}
+                    placeholder="Masukkan password baru..."
+                    className={`w-full pr-10 ${inputCls}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetPassword((v) => !v)}
+                    aria-label={showResetPassword ? 'Sembunyikan password' : 'Lihat password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetTarget(null);
+                    setShowResetPassword(false);
+                  }}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e]"
+                >
+                  Simpan Password
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: KONFIRMASI HAPUS (Pengganti window.confirm) */}
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between bg-rose-700 px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                <Trash2 className="h-4 w-4" />
+                <h3 className="text-sm font-bold">{confirmDialog.title}</h3>
+              </div>
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setConfirmDialog(null)}
+                className="rounded-lg p-1 text-rose-100 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-slate-700 dark:text-slate-200 leading-relaxed">{confirmDialog.message}</p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={confirmBusy}
+                  onClick={() => setConfirmDialog(null)}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={confirmBusy}
+                  onClick={async () => {
+                    setConfirmBusy(true);
+                    try {
+                      await confirmDialog.onConfirm();
+                      setConfirmDialog(null);
+                    } catch (err) {
+                      setNotice({
+                        type: 'err',
+                        text: err instanceof Error ? err.message : 'Gagal menjalankan tindakan hapus.',
+                      });
+                      setConfirmDialog(null);
+                    } finally {
+                      setConfirmBusy(false);
+                    }
+                  }}
+                  className="rounded-xl bg-rose-600 px-4 py-2 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {confirmBusy ? 'Menghapus...' : confirmDialog.confirmLabel || 'Ya, Hapus'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
