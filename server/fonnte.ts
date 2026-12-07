@@ -6,8 +6,9 @@ export function formatPresensiMessage(params: {
   jamMasuk: string;
   status: string;
   jarakMeter: number;
+  alasanTerlambat?: string;
 }): string {
-  return [
+  const lines = [
     'STAR - Info Presensi',
     `Halo Bapak/Ibu Orang Tua dari ${params.namaSiswa},`,
     'Putra/Putri Anda telah melakukan presensi pada:',
@@ -15,9 +16,12 @@ export function formatPresensiMessage(params: {
     `🕐 Jam Masuk: ${params.jamMasuk}`,
     `📍 Status: ${params.status}`,
     `🏫 Lokasi: Di Area Sekolah (Jarak ${Math.round(params.jarakMeter)} meter)`,
-    'Kedisiplinan yang Terdata dengan Presisi.',
-    'Terima kasih.',
-  ].join('\n');
+  ];
+  if (params.alasanTerlambat?.trim()) {
+    lines.push(`📝 Alasan Keterlambatan: ${params.alasanTerlambat.trim()}`);
+  }
+  lines.push('Kedisiplinan yang Terdata dengan Presisi.', 'Terima kasih.');
+  return lines.join('\n');
 }
 
 export function formatAlpaMessage(namaSiswa: string): string {

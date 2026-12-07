@@ -1,11 +1,30 @@
 export const FULL_GOOGLE_APPS_SCRIPT = `/**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.2.2 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.2.5 - 2026 | Developer: Antonius Seno Pratomo
  *
  * =========================================================================
  * CATATAN PERUBAHAN (VERSION HISTORY)
  * =========================================================================
+ * [Versi 1.2.5 - 2026] (Sheet Khusus Akun Orang Tua: Users_Ortu)
+ * - Menambahkan sheet khusus 'Users_Ortu' untuk memisahkan akun orang tua dari siswa.
+ * - Total sheet menjadi 13 Sheet terstruktur.
+ *
+ * [Versi 1.2.4 - 2026] (Migrasi Biometrik Wajah -> Fingerprint Siswa)
+ * - Mengganti kolom biometrik sheet Siswa dari Foto_Wajah_URL & Face_Descriptor_JSON
+ *   menjadi 'Fingerprint_ID' dan 'Fingerprint_Template_JSON'.
+ * - Menambahkan 'Fingerprint_ID' ke daftar TEXT_COLUMNS agar ID biometrik siswa
+ *   selalu tersimpan sebagai Plain Text ('@') dan tidak berubah format otomatis.
+ *
+ * [Versi 1.2.3 - 2026] (Audit Lengkap 12-Sheet: Log_WA, Log_Aktivitas & Alasan_Terlambat)
+ * - Menambahkan 2 sheet baru sehingga total menjadi 12 Sheet:
+ *   * Log_WA (ID, Timestamp, Target_HP, Nama_Penerima, Jenis, Pesan, Status, Detail)
+ *   * Log_Aktivitas (ID, Timestamp, Username, Nama, Role, Kategori, Aksi, Detail)
+ * - Menambahkan kolom 'Alasan_Terlambat' pada sheet Presensi dan 'Role_Permissions'
+ *   pada sheet Setting_Sekolah agar hak akses 7 role tersinkron 2-arah.
+ * - Memperbarui TEXT_COLUMNS (termasuk Timestamp & Target_HP) serta keyMap di doPost.
+ * - Memperbarui cekAlpaOtomatis() agar turut mencatat Pelanggaran, Log_WA, dan Log_Aktivitas.
+ *
  * [Versi 1.2.2 - 2026] (Penyatuan Tab Database & Data Percobaan Non-Akun)
  * - Penyatuan banner Google Spreadsheet, struktur 10-Sheet, dan Code.gs ke
  *   dalam tab "Database & Auto-Sync" di menu Database & Fonnte.
@@ -47,18 +66,19 @@ export const FULL_GOOGLE_APPS_SCRIPT = `/**
  * =========================================================================
  */
 
-const SCRIPT_VERSION = '1.2.2';
+const SCRIPT_VERSION = '1.2.5';
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
 const SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
 
 const SHEET_SCHEMA = {
   Users: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
   Users_Siswa: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
+  Users_Ortu: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
   Users_Guru: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
-  Siswa: ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu', 'NISN_Ortu_Login', 'Foto_Wajah_URL', 'Face_Descriptor_JSON', 'QR_Code_Data'],
+  Siswa: ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu', 'NISN_Ortu_Login', 'Fingerprint_ID', 'Fingerprint_Template_JSON', 'QR_Code_Data'],
   Guru: ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru'],
   Kelas: ['Nama_Kelas', 'Tingkat', 'Wali_Kelas_NIP', 'Kapasitas'],
-  Presensi: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jam_Masuk', 'Jam_Pulang', 'Status', 'Foto_Bukti_URL', 'Latitude', 'Longitude', 'Jarak_Meter', 'Metode', 'Mata_Pelajaran', 'Dicatat_Oleh'],
+  Presensi: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jam_Masuk', 'Jam_Pulang', 'Status', 'Foto_Bukti_URL', 'Latitude', 'Longitude', 'Jarak_Meter', 'Metode', 'Mata_Pelajaran', 'Dicatat_Oleh', 'Alasan_Terlambat'],
   Izin: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis', 'Alasan', 'Bukti_Foto_URL', 'Status_Approve', 'Diapprove_Oleh', 'Durasi_Hari', 'Tipe_Pemohon'],
   Setting_Sekolah: [
     'Nama_Sekolah',
@@ -77,9 +97,12 @@ const SHEET_SCHEMA = {
     'Nama_WKS',
     'NIP_WKS',
     'TTD_Barcode_Aktif',
+    'Role_Permissions',
     'JWT_Secret'
   ],
-  Pelanggaran: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis_Pelanggaran', 'Keterangan', 'Tindak_Lanjut']
+  Pelanggaran: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis_Pelanggaran', 'Keterangan', 'Tindak_Lanjut'],
+  Log_WA: ['ID', 'Timestamp', 'Target_HP', 'Nama_Penerima', 'Jenis', 'Pesan', 'Status', 'Detail'],
+  Log_Aktivitas: ['ID', 'Timestamp', 'Username', 'Nama', 'Role', 'Kategori', 'Aksi', 'Detail']
 };
 
 const TEXT_COLUMNS = {
@@ -88,6 +111,7 @@ const TEXT_COLUMNS = {
   No_HP: true,
   NISN: true,
   NISN_Ortu_Login: true,
+  Fingerprint_ID: true,
   No_HP_Ortu: true,
   NIP: true,
   No_HP_Guru: true,
@@ -95,6 +119,8 @@ const TEXT_COLUMNS = {
   NIP_Kepsek: true,
   NIP_WKS: true,
   Tanggal: true,
+  Timestamp: true,
+  Target_HP: true,
   Jam_Masuk: true,
   Jam_Pulang: true,
   Jam_Batas_Terlambat: true,
@@ -322,6 +348,7 @@ function doPost(e) {
     const keyMap = {
       Users: 'Username',
       Users_Siswa: 'Username',
+      Users_Ortu: 'Username',
       Users_Guru: 'Username',
       Siswa: 'NISN',
       Guru: 'NIP',
@@ -329,7 +356,9 @@ function doPost(e) {
       Presensi: 'ID',
       Izin: 'ID',
       Setting_Sekolah: 'Nama_Sekolah',
-      Pelanggaran: 'ID'
+      Pelanggaran: 'ID',
+      Log_WA: 'ID',
+      Log_Aktivitas: 'ID'
     };
 
     if ((action === 'syncAll' || action === 'ensureAndSyncAll') && data) {
@@ -368,19 +397,30 @@ function doPost(e) {
 }
 
 function kirimFonnteWA(token, targetHp, pesan) {
-  if (!token || !targetHp) return;
-  UrlFetchApp.fetch('https://api.fonnte.com/send', {
-    method: 'post',
-    headers: { Authorization: token },
-    payload: { target: String(targetHp), message: pesan, countryCode: '62' },
-    muteHttpExceptions: true
-  });
+  if (!targetHp) return { status: 'Gagal', detail: 'Nomor HP kosong' };
+  if (!token) return { status: 'Simulasi', detail: 'FONNTE_TOKEN belum diisi di ScriptProperties Apps Script' };
+  try {
+    const resp = UrlFetchApp.fetch('https://api.fonnte.com/send', {
+      method: 'post',
+      headers: { Authorization: token },
+      payload: { target: String(targetHp), message: pesan, countryCode: '62' },
+      muteHttpExceptions: true
+    });
+    const code = resp.getResponseCode();
+    return {
+      status: code >= 200 && code < 300 ? 'Terkirim' : 'Gagal',
+      detail: 'HTTP ' + code + ': ' + String(resp.getContentText() || '').slice(0, 120)
+    };
+  } catch (err) {
+    return { status: 'Gagal', detail: String(err && err.message ? err.message : err) };
+  }
 }
 
 // Pasang di Triggers -> Time-driven -> Day timer -> 08:00 - 09:00
 function cekAlpaOtomatis() {
   const ss = setupSheets();
   const today = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
+  const nowIso = new Date().toISOString();
   const token = PropertiesService.getScriptProperties().getProperty('FONNTE_TOKEN') || '';
   const siswaList = sheetToObjects(ss, 'Siswa');
   const presensiToday = sheetToObjects(ss, 'Presensi').filter(function (p) {
@@ -390,10 +430,12 @@ function cekAlpaOtomatis() {
   const hadirSet = {};
   presensiToday.forEach(function (p) { hadirSet[String(p.NISN)] = true; });
 
+  let alpaCount = 0;
   siswaList.forEach(function (s) {
     const nisnStr = String(s.NISN || '').trim();
     if (!nisnStr) return;
     if (!hadirSet[nisnStr]) {
+      alpaCount += 1;
       upsertRow(ss, 'Presensi', 'ID', {
         ID: 'PRS-' + today + '-' + nisnStr,
         Tanggal: today,
@@ -406,9 +448,42 @@ function cekAlpaOtomatis() {
         Metode: 'Auto Trigger 08:00',
         Dicatat_Oleh: 'Auto Trigger 08:00'
       });
+      upsertRow(ss, 'Pelanggaran', 'ID', {
+        ID: 'PLG-GAS-' + today + '-' + nisnStr,
+        Tanggal: today,
+        NISN: nisnStr,
+        Nama: s.Nama,
+        Kelas: s.Kelas,
+        Jenis_Pelanggaran: 'Alpa',
+        Keterangan: 'Belum tercatat hadir melewati pukul 08:00 (Apps Script Trigger).',
+        Tindak_Lanjut: 'WA Otomatis ke Orang Tua'
+      });
       const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas. Terima kasih - STAR';
-      kirimFonnteWA(token, s.No_HP_Ortu, msg);
+      if (s.No_HP_Ortu) {
+        const waRes = kirimFonnteWA(token, s.No_HP_Ortu, msg);
+        upsertRow(ss, 'Log_WA', 'ID', {
+          ID: 'WA-GAS-' + today + '-' + nisnStr,
+          Timestamp: nowIso,
+          Target_HP: String(s.No_HP_Ortu),
+          Nama_Penerima: 'Orang Tua ' + s.Nama,
+          Jenis: 'Peringatan Alpa 08:00 (Apps Script)',
+          Pesan: msg,
+          Status: waRes.status,
+          Detail: waRes.detail
+        });
+      }
     }
+  });
+
+  upsertRow(ss, 'Log_Aktivitas', 'ID', {
+    ID: 'ACT-GAS-' + Date.now(),
+    Timestamp: nowIso,
+    Username: 'apps-script-trigger',
+    Nama: 'Google Apps Script 08:00',
+    Role: 'System',
+    Kategori: 'Presensi',
+    Aksi: 'Auto Check Alpa 08:00',
+    Detail: 'Pengecekan otomatis selesai pada ' + today + ': ' + alpaCount + ' siswa ditandai Alpa.'
   });
 }
 `;

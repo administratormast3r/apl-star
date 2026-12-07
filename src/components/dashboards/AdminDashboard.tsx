@@ -23,14 +23,16 @@ import {
   EyeOff,
   FileBarChart2,
   FileSpreadsheet,
+  Fingerprint,
   FolderArchive,
+  GraduationCap,
+  History,
   Image as ImageIcon,
   KeyRound,
   MessageSquare,
   Plus,
   QrCode,
   RotateCcw,
-  ScanFace,
   School,
   Search,
   Send,
@@ -50,12 +52,21 @@ import {
   exportKelasTemplateExcel,
   parseDatabaseExcelWorkbook,
 } from '../../lib/export-utils';
-import { averageFaceDescriptors, getFaceDescriptor, loadFaceModels } from '../../lib/face-recognition';
+import {
+  checkPlatformFingerprintAvailability,
+  createHardwareOrTapFingerprint,
+  enrollStudentFingerprintWebAuthn,
+  FINGER_OPTIONS,
+  parseFingerprintTemplate,
+  type FingerLabel,
+} from '../../lib/fingerprint-biometric';
 import { sendWhatsAppViaServer } from '../../lib/fonnte';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   formatNisn,
   PERMISSION_CATALOG,
+  type ActivityCategory,
+  type ActivityLog,
   type AttendanceStatus,
   type GuruRole,
   type PermissionKey,
@@ -71,6 +82,7 @@ import {
   type WeeklyChartDay,
   type WhatsAppLog,
 } from '../../types/star';
+import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
 import { SchoolGeofenceMap } from '../ui/SchoolGeofenceMap';
 import { TablePagination } from '../ui/TablePagination';
@@ -82,9 +94,11 @@ interface AdminDashboardProps {
   onNavigate?: (tabId: string) => void;
 }
 
-type SheetSectionTab = 'koneksi' | 'fonnte';
+type SheetSectionTab = 'koneksi' | 'aktivitas' | 'fonnte';
+type UserTableCategory = 'staff' | 'siswa' | 'ortu';
 
 const ALL_ROLES: UserRole[] = ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'];
+const STAFF_ROLES: UserRole[] = ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel'];
 
 const DEFAULT_LOGO_PREVIEW = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
 const DEFAULT_BANNER_PREVIEW = '/src/assets/images/school_banner_tarakanita_1796395716030.jpg';
@@ -125,7 +139,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [sheetSection, setSheetSection] = useState<SheetSectionTab>(() => {
     try {
       const saved = localStorage.getItem(sheetSectionKey) as SheetSectionTab | null;
-      if (saved && ['koneksi', 'fonnte'].includes(saved)) {
+      if (saved && ['koneksi', 'aktivitas', 'fonnte'].includes(saved)) {
         return saved;
       }
     } catch {
@@ -177,6 +191,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
   const [userList, setUserList] = useState<PublicUser[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppLog[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [activityQuery, setActivityQuery] = useState('');
+  const [activityCategoryFilter, setActivityCategoryFilter] = useState<'ALL' | ActivityCategory>('ALL');
+  const [activityPage, setActivityPage] = useState(1);
+  const [activityPageSize, setActivityPageSize] = useState(10);
   const [setting, setSetting] = useState<SheetSettingSekolah | null>(null);
   const [rolePermsDraft, setRolePermsDraft] = useState<Record<UserRole, PermissionKey[]>>(DEFAULT_ROLE_PERMISSIONS);
   const [selectedPermRole, setSelectedPermRole] = useState<UserRole>('Walas');
@@ -218,7 +237,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   // Search & Sort States for Siswa, Guru, Kelas & Users Tables (Req #16)
   const [siswaQuery, setSiswaQuery] = useState('');
   const [siswaSort, setSiswaSort] = useState<{
-    field: 'NISN' | 'Nama' | 'Kelas' | 'Face';
+    field: 'NISN' | 'Nama' | 'Kelas' | 'Fingerprint';
     dir: 'asc' | 'desc';
   }>({ field: 'Nama', dir: 'asc' });
 
@@ -234,8 +253,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     dir: 'asc' | 'desc';
   }>({ field: 'Nama_Kelas', dir: 'asc' });
 
+  const [userTableCategory, setUserTableCategory] = useState<UserTableCategory>('staff');
   const [userQuery, setUserQuery] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<'ALL' | UserRole>('ALL');
+  const [userKelasFilter, setUserKelasFilter] = useState<string>('ALL');
   const [userPassStatusFilter, setUserPassStatusFilter] = useState<'ALL' | 'INITIAL' | 'CUSTOM'>('ALL');
   const [userSort, setUserSort] = useState<{
     field: 'Username' | 'Nama_Lengkap' | 'Role' | 'NISN_NIP_Terkait';
@@ -302,10 +323,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [bulkGuruUserRole, setBulkGuruUserRole] = useState<'' | UserRole>('');
   const [bulkGuruUserPass, setBulkGuruUserPass] = useState('');
 
-  // 3-Angle Face Enrollment Modal State
+  // Fingerprint Biometric Enrollment Modal State
   const [enrollSiswa, setEnrollSiswa] = useState<SheetSiswa | null>(null);
-  const [angleDescriptors, setAngleDescriptors] = useState<Array<number[] | null>>([null, null, null]);
-  const [anglePreviews, setAnglePreviews] = useState<Array<string>>(['', '', '']);
+  const [enrollFingerLabel, setEnrollFingerLabel] = useState<FingerLabel>('Jempol Kanan');
+  const [enrollUsbCode, setEnrollUsbCode] = useState('');
+  const [enrollSensorReady, setEnrollSensorReady] = useState<boolean | null>(null);
   const [enrollingBusy, setEnrollingBusy] = useState(false);
 
   // Fonnte & Server Security Settings State
@@ -335,6 +357,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     Jam_Masuk: string;
     Jam_Pulang: string;
     Metode: string;
+    Alasan_Terlambat?: string;
   } | null>(null);
   const [editPresensiBusy, setEditPresensiBusy] = useState(false);
 
@@ -389,7 +412,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
   const loadAll = useCallback(async () => {
     try {
-      const [sum, sis, gur, kls, pres, usr, setg, logs] = await Promise.all([
+      const [sum, sis, gur, kls, pres, usr, setg, logs, actLogs] = await Promise.all([
         apiFetch<typeof summary>('/api/dashboard/summary'),
         apiFetch<SheetSiswa[]>('/api/siswa'),
         apiFetch<SheetGuru[]>('/api/guru'),
@@ -398,6 +421,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
         apiFetch<PublicUser[]>('/api/users'),
         apiFetch<SheetSettingSekolah>('/api/settings'),
         apiFetch<WhatsAppLog[]>('/api/notifications/logs'),
+        apiFetch<ActivityLog[]>('/api/activity-logs?limit=500'),
       ]);
       setSummary(sum);
       setSiswaList(sis);
@@ -408,6 +432,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setSetting(setg);
       setRolePermsDraft(setg.Role_Permissions || DEFAULT_ROLE_PERMISSIONS);
       setWaLogs(logs);
+      setActivityLogs(actLogs);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat data.' });
     }
@@ -416,6 +441,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const filteredActivityLogs = useMemo(() => {
+    const q = activityQuery.trim().toLowerCase();
+    return activityLogs.filter((item) => {
+      if (activityCategoryFilter !== 'ALL' && item.Kategori !== activityCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.Nama.toLowerCase().includes(q) ||
+        item.Username.toLowerCase().includes(q) ||
+        item.Role.toLowerCase().includes(q) ||
+        item.Aksi.toLowerCase().includes(q) ||
+        item.Detail.toLowerCase().includes(q)
+      );
+    });
+  }, [activityLogs, activityCategoryFilter, activityQuery]);
+
+  const paginatedActivityLogs = useMemo(() => {
+    const start = (activityPage - 1) * activityPageSize;
+    return filteredActivityLogs.slice(start, start + activityPageSize);
+  }, [filteredActivityLogs, activityPage, activityPageSize]);
 
   const handleSeedSample = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -517,75 +564,100 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     XLSX.writeFile(wb, 'Template_Import_Siswa_STAR.xlsx');
   };
 
-  const handleAngleUpload = async (angleIdx: number, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setEnrollingBusy(true);
-    try {
-      await loadFaceModels();
-      const objectUrl = URL.createObjectURL(file);
-      const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error('Gambar gagal dimuat.'));
-        img.src = objectUrl;
-      });
-      const det = await getFaceDescriptor(img);
-      if (!det) {
-        setNotice({ type: 'err', text: `Wajah tidak terdeteksi pada foto sudut ${angleIdx + 1}.` });
-        return;
-      }
-      const cvs = document.createElement('canvas');
-      cvs.width = 240;
-      cvs.height = 240;
-      const ctx = cvs.getContext('2d');
-      ctx?.drawImage(img, 0, 0, 240, 240);
-      const dataUrl = cvs.toDataURL('image/jpeg', 0.75);
-
-      setAngleDescriptors((prev) => {
-        const next = [...prev];
-        next[angleIdx] = det.descriptor;
-        return next;
-      });
-      setAnglePreviews((prev) => {
-        const next = [...prev];
-        next[angleIdx] = dataUrl;
-        return next;
-      });
-    } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memproses foto wajah.' });
-    } finally {
-      setEnrollingBusy(false);
-      e.target.value = '';
-    }
+  const openFingerprintEnrollment = (s: SheetSiswa) => {
+    const parsedMeta = parseFingerprintTemplate(s.Fingerprint_Template_JSON);
+    setEnrollSiswa(s);
+    setEnrollFingerLabel(parsedMeta?.fingerLabel || 'Jempol Kanan');
+    setEnrollUsbCode('');
+    void checkPlatformFingerprintAvailability().then(setEnrollSensorReady);
   };
 
-  const handleSaveFaceEnrollment = async () => {
+  const handleEnrollFingerprintWebAuthn = async () => {
     if (!enrollSiswa) return;
-    const valid = angleDescriptors.filter((d): d is number[] => Array.isArray(d));
-    if (valid.length === 0) {
-      setNotice({ type: 'err', text: 'Unggah minimal 1 foto wajah (disarankan 3 sudut berbeda).' });
-      return;
-    }
-    const averaged = averageFaceDescriptors(valid);
+    setEnrollingBusy(true);
     try {
-      await apiFetch(`/api/siswa/${enrollSiswa.NISN}/face`, {
+      const challengeResp = await apiFetch<{ challengeId: string; challenge: string }>(
+        '/api/biometric/challenge',
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      const outcome = await enrollStudentFingerprintWebAuthn({
+        challengeBase64: challengeResp.challenge,
+        nisn: enrollSiswa.NISN,
+        nama: enrollSiswa.Nama,
+        fingerLabel: enrollFingerLabel,
+      });
+      if (!outcome.ok) {
+        setNotice({ type: 'err', text: outcome.message });
+        return;
+      }
+      await apiFetch(`/api/siswa/${encodeURIComponent(enrollSiswa.NISN)}/fingerprint`, {
         method: 'PUT',
         body: JSON.stringify({
-          descriptorJson: JSON.stringify(averaged),
-          fotoWajahUrl: anglePreviews.find(Boolean) || '',
+          fingerprintId: outcome.data.fingerprintId,
+          templateJson: outcome.data.templateJson,
+          challengeId: challengeResp.challengeId,
         }),
       });
       setNotice({
         type: 'ok',
-        text: `Enrollment wajah ${enrollSiswa.Nama} berhasil disimpan (${valid.length} sudut).`,
+        text: `Sidik jari (${enrollFingerLabel}) untuk ${enrollSiswa.Nama} berhasil didaftarkan via sensor WebAuthn.`,
       });
       setEnrollSiswa(null);
-      setAngleDescriptors([null, null, null]);
-      setAnglePreviews(['', '', '']);
       await loadAll();
     } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan deskriptor wajah.' });
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mendaftarkan sidik jari siswa.' });
+    } finally {
+      setEnrollingBusy(false);
+    }
+  };
+
+  const handleSaveSchoolFingerprintEnrollment = async () => {
+    if (!enrollSiswa) return;
+    setEnrollingBusy(true);
+    try {
+      const generated = await createHardwareOrTapFingerprint({
+        nisn: enrollSiswa.NISN,
+        fingerLabel: enrollFingerLabel,
+        rawSensorCode: enrollUsbCode.trim() || undefined,
+      });
+      await apiFetch(`/api/siswa/${encodeURIComponent(enrollSiswa.NISN)}/fingerprint`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          fingerprintId: generated.fingerprintId,
+          templateJson: generated.templateJson,
+        }),
+      });
+      setNotice({
+        type: 'ok',
+        text: `Registrasi fingerprint ${enrollSiswa.Nama} (${enrollFingerLabel}) berhasil disimpan ke Sheet Siswa.`,
+      });
+      setEnrollSiswa(null);
+      setEnrollUsbCode('');
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan registrasi fingerprint.' });
+    } finally {
+      setEnrollingBusy(false);
+    }
+  };
+
+  const handleResetFingerprintEnrollment = async () => {
+    if (!enrollSiswa) return;
+    setEnrollingBusy(true);
+    try {
+      await apiFetch(`/api/siswa/${encodeURIComponent(enrollSiswa.NISN)}/fingerprint`, {
+        method: 'DELETE',
+      });
+      setNotice({
+        type: 'ok',
+        text: `Registrasi fingerprint ${enrollSiswa.Nama} berhasil dihapus.`,
+      });
+      setEnrollSiswa(null);
+      await loadAll();
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mereset data fingerprint.' });
+    } finally {
+      setEnrollingBusy(false);
     }
   };
 
@@ -990,9 +1062,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const createdRole = newUser.Role;
       await apiFetch('/api/users', { method: 'POST', body: JSON.stringify(newUser) });
-      setNotice({ type: 'ok', text: `User ${newUser.Username} (${newUser.Role}) berhasil dibuat.` });
+      setNotice({ type: 'ok', text: `User ${newUser.Username} (${createdRole}) berhasil dibuat.` });
       setNewUser({ Username: '', Password: '', Role: 'Siswa', NISN_NIP_Terkait: '', No_HP: '', Nama_Lengkap: '' });
+      setUserTableCategory(createdRole === 'Siswa' ? 'siswa' : createdRole === 'Ortu' ? 'ortu' : 'staff');
+      setUsersPage(1);
       await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat user.' });
@@ -1165,10 +1240,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `STAR_Backup_10Sheets_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `STAR_Backup_13Sheets_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      setNotice({ type: 'ok', text: 'Backup JSON lengkap 10-Sheet berhasil diunduh.' });
+      setNotice({ type: 'ok', text: 'Backup JSON lengkap 13-Sheet berhasil diunduh.' });
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat backup JSON.' });
     }
@@ -1180,7 +1255,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     try {
       const data = await apiFetch<Parameters<typeof exportDatabaseExcelWorkbook>[0]>('/api/backup');
       const fileName = exportDatabaseExcelWorkbook(data);
-      setNotice({ type: 'ok', text: `Backup Excel 10-Sheet (${fileName}) berhasil diunduh.` });
+      setNotice({ type: 'ok', text: `Backup Excel 13-Sheet (${fileName}) berhasil diunduh.` });
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat backup Excel.' });
     } finally {
@@ -1213,6 +1288,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             Jam_Masuk: editPresensiTarget.Jam_Masuk,
             Jam_Pulang: editPresensiTarget.Jam_Pulang,
             Metode: editPresensiTarget.Metode,
+            Alasan_Terlambat:
+              editPresensiTarget.Status === 'Terlambat'
+                ? editPresensiTarget.Alasan_Terlambat || ''
+                : '',
           }),
         }
       );
@@ -1287,7 +1366,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
         const buf = await file.arrayBuffer();
         payload = parseDatabaseExcelWorkbook(buf);
       } else {
-        throw new Error('Gunakan file cadangan berformat .json atau .xlsx (10-Sheet STAR).');
+        throw new Error('Gunakan file cadangan berformat .json atau .xlsx (13-Sheet STAR).');
       }
 
       if (restoreDefaultPass.trim().length >= 6) {
@@ -1362,9 +1441,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     return [...list].sort((a, b) => {
       let va = '';
       let vb = '';
-      if (siswaSort.field === 'Face') {
-        va = a.Face_Descriptor_JSON ? '1' : '0';
-        vb = b.Face_Descriptor_JSON ? '1' : '0';
+      if (siswaSort.field === 'Fingerprint') {
+        va = a.Fingerprint_ID || a.Fingerprint_Template_JSON ? '1' : '0';
+        vb = b.Fingerprint_ID || b.Fingerprint_Template_JSON ? '1' : '0';
       } else {
         va = (a[siswaSort.field] || '').toLowerCase();
         vb = (b[siswaSort.field] || '').toLowerCase();
@@ -1433,18 +1512,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     });
   }, [kelasList, siswaList, guruList, kelasQuery, kelasSort]);
 
+  const siswaByNisnMap = useMemo(() => {
+    const map = new Map<string, SheetSiswa>();
+    for (const s of siswaList) {
+      const raw = String(s.NISN || '').trim();
+      const normalized = formatNisn(raw) || raw;
+      if (raw) map.set(raw, s);
+      if (normalized) map.set(normalized, s);
+    }
+    return map;
+  }, [siswaList]);
+
+  const userKelasOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const k of kelasList) {
+      if (k.Nama_Kelas) set.add(k.Nama_Kelas);
+    }
+    for (const s of siswaList) {
+      if (s.Kelas) set.add(s.Kelas);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+  }, [kelasList, siswaList]);
+
+  const userCategoryCounts = useMemo(() => {
+    let staff = 0;
+    let siswa = 0;
+    let ortu = 0;
+    for (const u of userList) {
+      if (u.Role === 'Siswa') siswa += 1;
+      else if (u.Role === 'Ortu') ortu += 1;
+      else staff += 1;
+    }
+    return { staff, siswa, ortu };
+  }, [userList]);
+
   const sortedFilteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase();
     const list = userList.filter((u) => {
-      if (userRoleFilter !== 'ALL' && u.Role !== userRoleFilter) return false;
+      if (userTableCategory === 'staff' && (u.Role === 'Siswa' || u.Role === 'Ortu')) return false;
+      if (userTableCategory === 'siswa' && u.Role !== 'Siswa') return false;
+      if (userTableCategory === 'ortu' && u.Role !== 'Ortu') return false;
+
+      if (userTableCategory === 'staff' && userRoleFilter !== 'ALL' && u.Role !== userRoleFilter) return false;
+
+      const linkedKey = String(u.NISN_NIP_Terkait || '').trim();
+      const linkedSiswa = siswaByNisnMap.get(formatNisn(linkedKey) || linkedKey);
+      const linkedKelas = linkedSiswa?.Kelas || '';
+
+      if (
+        (userTableCategory === 'siswa' || userTableCategory === 'ortu') &&
+        userKelasFilter !== 'ALL' &&
+        linkedKelas !== userKelasFilter
+      ) {
+        return false;
+      }
+
       if (userPassStatusFilter === 'INITIAL' && !u.Must_Change_Password) return false;
       if (userPassStatusFilter === 'CUSTOM' && u.Must_Change_Password) return false;
       if (
         q &&
         !u.Username.toLowerCase().includes(q) &&
         !u.Nama_Lengkap.toLowerCase().includes(q) &&
-        u.Role.toLowerCase().includes(q) &&
-        !(u.NISN_NIP_Terkait || '').toLowerCase().includes(q)
+        !u.Role.toLowerCase().includes(q) &&
+        !(u.NISN_NIP_Terkait || '').toLowerCase().includes(q) &&
+        !linkedKelas.toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -1456,7 +1587,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       const cmp = va.localeCompare(vb, 'id', { numeric: true });
       return userSort.dir === 'asc' ? cmp : -cmp;
     });
-  }, [userList, userQuery, userRoleFilter, userPassStatusFilter, userSort]);
+  }, [
+    userList,
+    userTableCategory,
+    userQuery,
+    userRoleFilter,
+    userKelasFilter,
+    userPassStatusFilter,
+    userSort,
+    siswaByNisnMap,
+  ]);
+
+  useEffect(() => {
+    setUsersPage(1);
+  }, [userTableCategory, userQuery, userRoleFilter, userKelasFilter, userPassStatusFilter]);
+
+  const usersTotalPages = Math.max(1, Math.ceil(sortedFilteredUsers.length / usersPageSize));
+  const safeUsersPage = Math.min(usersPage, usersTotalPages);
+  const paginatedUsers = useMemo(
+    () => sortedFilteredUsers.slice((safeUsersPage - 1) * usersPageSize, safeUsersPage * usersPageSize),
+    [sortedFilteredUsers, safeUsersPage, usersPageSize]
+  );
 
   const sortedFilteredSiswaUsers = useMemo(() => {
     const q = siswaUserQuery.trim().toLowerCase();
@@ -1541,6 +1692,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             userRole="Admin"
             userName={user?.Nama_Lengkap || 'Admin'}
             quickStatText={`${summary?.hadirHariIni ?? 0} / ${summary?.totalSiswa ?? 0} Hadir Hari Ini`}
+          />
+
+          <AttendanceValidationNotice
+            mode="overview"
+            scopeLabel="Seluruh Sekolah"
+            totalSiswa={summary?.totalSiswa ?? siswaList.length}
+            hadirCount={summary?.hadirHariIni ?? 0}
+            terlambatCount={summary?.terlambatHariIni ?? 0}
+            izinSakitCount={summary?.izinSakitHariIni ?? 0}
+            alpaCount={summary?.alpaHariIni ?? 0}
+            pendingIzinCount={summary?.pendingIzin ?? 0}
+            outsideRadiusCount={
+              setting?.Radius_Meter
+                ? presensiList.filter(
+                    (p) =>
+                      p.Tanggal === new Date().toISOString().slice(0, 10) &&
+                      !p.Mata_Pelajaran &&
+                      p.Status === 'Hadir' &&
+                      Number.isFinite(p.Jarak_Meter) &&
+                      p.Jarak_Meter > setting.Radius_Meter
+                  ).length
+                : 0
+            }
+            reviewTab="laporan"
+            reviewLabel="Periksa Laporan"
+            scanTab="scan-gerbang"
+            onRefresh={loadAll}
+            onNavigate={onNavigate}
           />
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -1835,10 +2014,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                             <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">
                               {p.Jam_Masuk || '-'} / {p.Jam_Pulang || '-'}
                             </td>
-                            <td className="px-4 py-3 whitespace-nowrap">
+                            <td className="px-4 py-3">
                               <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${statusBadge}`}>
                                 {p.Status}
                               </span>
+                              {p.Alasan_Terlambat && (
+                                <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                  Alasan: {p.Alasan_Terlambat}
+                                </div>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
                               {p.Mata_Pelajaran ? `${p.Metode} (${p.Mata_Pelajaran})` : p.Metode}
@@ -1856,6 +2040,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                                     Jam_Masuk: p.Jam_Masuk || '-',
                                     Jam_Pulang: p.Jam_Pulang || '',
                                     Metode: p.Metode || '',
+                                    Alasan_Terlambat: p.Alasan_Terlambat || '',
                                   })
                                 }
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -1892,7 +2077,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 Manajemen Data Siswa &amp; Biometrik
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Import massal Excel, cetak kartu QR massal, dan enrollment wajah 3 sudut.
+                Import massal Excel, cetak kartu QR massal, dan registrasi biometrik fingerprint siswa.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1978,62 +2163,118 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
           {enrollSiswa && (
             <div className="rounded-2xl border border-[#D4AF37] bg-amber-50/40 dark:bg-amber-950/20 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Enrollment Wajah 3 Sudut — {enrollSiswa.Nama} ({enrollSiswa.NISN})
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Unggah 3 foto dengan sudut berbeda (Depan, Serong Kiri, Serong Kanan) untuk akurasi
-                    ekstraksi deskriptor face-api.js.
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E3A8A] text-[#D4AF37]">
+                    <Fingerprint className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Registrasi Biometrik Fingerprint — {enrollSiswa.Nama} ({enrollSiswa.NISN})
+                    </h4>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Daftarkan sidik jari siswa via sensor perangkat WebAuthn, scanner USB reader, atau perangkat sekolah.
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEnrollSiswa(null)}
                   className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900"
                 >
-                  Batal
+                  Tutup
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                {['Sudut 1: Depan Lurus', 'Sudut 2: Serong Kiri', 'Sudut 3: Serong Kanan'].map((label, idx) => (
-                  <div
-                    key={label}
-                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-center"
-                  >
-                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{label}</p>
-                    <div className="mt-2 h-28 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center overflow-hidden">
-                      {anglePreviews[idx] ? (
-                        <img src={anglePreviews[idx]} alt={label} className="h-full w-full object-cover" />
-                      ) : (
-                        <ScanFace className="h-8 w-8 text-slate-400" />
-                      )}
-                    </div>
-                    <label className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>{angleDescriptors[idx] ? 'Terdeteksi ✓' : 'Pilih Foto'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={enrollingBusy}
-                        onChange={(e) => void handleAngleUpload(idx, e)}
-                        className="hidden"
-                      />
-                    </label>
+              {enrollSiswa.Fingerprint_ID && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-emerald-800 dark:text-emerald-300">Terdaftar: </span>
+                    <span className="font-mono text-emerald-900 dark:text-emerald-200">{enrollSiswa.Fingerprint_ID}</span>
+                    {(() => {
+                      const meta = parseFingerprintTemplate(enrollSiswa.Fingerprint_Template_JSON);
+                      return meta ? (
+                        <span className="ml-2 text-emerald-700 dark:text-emerald-300">
+                          ({meta.fingerLabel} · {meta.mode})
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    disabled={enrollingBusy}
+                    onClick={() => void handleResetFingerprintEnrollment()}
+                    className="rounded-lg border border-rose-300 dark:border-rose-700 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                  >
+                    Hapus Sidik Jari
+                  </button>
+                </div>
+              )}
 
-              <button
-                type="button"
-                disabled={enrollingBusy}
-                onClick={handleSaveFaceEnrollment}
-                className="rounded-xl bg-[#1E3A8A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e]"
-              >
-                {enrollingBusy ? 'Mengekstrak Fitur Wajah...' : 'Simpan Deskriptor Wajah ke Sheet Siswa'}
-              </button>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                    1. Pilih Jari yang Didaftarkan
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FINGER_OPTIONS.map((finger) => (
+                      <button
+                        key={finger}
+                        type="button"
+                        onClick={() => setEnrollFingerLabel(finger)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          enrollFingerLabel === finger
+                            ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                            : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {finger}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={enrollingBusy}
+                    onClick={() => void handleEnrollFingerprintWebAuthn()}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Fingerprint className="h-4 w-4" />
+                    <span>
+                      {enrollingBusy
+                        ? 'Memindai Sensor...'
+                        : enrollSensorReady === false
+                          ? 'Coba Daftar via Sensor Perangkat (WebAuthn)'
+                          : 'Pindai Sidik Jari Sekarang (Sensor WebAuthn)'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3">
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200">
+                    2. Scanner Fingerprint USB / Mode Sensor Sekolah
+                  </label>
+                  <input
+                    type="text"
+                    value={enrollUsbCode}
+                    onChange={(e) => setEnrollUsbCode(e.target.value)}
+                    placeholder="Opsional: Tempel hasil scan USB Fingerprint Reader..."
+                    className={`w-full ${inputCls} font-mono placeholder:font-sans`}
+                  />
+                  <button
+                    type="button"
+                    disabled={enrollingBusy}
+                    onClick={() => void handleSaveSchoolFingerprintEnrollment()}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                  >
+                    <Fingerprint className="h-4 w-4 text-[#D4AF37]" />
+                    <span>
+                      {enrollUsbCode.trim()
+                        ? 'Simpan Template Scanner USB ke Sheet Siswa'
+                        : 'Daftarkan Fingerprint (Mode Sensor Sekolah)'}
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
@@ -2058,7 +2299,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   onChange={(e) =>
                     setSiswaSort((prev) => ({
                       ...prev,
-                      field: e.target.value as 'NISN' | 'Nama' | 'Kelas' | 'Face',
+                      field: e.target.value as 'NISN' | 'Nama' | 'Kelas' | 'Fingerprint',
                     }))
                   }
                   className={inputCls}
@@ -2066,7 +2307,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   <option value="Nama">Nama Siswa</option>
                   <option value="NISN">NISN</option>
                   <option value="Kelas">Kelas</option>
-                  <option value="Face">Status Biometrik</option>
+                  <option value="Fingerprint">Status Fingerprint</option>
                 </select>
                 <button
                   type="button"
@@ -2180,13 +2421,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       type="button"
                       onClick={() =>
                         setSiswaSort((prev) => ({
-                          field: 'Face',
-                          dir: prev.field === 'Face' && prev.dir === 'asc' ? 'desc' : 'asc',
+                          field: 'Fingerprint',
+                          dir: prev.field === 'Fingerprint' && prev.dir === 'asc' ? 'desc' : 'asc',
                         }))
                       }
                       className="inline-flex items-center gap-1 hover:text-[#1E3A8A] dark:hover:text-[#D4AF37]"
                     >
-                      <span>Biometrik Wajah</span>
+                      <span>Biometrik Fingerprint</span>
                       <ArrowUpDown className="h-3 w-3 opacity-60" />
                     </button>
                   </th>
@@ -2228,15 +2469,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                           {s.No_HP_Ortu || '-'}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <span
-                            className={
-                              s.Face_Descriptor_JSON
-                                ? 'font-semibold text-emerald-700 dark:text-emerald-400'
-                                : 'text-amber-600 dark:text-amber-400'
-                            }
-                          >
-                            {s.Face_Descriptor_JSON ? 'Terdaftar' : 'Belum Enroll'}
-                          </span>
+                          {(() => {
+                            const hasFp = Boolean(s.Fingerprint_ID || s.Fingerprint_Template_JSON);
+                            const fpMeta = parseFingerprintTemplate(s.Fingerprint_Template_JSON);
+                            return (
+                              <span
+                                className={
+                                  hasFp
+                                    ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }
+                              >
+                                {hasFp
+                                  ? `Terdaftar${fpMeta?.fingerLabel ? ` (${fpMeta.fingerLabel})` : ''}`
+                                  : 'Belum Enroll'}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                           <button
@@ -2256,14 +2505,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEnrollSiswa(s);
-                              setAngleDescriptors([null, null, null]);
-                              setAnglePreviews(['', '', '']);
-                            }}
+                            onClick={() => openFingerprintEnrollment(s)}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
                           >
-                            <ScanFace className="h-3.5 w-3.5" /> Wajah
+                            <Fingerprint className="h-3.5 w-3.5" /> Sidik Jari
                           </button>
                           <button
                             type="button"
@@ -2318,8 +2563,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     Tabel Akun Pengguna Siswa &amp; Orang Tua
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Akun login untuk Siswa (NISN) dan Orang Tua (ortu_NISN) disimpan di sheet{' '}
-                    <span className="font-semibold text-emerald-600">Users_Siswa</span>. Akun yang sudah terbuat otomatis dilewati bila di-generate ulang.
+                    Akun login Siswa disimpan di sheet <span className="font-semibold text-emerald-600">Users_Siswa</span> dan Orang Tua di sheet khusus <span className="font-semibold text-emerald-600">Users_Ortu</span>. Akun yang sudah terbuat otomatis dilewati bila di-generate ulang.
                   </p>
                 </div>
               </div>
@@ -3865,6 +4109,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
             {[
               { id: 'koneksi' as const, label: 'Database & Auto-Sync', icon: Database },
+              { id: 'aktivitas' as const, label: 'Log Aktivitas Aplikasi', icon: History },
               { id: 'fonnte' as const, label: 'Fonnte WhatsApp API', icon: MessageSquare },
             ].map((item) => {
               const Icon = item.icon;
@@ -3895,13 +4140,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   <div className="space-y-2.5 max-w-2xl">
                     <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
                       <FileSpreadsheet className="h-3.5 w-3.5" />
-                      <span>BASIS DATA GOOGLE SPREADSHEET · VERSI 1.2.2</span>
+                      <span>BASIS DATA GOOGLE SPREADSHEET · VERSI 1.2.3</span>
                     </div>
                     <h3 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
                       Basis Data Spreadsheet — {setting.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
                     </h3>
                     <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-                      Seluruh data akun (Users, Users_Siswa, Users_Guru), data induk Siswa, Guru, Kelas, catatan Presensi harian, perizinan, pelanggaran, dan pengaturan sekolah tersimpan otomatis ke Google Spreadsheet 10-Sheet (termasuk menjaga angka 0 di depan NISN/NIP, pembuatan akun tanpa duplikasi, serta sinkronisasi bersih saat reset data).
+                      Seluruh data akun (Users, Users_Siswa, Users_Ortu, Users_Guru), data induk Siswa, Guru, Kelas, catatan Presensi harian (termasuk alasan keterlambatan), perizinan, pelanggaran, riwayat WhatsApp (Log_WA), log aktivitas sistem (Log_Aktivitas), serta pengaturan &amp; hak akses role tersimpan otomatis ke Google Spreadsheet 13-Sheet.
                     </p>
                     <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
                       <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
@@ -4056,16 +4301,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className={`${cardCls} space-y-3`}>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Struktur 10 Sheet Tersinkronisasi (Google Apps Script v1.2.2)
+                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.5)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
+                    Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>Fingerprint_ID</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
                   </p>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 text-xs">
                   {[
                     'Users',
                     'Users_Siswa',
+                    'Users_Ortu',
                     'Users_Guru',
                     'Siswa',
                     'Guru',
@@ -4074,6 +4320,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     'Izin',
                     'Setting_Sekolah',
                     'Pelanggaran',
+                    'Log_WA',
+                    'Log_Aktivitas',
                   ].map((sheetName) => (
                     <div
                       key={sheetName}
@@ -4095,10 +4343,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Script Google Apps Script (Database Spreadsheet v1.2.2)
+                        Script Google Apps Script (Database Spreadsheet v1.2.5)
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet 10-Sheet (setup sheet, format Plain Text angka 0 di depan, sinkronisasi reset non-Admin &amp; REST API, JWT_Secret, dan cek Alpa 08:00).
+                        Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, kolom biometrik <code>Fingerprint_ID</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, <code>Alasan_Terlambat</code>, format Plain Text, dan cek Alpa 08:00).
                       </p>
                     </div>
                   </div>
@@ -4141,6 +4389,126 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     {FULL_GOOGLE_APPS_SCRIPT}
                   </pre>
                 )}
+              </div>
+            </div>
+          )}
+
+          {sheetSection === 'aktivitas' && (
+            <div className="space-y-4">
+              <div className={`${cardCls} space-y-4`}>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Log Aktivitas Aplikasi (Audit Trail 13-Sheet)
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Mencatat seluruh aktivitas penting pengguna (login, data master, presensi, alasan keterlambatan, izin, pelanggaran, WhatsApp, pengaturan, hingga sinkronisasi &amp; backup) dan tersinkronisasi ke sheet <code>Log_Aktivitas</code>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAll()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Muat Ulang Log</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                  <div className="relative sm:col-span-8">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={activityQuery}
+                      onChange={(e) => {
+                        setActivityQuery(e.target.value);
+                        setActivityPage(1);
+                      }}
+                      placeholder="Cari pelaku, username, aksi, atau detail aktivitas..."
+                      className={`w-full pl-9 ${inputCls}`}
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <select
+                      value={activityCategoryFilter}
+                      onChange={(e) => {
+                        setActivityCategoryFilter(e.target.value as 'ALL' | ActivityCategory);
+                        setActivityPage(1);
+                      }}
+                      className={`w-full ${inputCls}`}
+                    >
+                      <option value="ALL">Semua Kategori ({activityLogs.length})</option>
+                      <option value="Auth">Auth (Login/Password)</option>
+                      <option value="Master">Master (Siswa/Guru/Kelas/User)</option>
+                      <option value="Presensi">Presensi &amp; Scan</option>
+                      <option value="Izin">Izin &amp; Sakit</option>
+                      <option value="Pelanggaran">Pelanggaran</option>
+                      <option value="WhatsApp">WhatsApp Fonnte</option>
+                      <option value="Pengaturan">Pengaturan &amp; Role</option>
+                      <option value="Database">Database &amp; Sinkronisasi</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Waktu</th>
+                        <th className="px-4 py-2.5 font-semibold">Pelaku</th>
+                        <th className="px-4 py-2.5 font-semibold">Kategori</th>
+                        <th className="px-4 py-2.5 font-semibold">Aksi</th>
+                        <th className="px-4 py-2.5 font-semibold">Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {paginatedActivityLogs.map((log, idx) => (
+                        <tr key={`${log.ID}-${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-2.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {log.Timestamp.replace('T', ' ').slice(0, 19)}
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <p className="font-semibold text-slate-800 dark:text-slate-100">{log.Nama}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                              {log.Username} · {log.Role}
+                            </p>
+                          </td>
+                          <td className="px-4 py-2.5 whitespace-nowrap">
+                            <span className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                              {log.Kategori}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                            {log.Aksi}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300 min-w-[240px]">
+                            {log.Detail}
+                          </td>
+                        </tr>
+                      ))}
+                      {paginatedActivityLogs.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                            Belum ada log aktivitas yang sesuai filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <TablePagination
+                  totalItems={filteredActivityLogs.length}
+                  totalPages={Math.max(1, Math.ceil(filteredActivityLogs.length / activityPageSize))}
+                  currentPage={activityPage}
+                  pageSize={activityPageSize}
+                  onPageChange={setActivityPage}
+                  onPageSizeChange={(size) => {
+                    setActivityPageSize(size);
+                    setActivityPage(1);
+                  }}
+                />
               </div>
             </div>
           )}
@@ -4287,10 +4655,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Backup / Cadangkan Database Lengkap (10 Sheet)
+                    Backup / Cadangkan Database Lengkap (13 Sheet)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Unduh seluruh data Users, Users_Siswa, Users_Guru, Siswa, Guru, Kelas, Presensi, Izin, Setting Sekolah, dan Pelanggaran.
+                    Unduh seluruh data Users, Users_Siswa, Users_Ortu, Users_Guru, Siswa, Guru, Kelas, Presensi, Izin, Setting Sekolah, Pelanggaran, Log_WA, dan Log_Aktivitas.
                   </p>
                 </div>
               </div>
@@ -4302,7 +4670,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 <p className="tabular-nums">
                   Users: <strong>{userList.length}</strong> &middot; Siswa: <strong>{siswaList.length}</strong> &middot; Guru:{' '}
                   <strong>{guruList.length}</strong> &middot; Kelas: <strong>{kelasList.length}</strong> &middot; Presensi:{' '}
-                  <strong>{presensiList.length}</strong> &middot; Log WA: <strong>{waLogs.length}</strong>
+                  <strong>{presensiList.length}</strong> &middot; Log WA: <strong>{waLogs.length}</strong> &middot; Log Aktivitas:{' '}
+                  <strong>{activityLogs.length}</strong>
                 </p>
               </div>
 
@@ -4322,7 +4691,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   className="inline-flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
                 >
                   <FileSpreadsheet className="h-4 w-4 shrink-0" />
-                  <span>{backupExcelBusy ? 'Menyiapkan Excel...' : 'Backup Excel 10-Sheet (.xlsx)'}</span>
+                  <span>{backupExcelBusy ? 'Menyiapkan Excel...' : 'Backup Excel 13-Sheet (.xlsx)'}</span>
                 </button>
               </div>
             </div>
@@ -4337,7 +4706,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     Restore / Pulihkan Database dari File
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Unggah file <code>.json</code> hasil Backup STAR atau file <code>.xlsx</code> 10-Sheet untuk memulihkan database.
+                    Unggah file <code>.json</code> hasil Backup STAR atau file <code>.xlsx</code> 13-Sheet untuk memulihkan database.
                   </p>
                 </div>
               </div>
@@ -4585,6 +4954,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
           {/* Global Edit User & Reset Password rendered as overlay modals below */}
 
+          {/* Category Tabs: Pisahkan Admin & Guru, User Siswa, dan User Orang Tua */}
+          <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+            {[
+              {
+                id: 'staff' as const,
+                label: 'Admin, Guru & Pimpinan',
+                count: userCategoryCounts.staff,
+                icon: ShieldCheck,
+              },
+              {
+                id: 'siswa' as const,
+                label: 'User Siswa',
+                count: userCategoryCounts.siswa,
+                icon: GraduationCap,
+              },
+              {
+                id: 'ortu' as const,
+                label: 'User Orang Tua',
+                count: userCategoryCounts.ortu,
+                icon: Users,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = userTableCategory === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setUserTableCategory(tab.id);
+                    setUserRoleFilter('ALL');
+                    setUserKelasFilter('ALL');
+                    setSelectedUserIds([]);
+                    setUsersPage(1);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition whitespace-nowrap ${
+                    active
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  <span
+                    className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                      active
+                        ? 'bg-white/20 text-white dark:bg-[#11295B]/15 dark:text-[#11295B]'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           {/* User Search, Filter, Sort & Table */}
           <div className={`${cardCls} space-y-3`}>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12 items-center">
@@ -4593,24 +5019,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 <input
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
-                  placeholder="Cari Username, Nama Lengkap, atau NISN/NIP..."
+                  placeholder={
+                    userTableCategory === 'staff'
+                      ? 'Cari Username, Nama Guru/Staf, atau NIP...'
+                      : userTableCategory === 'siswa'
+                      ? 'Cari Username, Nama Siswa, NISN, atau Kelas...'
+                      : 'Cari Username, Nama Orang Tua, NISN Anak, atau Kelas...'
+                  }
                   className={`w-full h-[38px] pl-9 ${inputCls}`}
                 />
               </div>
               <div className="lg:col-span-3 min-w-0">
-                <select
-                  value={userRoleFilter}
-                  onChange={(e) => setUserRoleFilter(e.target.value as 'ALL' | UserRole)}
-                  aria-label="Filter Role Akun"
-                  className={`w-full h-[38px] ${inputCls}`}
-                >
-                  <option value="ALL">Semua Role ({userList.length})</option>
-                  {ALL_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      Role: {r}
-                    </option>
-                  ))}
-                </select>
+                {userTableCategory === 'staff' ? (
+                  <select
+                    value={userRoleFilter}
+                    onChange={(e) => setUserRoleFilter(e.target.value as 'ALL' | UserRole)}
+                    aria-label="Filter Role Akun"
+                    className={`w-full h-[38px] ${inputCls}`}
+                  >
+                    <option value="ALL">Semua Role Staf ({userCategoryCounts.staff})</option>
+                    {STAFF_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        Role: {r}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={userKelasFilter}
+                    onChange={(e) => setUserKelasFilter(e.target.value)}
+                    aria-label="Filter Kelas"
+                    className={`w-full h-[38px] ${inputCls}`}
+                  >
+                    <option value="ALL">Semua Kelas</option>
+                    {userKelasOptions.map((kls) => (
+                      <option key={kls} value={kls}>
+                        Kelas: {kls}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div className="lg:col-span-2 min-w-0">
                 <select
@@ -4651,12 +5099,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   {userSort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
                   <span>{userSort.dir === 'asc' ? 'A-Z' : 'Z-A'}</span>
                 </button>
-                {(userQuery || userRoleFilter !== 'ALL' || userPassStatusFilter !== 'ALL') && (
+                {(userQuery || userRoleFilter !== 'ALL' || userKelasFilter !== 'ALL' || userPassStatusFilter !== 'ALL') && (
                   <button
                     type="button"
                     onClick={() => {
                       setUserQuery('');
                       setUserRoleFilter('ALL');
+                      setUserKelasFilter('ALL');
                       setUserPassStatusFilter('ALL');
                     }}
                     className="inline-flex h-[38px] items-center rounded-xl border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
@@ -4667,7 +5116,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </div>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              Menampilkan {sortedFilteredUsers.length} dari {userList.length} akun terdaftar.
+              Menampilkan {sortedFilteredUsers.length} dari{' '}
+              {userTableCategory === 'staff'
+                ? `${userCategoryCounts.staff} akun Admin & Guru`
+                : userTableCategory === 'siswa'
+                ? `${userCategoryCounts.siswa} akun Siswa`
+                : `${userCategoryCounts.ortu} akun Orang Tua`}{' '}
+              (Total seluruh user: {userList.length}).
             </p>
           </div>
 
@@ -4683,37 +5138,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={bulkUserRole}
-                    onChange={(e) => setBulkUserRole(e.target.value as UserRole)}
-                    className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
-                  >
-                    <option value="">-- Ubah Role --</option>
-                    {ALL_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={!bulkUserRole}
-                    onClick={() =>
-                      void handleBulkUpdateUsers(
-                        selectedUserIds,
-                        { Role: bulkUserRole as UserRole },
-                        () => {
-                          setSelectedUserIds([]);
-                          setBulkUserRole('');
-                        }
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
-                  >
-                    <span>Ubah Role</span>
-                  </button>
-                </div>
+                {userTableCategory === 'staff' && (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={bulkUserRole}
+                      onChange={(e) => setBulkUserRole(e.target.value as UserRole)}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+                    >
+                      <option value="">-- Ubah Role --</option>
+                      {STAFF_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!bulkUserRole}
+                      onClick={() =>
+                        void handleBulkUpdateUsers(
+                          selectedUserIds,
+                          { Role: bulkUserRole as UserRole },
+                          () => {
+                            setSelectedUserIds([]);
+                            setBulkUserRole('');
+                          }
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
+                    >
+                      <span>Ubah Role</span>
+                    </button>
+                  </div>
+                )}
                 <div className="flex items-center gap-1.5">
                   <input
                     type="password"
@@ -4768,155 +5225,192 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             </div>
           )}
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
-                <tr>
-                  <th className="px-3 py-3 w-10">
-                    <input
-                      type="checkbox"
-                      aria-label="Pilih semua pengguna"
-                      checked={
-                        sortedFilteredUsers.length > 0 &&
-                        sortedFilteredUsers.every((u) => selectedUserIds.includes(u.Username))
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedUserIds(sortedFilteredUsers.map((u) => u.Username));
-                        } else {
-                          setSelectedUserIds([]);
-                        }
-                      }}
-                      className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
-                    />
-                  </th>
-                  {[
-                    { key: 'Username' as const, label: 'Username' },
-                    { key: 'Nama_Lengkap' as const, label: 'Nama Lengkap' },
-                    { key: 'Role' as const, label: 'Role' },
-                    { key: 'NISN_NIP_Terkait' as const, label: 'NISN / NIP' },
-                  ].map((col) => (
-                    <th key={col.key} className="px-4 py-3 font-semibold whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUserSort((prev) => ({
-                            field: col.key,
-                            dir: prev.field === col.key && prev.dir === 'asc' ? 'desc' : 'asc',
-                          }))
-                        }
-                        className="inline-flex items-center gap-1 hover:text-[#1E3A8A] dark:hover:text-[#D4AF37]"
-                      >
-                        <span>{col.label}</span>
-                        <ArrowUpDown className="h-3 w-3 opacity-60" />
-                      </button>
-                    </th>
-                  ))}
-                  <th className="px-4 py-3 font-semibold whitespace-nowrap">No. HP</th>
-                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Status Sandi</th>
-                  <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredUsers.length === 0 ? (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
-                      Tidak ada akun pengguna yang sesuai dengan filter saat ini.
-                    </td>
+                    <th className="px-3 py-3 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua pengguna"
+                        checked={
+                          sortedFilteredUsers.length > 0 &&
+                          sortedFilteredUsers.every((u) => selectedUserIds.includes(u.Username))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedUserIds(sortedFilteredUsers.map((u) => u.Username));
+                          } else {
+                            setSelectedUserIds([]);
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                      />
+                    </th>
+                    {[
+                      { key: 'Username' as const, label: 'Username' },
+                      { key: 'Nama_Lengkap' as const, label: 'Nama Lengkap' },
+                      { key: 'Role' as const, label: 'Role' },
+                      {
+                        key: 'NISN_NIP_Terkait' as const,
+                        label: userTableCategory === 'staff' ? 'NIP / ID' : 'NISN Terkait',
+                      },
+                    ].map((col) => (
+                      <th key={col.key} className="px-4 py-3 font-semibold whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUserSort((prev) => ({
+                              field: col.key,
+                              dir: prev.field === col.key && prev.dir === 'asc' ? 'desc' : 'asc',
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 hover:text-[#1E3A8A] dark:hover:text-[#D4AF37]"
+                        >
+                          <span>{col.label}</span>
+                          <ArrowUpDown className="h-3 w-3 opacity-60" />
+                        </button>
+                      </th>
+                    ))}
+                    {userTableCategory !== 'staff' && (
+                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Kelas</th>
+                    )}
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">No. HP</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Status Sandi</th>
+                    <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
                   </tr>
-                ) : (
-                  sortedFilteredUsers.map((u, idx) => {
-                    const checked = selectedUserIds.includes(u.Username);
-                    return (
-                      <tr
-                        key={`${u.Username}-${idx}`}
-                        className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {paginatedUsers.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={userTableCategory === 'staff' ? 8 : 9}
+                        className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                       >
-                        <td className="px-3 py-3">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedUserIds((prev) => [...prev, u.Username]);
-                              } else {
-                                setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
-                              }
-                            }}
-                            className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
-                          />
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                          {u.Username}
-                        </td>
-                        <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
-                        <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
-                          {u.Role}
-                        </td>
-                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
-                        <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          {u.Must_Change_Password ? (
-                            <span className="inline-flex rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                              Password Awal
-                            </span>
-                          ) : (
-                            <span className="inline-flex rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                              Sudah Diubah
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditUserTarget({
-                                Username: u.Username,
-                                Nama_Lengkap: u.Nama_Lengkap,
-                                Role: u.Role,
-                                NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
-                                No_HP: u.No_HP || '',
-                                NewPassword: '',
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" /> Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setResetTarget({ username: u.Username, password: '' })}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <KeyRound className="h-3.5 w-3.5" /> Reset
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmDialog({
-                                title: 'Hapus Akun Pengguna',
-                                message: `Yakin ingin menghapus akun "${u.Username}" (${u.Nama_Lengkap})?`,
-                                confirmLabel: 'Ya, Hapus Akun',
-                                onConfirm: async () => {
-                                  await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                        Tidak ada akun{' '}
+                        {userTableCategory === 'staff'
+                          ? 'Admin & Guru'
+                          : userTableCategory === 'siswa'
+                          ? 'Siswa'
+                          : 'Orang Tua'}{' '}
+                        yang sesuai dengan filter saat ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedUsers.map((u, idx) => {
+                      const checked = selectedUserIds.includes(u.Username);
+                      const linkedKey = String(u.NISN_NIP_Terkait || '').trim();
+                      const linkedSiswa =
+                        userTableCategory !== 'staff'
+                          ? siswaByNisnMap.get(formatNisn(linkedKey) || linkedKey)
+                          : undefined;
+                      return (
+                        <tr
+                          key={`${u.Username}-${idx}`}
+                          className={`transition ${checked ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}
+                        >
+                          <td className="px-3 py-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedUserIds((prev) => [...prev, u.Username]);
+                                } else {
                                   setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
-                                  setNotice({ type: 'ok', text: `Akun ${u.Username} berhasil dihapus.` });
-                                  await loadAll();
-                                },
-                              })
-                            }
-                            className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                            aria-label={`Hapus ${u.Username}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                                }
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                            />
+                          </td>
+                          <td className="px-4 py-3 font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                            {u.Username}
+                          </td>
+                          <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{u.Nama_Lengkap}</td>
+                          <td className="px-4 py-3 font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
+                            {u.Role}
+                          </td>
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
+                          {userTableCategory !== 'staff' && (
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                                {linkedSiswa?.Kelas || '-'}
+                              </span>
+                            </td>
+                          )}
+                          <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            {u.Must_Change_Password ? (
+                              <span className="inline-flex rounded-full bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                Password Awal
+                              </span>
+                            ) : (
+                              <span className="inline-flex rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                Sudah Diubah
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditUserTarget({
+                                  Username: u.Username,
+                                  Nama_Lengkap: u.Nama_Lengkap,
+                                  Role: u.Role,
+                                  NISN_NIP_Terkait: u.NISN_NIP_Terkait || '',
+                                  No_HP: u.No_HP || '',
+                                  NewPassword: '',
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setResetTarget({ username: u.Username, password: '' })}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              <KeyRound className="h-3.5 w-3.5" /> Reset
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmDialog({
+                                  title: 'Hapus Akun Pengguna',
+                                  message: `Yakin ingin menghapus akun "${u.Username}" (${u.Nama_Lengkap})?`,
+                                  confirmLabel: 'Ya, Hapus Akun',
+                                  onConfirm: async () => {
+                                    await apiFetch(`/api/users/${encodeURIComponent(u.Username)}`, { method: 'DELETE' });
+                                    setSelectedUserIds((prev) => prev.filter((id) => id !== u.Username));
+                                    setNotice({ type: 'ok', text: `Akun ${u.Username} berhasil dihapus.` });
+                                    await loadAll();
+                                  },
+                                })
+                              }
+                              className="inline-flex items-center rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              aria-label={`Hapus ${u.Username}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination
+              currentPage={safeUsersPage}
+              totalPages={usersTotalPages}
+              pageSize={usersPageSize}
+              totalItems={sortedFilteredUsers.length}
+              onPageChange={setUsersPage}
+              onPageSizeChange={setUsersPageSize}
+            />
           </div>
 
           {/* Pengaturan Hak Akses Per Role (Matriks RBAC) */}
@@ -5088,6 +5582,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   className={`w-full ${inputCls}`}
                 />
               </div>
+              {editPresensiTarget.Status === 'Terlambat' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Alasan Keterlambatan
+                  </label>
+                  <input
+                    value={editPresensiTarget.Alasan_Terlambat || ''}
+                    onChange={(e) =>
+                      setEditPresensiTarget({
+                        ...editPresensiTarget,
+                        Alasan_Terlambat: e.target.value,
+                      })
+                    }
+                    placeholder="Contoh: Macet, hujan, kendala transportasi..."
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

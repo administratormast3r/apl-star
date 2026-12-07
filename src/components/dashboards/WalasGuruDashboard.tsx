@@ -24,6 +24,7 @@ import type {
   WeeklyChartDay,
 } from '../../types/star';
 import { QrScannerBox } from '../attendance/QrScannerBox';
+import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
@@ -68,6 +69,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   const [selectedMapel, setSelectedMapel] = useState(saved.mapel || guru?.Mata_Pelajaran || 'Informatika');
   const [manualNisn, setManualNisn] = useState('');
   const [manualStatus, setManualStatus] = useState<AttendanceStatus>('Hadir');
+  const [manualAlasanTerlambat, setManualAlasanTerlambat] = useState('');
   const [notice, setNotice] = useState('');
   const [lastExportedFile, setLastExportedFile] = useState('');
 
@@ -88,6 +90,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     Jam_Masuk: string;
     Jam_Pulang: string;
     Metode: string;
+    Alasan_Terlambat?: string;
   } | null>(null);
   const [editPresensiBusy, setEditPresensiBusy] = useState(false);
 
@@ -265,9 +268,11 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
           Status: manualStatus,
           Metode: roleMode === 'Walas' ? 'Manual Wali Kelas' : `Manual Mapel (${selectedMapel})`,
           Mata_Pelajaran: roleMode === 'Guru_Mapel' ? selectedMapel : undefined,
+          Alasan_Terlambat: manualStatus === 'Terlambat' ? manualAlasanTerlambat.trim() || undefined : undefined,
         }),
       });
       setNotice('Presensi manual berhasil dicatat.');
+      setManualAlasanTerlambat('');
       await loadAll();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Gagal menyimpan presensi manual.');
@@ -288,6 +293,10 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
             Jam_Masuk: editPresensiTarget.Jam_Masuk,
             Jam_Pulang: editPresensiTarget.Jam_Pulang,
             Metode: editPresensiTarget.Metode,
+            Alasan_Terlambat:
+              editPresensiTarget.Status === 'Terlambat'
+                ? editPresensiTarget.Alasan_Terlambat || ''
+                : '',
           }),
         }
       );
@@ -453,6 +462,37 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                 ? `Kelas ${activeKelas || '-'} • ${summary?.hadirHariIni ?? 0} Hadir`
                 : `Mapel ${selectedMapel} • ${summary?.totalSiswa ?? 0} Siswa`
             }
+          />
+
+          <AttendanceValidationNotice
+            mode="overview"
+            scopeLabel={roleMode === 'Walas' ? `Kelas ${activeKelas || 'Perwalian'}` : 'Siswa Sekolah'}
+            totalSiswa={summary?.totalSiswa ?? filteredSiswa.length}
+            hadirCount={summary?.hadirHariIni ?? 0}
+            terlambatCount={summary?.terlambatHariIni ?? 0}
+            izinSakitCount={summary?.izinSakitHariIni ?? 0}
+            alpaCount={summary?.alpaHariIni ?? 0}
+            pendingIzinCount={
+              izinList.filter((i) => i.Tipe_Pemohon !== 'Guru' && i.Status_Approve === 'Pending').length
+            }
+            outsideRadiusCount={
+              setting?.Radius_Meter
+                ? presensiList.filter(
+                    (p) =>
+                      p.Tanggal === todayISO &&
+                      !p.Mata_Pelajaran &&
+                      (!activeKelas || roleMode !== 'Walas' || p.Kelas === activeKelas) &&
+                      p.Status === 'Hadir' &&
+                      Number.isFinite(p.Jarak_Meter) &&
+                      p.Jarak_Meter > setting.Radius_Meter
+                  ).length
+                : 0
+            }
+            reviewTab={roleMode === 'Walas' ? 'absensi-kelas' : 'absensi-mapel'}
+            reviewLabel={roleMode === 'Walas' ? 'Cek Absensi Kelas' : 'Cek Absensi Mapel'}
+            scanTab="scan-gerbang"
+            onRefresh={loadAll}
+            onNavigate={onNavigate}
           />
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -697,6 +737,20 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                   Catat Presensi Manual
                 </button>
               </div>
+              {manualStatus === 'Terlambat' && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Alasan Keterlambatan Siswa
+                  </label>
+                  <input
+                    type="text"
+                    value={manualAlasanTerlambat}
+                    onChange={(e) => setManualAlasanTerlambat(e.target.value)}
+                    placeholder="Contoh: Macet lalu lintas, hujan deras, kendala transportasi..."
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+              )}
             </form>
           )}
 
@@ -791,7 +845,14 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                         <td className="px-4 py-3 font-mono tabular-nums">
                           {p.Jam_Masuk} / {p.Jam_Pulang || '-'}
                         </td>
-                        <td className="px-4 py-3 font-semibold">{p.Status}</td>
+                        <td className="px-4 py-3 font-semibold">
+                          <div>{p.Status}</div>
+                          {p.Alasan_Terlambat && (
+                            <div className="mt-0.5 text-[11px] font-normal text-amber-700 dark:text-amber-300">
+                              Alasan: {p.Alasan_Terlambat}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-slate-500 dark:text-slate-400">{p.Metode}</td>
                         {roleMode === 'Walas' && (
                           <td className="px-4 py-3 text-right">
@@ -807,6 +868,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                                   Jam_Masuk: p.Jam_Masuk || '-',
                                   Jam_Pulang: p.Jam_Pulang || '',
                                   Metode: p.Metode || '',
+                                  Alasan_Terlambat: p.Alasan_Terlambat || '',
                                 })
                               }
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
@@ -1396,6 +1458,24 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                   className={`w-full ${inputCls}`}
                 />
               </div>
+              {editPresensiTarget.Status === 'Terlambat' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Alasan Keterlambatan
+                  </label>
+                  <input
+                    value={editPresensiTarget.Alasan_Terlambat || ''}
+                    onChange={(e) =>
+                      setEditPresensiTarget({
+                        ...editPresensiTarget,
+                        Alasan_Terlambat: e.target.value,
+                      })
+                    }
+                    placeholder="Contoh: Macet, hujan, kendala transportasi..."
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

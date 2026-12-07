@@ -44,6 +44,7 @@ interface AuthContextValue {
   refreshMe: () => Promise<void>;
   refreshAuthStatus: () => Promise<void>;
   triggerSync: (direction: 'push' | 'pull' | 'ensureAndPush') => Promise<{ message: string }>;
+  setTokenAndUserDirect: (token: string, user: PublicUser) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -175,12 +176,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (res.synced > 0) {
           clearOfflineQueue();
           setOfflineSyncCount((c) => c + res.synced);
+          await refreshMe();
         }
       } catch {
         // Keep queue for next retry
       }
     })();
-  }, [isOnline, token, apiFetch]);
+  }, [isOnline, token, apiFetch, refreshMe]);
 
   const login = async (username: string, password: string) => {
     const res = await fetch('/api/auth/login', {
@@ -289,6 +291,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user, rolePermissions]
   );
 
+  const setTokenAndUserDirect = useCallback((nextToken: string, nextUser: PublicUser) => {
+    setToken(nextToken);
+    setUser(nextUser);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -310,6 +317,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshMe,
         refreshAuthStatus,
         triggerSync,
+        setTokenAndUserDirect,
       }}
     >
       {children}

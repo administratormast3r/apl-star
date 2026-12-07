@@ -4,12 +4,12 @@ import {
   Code2,
   Database,
   FileBarChart2,
+  Fingerprint,
   FolderArchive,
   Layers,
   MapPin,
   MessageSquare,
   QrCode,
-  ScanFace,
   ShieldCheck,
   Smartphone,
   UserCheck,
@@ -22,7 +22,7 @@ const DEFAULT_BANNER = '/src/assets/images/school_banner_tarakanita_179639571603
 const ROLE_CAPABILITIES = [
   {
     role: 'Admin (Operator / TU)',
-    summary: 'Pengelolaan master siswa/guru/kelas, import Excel, enrollment biometrik 3 sudut, pengaturan GPS, logo/banner sekolah, 3 pejabat TTD Barcode, Link Spreadsheet, Backup & Restore, dan manajemen user & izin 7 role.',
+    summary: 'Pengelolaan master siswa/guru/kelas, import Excel, registrasi biometrik fingerprint, pengaturan GPS, logo/banner sekolah, 3 pejabat TTD Barcode, Link Spreadsheet, Backup & Restore, dan manajemen user & izin 7 role.',
   },
   {
     role: 'Kepala Sekolah (Kepsek)',
@@ -42,7 +42,7 @@ const ROLE_CAPABILITIES = [
   },
   {
     role: 'Siswa',
-    summary: 'Presensi Masuk & Pulang di area sekolah (Cek Lokasi GPS + Tunjukkan Barcode + Scan Petugas, dengan opsi darurat Scan Wajah), pengajuan izin/sakit, riwayat & kartu QR digital.',
+    summary: 'Presensi Masuk & Pulang di area sekolah (Cek Lokasi GPS + Tunjukkan Barcode + Scan Petugas atau Fingerprint), pengajuan izin/sakit, riwayat & grafik kehadiran bulanan.',
   },
   {
     role: 'Orang Tua / Wali',
@@ -79,7 +79,7 @@ export const AboutView: React.FC = () => {
             </div>
             <div className="text-center sm:text-left">
               <span className="inline-block rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/50 px-3 py-1 text-xs font-bold text-[#FCD34D]">
-                Versi Aplikasi 1.2.2 - 2026
+                Versi Aplikasi 1.2.4 - 2026
               </span>
               <h2 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
                 STAR — School of Tarakanita Attendance Record
@@ -108,8 +108,8 @@ export const AboutView: React.FC = () => {
               </p>
               <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Perancang arsitektur sistem informasi presensi sekolah terpadu berbasis Progressive Web App (PWA),
-                sinkronisasi database Google Spreadsheet 10-Sheet (Code.gs v1.2.2), generate akun massal idempoten,
-                validasi biometrik wajah, geofencing peta presisi, pelaporan digital 3 TTD Barcode, dan automasi WhatsApp orang tua.
+                sinkronisasi database Google Spreadsheet 13-Sheet (Code.gs v1.2.5), generate akun massal idempoten,
+                audit log aktivitas &amp; WhatsApp, validasi biometrik fingerprint, geofencing peta presisi, dan pelaporan digital 3 TTD Barcode.
               </p>
             </div>
 
@@ -121,7 +121,7 @@ export const AboutView: React.FC = () => {
               <dl className="mt-2.5 space-y-2 text-xs">
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Versi Aplikasi</dt>
-                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.2 - 2026</dd>
+                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.5 - 2026</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Perangkat Didukung</dt>
@@ -129,7 +129,7 @@ export const AboutView: React.FC = () => {
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Mesin Database</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 10-Sheet + Excel (.xlsx/.json)</dd>
+                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet (Users_Ortu) + Excel (.xlsx/.json)</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Keamanan Sesi</dt>
@@ -147,9 +147,9 @@ export const AboutView: React.FC = () => {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
               {[
                 {
-                  icon: ScanFace,
+                  icon: Fingerprint,
                   title: 'Presensi 3 Lapis Biometrik & QR',
-                  desc: 'Menggabungkan verifikasi titik GPS sekolah (anti Fake GPS), pemindaian QR Kartu Pelajar (html5-qrcode), dan pengenalan wajah face-api.js.',
+                  desc: 'Menggabungkan verifikasi titik GPS sekolah (anti Fake GPS), pemindaian QR Kartu/Layar Siswa (html5-qrcode), dan biometrik sidik jari (WebAuthn Fingerprint & USB Reader).',
                 },
                 {
                   icon: MapPin,
@@ -163,13 +163,13 @@ export const AboutView: React.FC = () => {
                 },
                 {
                   icon: Database,
-                  title: 'Database & Auto-Sync Terpadu (v1.2.2)',
-                  desc: 'Terhubung otomatis ke Google Spreadsheet dengan Code.gs v1.2.2 di satu tab Database & Auto-Sync, preservasi angka 0 di depan NISN, serta generate akun massal idempoten.',
+                  title: 'Database & Auto-Sync Terpadu (v1.2.5)',
+                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet (termasuk Users_Ortu, Fingerprint_ID, Log_WA, Log_Aktivitas, Role_Permissions & Alasan_Terlambat) dengan Code.gs v1.2.5 dan preservasi angka 0 di depan NISN.',
                 },
                 {
                   icon: FolderArchive,
                   title: 'Backup, Data Percobaan & Reset Aman',
-                  desc: 'Cadangkan/pulihkan 10-Sheet (.json / .xlsx), Muat Data Percobaan sekolah tanpa akun otomatis, serta Reset Data ke 0 yang membersihkan seluruh data & akun non-Admin.',
+                  desc: 'Cadangkan/pulihkan 13-Sheet (.json / .xlsx), Muat Data Percobaan sekolah tanpa akun otomatis, serta Reset Data ke 0 yang membersihkan seluruh data & akun non-Admin.',
                 },
                 {
                   icon: MessageSquare,
@@ -241,7 +241,7 @@ export const AboutView: React.FC = () => {
                 <span>Teknologi Inti Modern</span>
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                React 19, TypeScript, Tailwind CSS v4, Express, face-api.js, html5-qrcode, Leaflet, SheetJS XLSX, jsPDF AutoTable, dan Google Apps Script.
+                React 19, TypeScript, Tailwind CSS v4, Express, WebAuthn Fingerprint Biometrics, html5-qrcode, Leaflet, SheetJS XLSX, jsPDF AutoTable, dan Google Apps Script.
               </p>
             </div>
           </div>
@@ -253,7 +253,7 @@ export const AboutView: React.FC = () => {
               Dibuat &amp; dikembangkan oleh <strong>Antonius Seno Pratomo</strong>
             </span>
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-              STAR Versi 1.2.2 - 2026
+              STAR Versi 1.2.4 - 2026
             </span>
           </div>
         </div>

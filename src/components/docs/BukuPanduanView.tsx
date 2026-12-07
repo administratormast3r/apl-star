@@ -11,13 +11,13 @@ import {
   Download,
   FileBarChart2,
   FileSpreadsheet,
+  Fingerprint,
   FolderArchive,
   KeyRound,
   Layers,
   MessageSquare,
   QrCode,
   Rocket,
-  ScanFace,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -27,6 +27,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { FULL_GOOGLE_APPS_SCRIPT } from '../../lib/apps-script-source';
 import { exportBukuPanduanPDF } from '../../lib/export-utils';
+import { GuideScreenshotCard } from './GuideScreenshots';
 import type { UserRole } from '../../types/star';
 
 interface BukuPanduanViewProps {
@@ -75,47 +76,47 @@ const ROLE_LABELS: Record<UserRole, string> = {
 
 const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
   Admin: [
-    { id: 'navigasi', label: '1. Login, Navigasi & Profil', icon: Smartphone },
-    { id: 'master', label: '2. Siswa, Guru & Kelas (Bulk)', icon: Layers },
-    { id: 'absen', label: '3. Presensi Area Sekolah & Edit', icon: ScanFace },
+    { id: 'navigasi', label: '1. Login, Navigasi & Sync Header', icon: Smartphone },
+    { id: 'master', label: '2. Siswa, Fingerprint & Guru', icon: Layers },
+    { id: 'absen', label: '3. Presensi Fingerprint & Barcode', icon: Fingerprint },
     { id: 'laporan', label: '4. Laporan & 3 TTD Barcode', icon: FileBarChart2 },
     { id: 'roles', label: '5. 7 Peran & Backup/Restore', icon: ShieldCheck },
     { id: 'database', label: '6. Pengaturan & Database Sync', icon: Database },
-    { id: 'script', label: '7. Script Google (v1.2.2)', icon: Code2 },
+    { id: 'script', label: '7. Script Google (v1.2.5)', icon: Code2 },
     { id: 'api', label: '8. Mobile HP, Fonnte & REST API', icon: KeyRound },
   ],
   Kepsek: [
-    { id: 'navigasi', label: '1. Navigasi, Profil & Reset Sandi', icon: Smartphone },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
     { id: 'kepsek_monitor', label: '2. Dashboard & Siswa Bermasalah', icon: ShieldAlert },
     { id: 'kepsek_izin', label: '3. Persetujuan Izin Guru & Staf', icon: UserCheck },
     { id: 'laporan', label: '4. Laporan, Edit & 3 TTD Barcode', icon: FileBarChart2 },
   ],
   WKS: [
-    { id: 'navigasi', label: '1. Navigasi, Profil & Reset Sandi', icon: Smartphone },
-    { id: 'wks_monitor', label: '2. Monitoring Terlambat & Edit', icon: ShieldAlert },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'wks_monitor', label: '2. Scan Gerbang, Terlambat & Edit', icon: ShieldAlert },
     { id: 'wks_pelanggaran', label: '3. Pelanggaran & Surat Panggilan', icon: FileBarChart2 },
     { id: 'wks_izin', label: '4. Rekap Izin > 3 Hari & Laporan', icon: UserCheck },
   ],
   Walas: [
-    { id: 'navigasi', label: '1. Navigasi, Profil & Reset Sandi', icon: Smartphone },
-    { id: 'walas_absensi', label: '2. Absensi Kelas, Manual & Edit', icon: CalendarCheck },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'walas_absensi', label: '2. Absensi Kelas, Scan & Manual', icon: CalendarCheck },
     { id: 'walas_izin', label: '3. Persetujuan Izin Kelas (Filter)', icon: UserCheck },
     { id: 'walas_rekap', label: '4. Rekap Bulanan, WA & Laporan', icon: FileBarChart2 },
   ],
   Guru_Mapel: [
-    { id: 'navigasi', label: '1. Navigasi, Profil & Reset Sandi', icon: Smartphone },
-    { id: 'guru_scan', label: '2. Mode Cepat Scan QR & Siswa', icon: QrCode },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'guru_scan', label: '2. Scan Fingerprint/QR & Mapel', icon: QrCode },
     { id: 'guru_tabel', label: '3. Tabel Kehadiran Mapel & Laporan', icon: FileBarChart2 },
   ],
   Siswa: [
-    { id: 'navigasi', label: '1. Login, Profil & Reset Sandi', icon: Smartphone },
-    { id: 'absen', label: '2. Presensi Area Sekolah & Barcode', icon: ScanFace },
-    { id: 'siswa_riwayat', label: '3. Riwayat Kehadiran & Kartu QR', icon: CalendarCheck },
+    { id: 'navigasi', label: '1. Login, Sync Header & Profil', icon: Smartphone },
+    { id: 'absen', label: '2. Fingerprint Attendance & Barcode', icon: Fingerprint },
+    { id: 'siswa_riwayat', label: '3. Grafik, Validasi & Riwayat', icon: CalendarCheck },
     { id: 'siswa_izin', label: '4. Ajukan Izin/Sakit & Laporan', icon: FileBarChart2 },
   ],
   Ortu: [
-    { id: 'navigasi', label: '1. Login & Pantau Kehadiran Anak', icon: Smartphone },
-    { id: 'ortu_riwayat', label: '2. Riwayat Anak (Filter) & Log WA', icon: MessageSquare },
+    { id: 'navigasi', label: '1. Login, Sync Header & Dashboard', icon: Smartphone },
+    { id: 'ortu_riwayat', label: '2. Riwayat Anak, Alasan & Log WA', icon: MessageSquare },
     { id: 'ortu_laporan', label: '3. Unduh Laporan Kehadiran (PDF)', icon: FileBarChart2 },
   ],
 };
@@ -130,18 +131,22 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
     cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password',
   },
   {
+    name: 'Users_Ortu',
+    cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password',
+  },
+  {
     name: 'Users_Guru',
     cols: 'Username | Password_Hash | Role | NISN_NIP_Terkait | No_HP | Nama_Lengkap | Must_Change_Password',
   },
   {
     name: 'Siswa',
-    cols: 'NISN | Nama | Kelas | No_HP_Ortu | NISN_Ortu_Login | Foto_Wajah_URL | Face_Descriptor_JSON | QR_Code_Data',
+    cols: 'NISN | Nama | Kelas | No_HP_Ortu | NISN_Ortu_Login | Fingerprint_ID | Fingerprint_Template_JSON | QR_Code_Data',
   },
   { name: 'Guru', cols: 'NIP | Nama_Guru | Role_Guru | Kelas_Wali | Mata_Pelajaran | No_HP_Guru' },
   { name: 'Kelas', cols: 'Nama_Kelas | Tingkat | Wali_Kelas_NIP | Kapasitas' },
   {
     name: 'Presensi',
-    cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode | Mata_Pelajaran | Dicatat_Oleh',
+    cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode | Mata_Pelajaran | Dicatat_Oleh | Alasan_Terlambat',
   },
   {
     name: 'Izin',
@@ -149,59 +154,62 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
   },
   {
     name: 'Setting_Sekolah',
-    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Logo_Sekolah_URL | Banner_Sekolah_URL | JWT_Secret',
+    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Logo_Sekolah_URL | Banner_Sekolah_URL | Role_Permissions | JWT_Secret',
   },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
+  { name: 'Log_WA', cols: 'ID | Timestamp | Target_HP | Nama_Penerima | Jenis | Status | Detail' },
+  { name: 'Log_Aktivitas', cols: 'ID | Timestamp | Username | Nama | Role | Kategori | Aksi | Detail' },
 ];
 
 const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: string[] }>> = {
   Admin: [
     {
-      title: 'Koneksi Database Otomatis, Login & Navigasi Side Menu / Top Bar',
+      title: 'Koneksi Database Otomatis, Indikator Sync Header & Navigasi',
       points: [
-        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet (10 Sheet) dan Google Apps Script v1.2.2 bawaan SMA Tarakanita Citra Raya secara otomatis.',
-        'Top Bar dirapikan khusus pintasan utama, sedangkan menu Scan Barcode Sekolah tersedia di Side Menu dan Manajemen User mendukung filter Role & Status Password.',
-        'Akun baru hasil generate massal memakai Password awal = Username, dengan saran ubah password saat login pertama lewat Profil Pengguna (dilengkapi ikon Mata).',
+        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet (13 Sheet) dan Google Apps Script v1.2.5 bawaan SMA Tarakanita Citra Raya.',
+        'Header atas menampilkan indikator sinkronisasi Google Sheets secara real-time: "Online" (data fingerprint & presensi tersinkron) atau "Pending Sync" (offline / ada antrean tertunda yang dapat diklik untuk sinkronisasi).',
+        'Top Bar berisi pintasan utama, menu Scan Barcode & Fingerprint tersedia di Side Menu, dan akun baru hasil generate massal memakai Password awal = Username.',
       ],
     },
     {
-      title: 'Data Siswa, Data Guru & Data Kelas (NISN Angka 0 & Generate Idempoten)',
+      title: 'Data Siswa, Registrasi Biometrik Fingerprint & Generate Akun',
       points: [
-        'Data Siswa, Data Guru, dan Data Kelas memiliki Template Excel (.xlsx), Import Excel massal, pencarian, sortir kolom, Bulk Edit, dan Hapus Masal.',
-        'NISN dengan angka 0 di depan (mis. 0012345678 untuk Siswa dan ortu_0012345678 untuk Orang Tua) dipertahankan otomatis di aplikasi, Excel, maupun Spreadsheet v1.2.2.',
-        'Tombol Generate Akun Siswa & Orang Tua serta Generate Akun Guru & Walas bersifat idempoten: jika dijalankan 2 kali atau lebih, akun yang sudah terbuat otomatis dilewati dan tidak dibuat ulang.',
+        'Data Siswa mendukung Template & Import Excel (.xlsx) dengan preservasi angka 0 di depan NISN serta registrasi sidik jari (Fingerprint_ID & Fingerprint_Template_JSON) via sensor WebAuthn perangkat, scanner USB, atau Mode Sensor Sekolah.',
+        'Admin dapat mendaftarkan maupun mereset sidik jari siswa langsung dari tombol Sidik Jari pada tabel Data Siswa.',
+        'Tombol Generate Akun Siswa & Orang Tua memisahkan akun Siswa di sheet Users_Siswa dan akun Orang Tua di sheet khusus Users_Ortu secara idempoten dan rapi.',
       ],
     },
     {
-      title: 'Sekolah, Laporan 3 TTD Barcode, Backup 10-Sheet, Data Percobaan & Reset Non-Admin',
+      title: 'Sekolah, Laporan 3 TTD Barcode, Backup 13-Sheet & Reset Non-Admin',
       points: [
-        'Pengaturan default SMA Tarakanita Citra Raya (Radius 100 meter, Batas Terlambat 06:55, Jam Pulang 14:35) dengan pencarian lokasi pada Peta Leaflet serta tombol Simpan Seluruh Pengaturan di bagian paling bawah halaman.',
-        'Menu Laporan mendukung Muat Ulang data, filter Bulan, Kelas, Status, Nama/NISN, sortir tabel, Edit Kehadiran, Export Excel, dan PDF ber-3 QR Barcode pengesahan.',
-        'Muat Data Percobaan hanya mengisi data contoh sekolah (Siswa, Guru, Kelas, Presensi, Izin, Pelanggaran, Log WA) tanpa membuat akun pengguna—gunakan tombol Generate Akun untuk membuat akun. Reset Seluruh Data ke 0 / Default menghapus semua data sekolah beserta seluruh akun selain Admin.',
+        'Pengaturan default SMA Tarakanita Citra Raya (Radius 100 meter, Batas Terlambat 06:55, Jam Pulang 14:35) dengan pencarian lokasi pada Peta Leaflet.',
+        'Menu Laporan mendukung filter Bulan/Kelas/Status, Edit Kehadiran, Alasan Keterlambatan, Export Excel, dan PDF ber-3 QR Barcode pengesahan.',
+        'Backup & Restore mencakup 13-Sheet (.json/.xlsx) termasuk sheet terpisah Users_Ortu, Log_Aktivitas dan kolom Fingerprint siswa.',
       ],
     },
     {
-      title: 'Sinkronisasi Database 10-Sheet, Auto-Sync & WhatsApp Fonnte',
+      title: 'Sinkronisasi Database 13-Sheet, Log Aktivitas & WhatsApp Fonnte',
       points: [
-        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, tombol Kirim/Tarik Data, Auto-Sync, struktur 10-Sheet, serta salin Code.gs v1.2.2.',
-        'Tab Fonnte WhatsApp API mengatur token device Fonnte serta log notifikasi masuk/terlambat/alpa 08:00.',
+        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet (termasuk Users_Ortu), dan salin Code.gs v1.2.5.',
+        'Tab Log Aktivitas Aplikasi mencatat seluruh aktivitas penting termasuk registrasi/reset Fingerprint dan alasan keterlambatan ke sheet Log_Aktivitas.',
+        'Tab Fonnte WhatsApp API mengatur token device Fonnte serta log notifikasi masuk/terlambat/alpa 08:00 yang tersimpan ke sheet Log_WA.',
       ],
     },
   ],
   Kepsek: [
     {
-      title: 'Navigasi Kepala Sekolah, Tema & Reset Password (Lihat Sandi)',
+      title: 'Navigasi Kepala Sekolah, Indikator Sync Header & Reset Password',
       points: [
-        'Top Bar menampilkan tombol ikon cepat khusus Kepala Sekolah (Tarik Data Sheet, Izin Guru & Staf, Laporan, Ubah Tema, dan Profil).',
-        'Side menu di kiri menampilkan identitas sekolah, dan dapat dilipat/dibuka pada layar desktop maupun handphone.',
-        'Klik ikon Profil Pengguna di kanan atas untuk melakukan Reset Password langsung tanpa memasukkan password lama, dilengkapi tombol ikon Mata untuk melihat teks sandi.',
+        'Header atas menampilkan indikator status sinkronisasi Google Sheets ("Online" atau "Pending Sync") serta tombol ikon cepat Kepala Sekolah (Tarik Data Sheet, Izin Guru & Staf, Laporan, Tema, dan Profil).',
+        'Side menu di kiri menampilkan identitas sekolah dan dapat dilipat/dibuka pada layar desktop maupun handphone.',
+        'Klik ikon Profil Pengguna di kanan atas untuk melakukan Reset Password langsung tanpa memasukkan password lama, dilengkapi tombol ikon Mata.',
       ],
     },
     {
-      title: 'Dashboard Eksekutif, Rekap Per Tingkat & Siswa Bermasalah (Filter)',
+      title: 'Dashboard Eksekutif, Rekap Per Tingkat & Siswa Bermasalah',
       points: [
         'Pantau grafik tren kehadiran mingguan serta persentase hadir per tingkat (X, XI, XII tanpa jurusan) secara real-time.',
-        'Pada panel Siswa Bermasalah, gunakan kotak pencarian, filter Kelas, dan filter Kategori (Alpa >= 2x atau Terlambat >= 3x) untuk memantau siswa yang perlu perhatian.',
+        'Pada panel Siswa Bermasalah, gunakan pencarian, filter Kelas, dan Kategori (Alpa >= 2x atau Terlambat >= 3x) serta tinjau Alasan Keterlambatan siswa.',
       ],
     },
     {
@@ -214,56 +222,56 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
     {
       title: 'Laporan Terpadu, Edit Kehadiran & 3 TTD Barcode',
       points: [
-        'Pada menu Laporan -> Log Presensi Harian, Kepala Sekolah dapat menekan tombol Edit untuk mengoreksi Status atau Jam Masuk/Pulang siswa bila diperlukan.',
+        'Pada menu Laporan -> Log Presensi Harian, Kepala Sekolah dapat menekan Edit untuk mengoreksi Status, Jam Masuk/Pulang, atau Alasan Keterlambatan siswa.',
         'Ekspor laporan resmi dalam format Excel atau PDF ber-kop sekolah lengkap dengan 3 TTD Barcode (Kepala Sekolah, WKS, Wali Kelas).',
       ],
     },
   ],
   WKS: [
     {
-      title: 'Navigasi WKS Kesiswaan, Top Bar & Reset Password',
+      title: 'Navigasi WKS Kesiswaan, Indikator Sync & Reset Password',
       points: [
-        'Top Bar menyediakan pintasan ikon cepat ke Monitoring Terlambat, Data Pelanggaran, Laporan, Ubah Tema, dan Profil Pengguna.',
+        'Header menampilkan indikator Google Sheets ("Online" vs "Pending Sync") untuk memastikan data fingerprint & presensi tersinkron, serta pintasan Scan Barcode & Fingerprint, Monitoring Terlambat, Pelanggaran, dan Laporan.',
         'Klik ikon Profil di pojok kanan atas untuk Reset Password tanpa password lama dengan fitur tampil/sembunyikan password.',
       ],
     },
     {
-      title: 'Monitoring Terlambat, Siswa Bermasalah & Edit Kehadiran',
+      title: 'Scan Barcode & Fingerprint Gerbang, Monitoring Terlambat & Edit',
       points: [
-        'Di menu Monitoring Terlambat, gunakan filter Pencarian, Kelas, dan Tanggal untuk menyaring daftar siswa terlambat, serta klik Kirim Teguran WA untuk mengirim pesan Fonnte ke orang tua.',
-        'Gunakan tombol Edit pada baris presensi jika perlu mengoreksi status kehadiran atau jam masuk/pulang siswa.',
+        'Gunakan menu Scan Barcode & Fingerprint untuk memindai sidik jari siswa (sensor perangkat WebAuthn, USB fingerprint reader, atau daftar terdaftar) maupun barcode HP siswa pada mode Masuk atau Pulang.',
+        'Di menu Monitoring Terlambat, tinjau alasan keterlambatan siswa, saring daftar berdasarkan Nama/NISN/Kelas/Tanggal, edit presensi, atau klik Kirim Teguran WA.',
         'Pada bagian Siswa Bermasalah, saring siswa berdasarkan Kelas maupun Kategori (Alpa / Terlambat berulang).',
       ],
     },
     {
       title: 'Data Pelanggaran & Cetak Surat Panggilan Orang Tua (PDF)',
       points: [
-        'Catat jenis pelanggaran, keterangan, dan tindak lanjut pada halaman Data Pelanggaran.',
+        'Catat jenis pelanggaran, keterangan (otomatis menyertakan alasan keterlambatan bila ada), dan tindak lanjut pada halaman Data Pelanggaran.',
         'Cetak Surat Panggilan Orang Tua resmi berformat PDF hanya dengan satu kali klik.',
       ],
     },
     {
       title: 'Rekap Izin (> 3 Hari) & Laporan Sekolah',
       points: [
-        'Saring pengajuan izin panjang (> 3 hari) maupun seluruh izin berdasarkan Status Approve, Jenis (Izin/Sakit), Tanggal, dan Pencarian, lalu klik Setujui atau Tolak.',
+        'Saring pengajuan izin panjang (> 3 hari) maupun seluruh izin berdasarkan Status Approve, Jenis, Tanggal, dan Pencarian, lalu klik Setujui atau Tolak.',
         'Akses menu Laporan untuk mengunduh rekap bulanan PDF dengan 3 TTD Barcode.',
       ],
     },
   ],
   Walas: [
     {
-      title: 'Navigasi Wali Kelas, Profil & Reset Password',
+      title: 'Navigasi Wali Kelas, Indikator Sync Header & Reset Password',
       points: [
-        'Seluruh data di menu Wali Kelas otomatis difilter khusus ke kelas perwalian Anda.',
-        'Gunakan Top Bar ikon cepat untuk berpindah ke Absensi Kelas, Izin Kelas, Kirim WA, atau Laporan, serta klik Profil di kanan atas untuk Reset Password (tersedia ikon Mata lihat sandi).',
+        'Seluruh data di menu Wali Kelas otomatis difilter khusus ke kelas perwalian Anda, dengan indikator status sinkronisasi Google Sheets ("Online" / "Pending Sync") di header atas.',
+        'Gunakan Top Bar ikon cepat untuk Scan Barcode & Fingerprint, Absensi Kelas, Izin Kelas, Kirim WA, atau Laporan, serta klik Profil untuk Reset Password.',
       ],
     },
     {
-      title: 'Absensi Kelas Saya (Filter Per Hari), Absen Manual & Edit Kehadiran',
+      title: 'Scan Gerbang, Absensi Kelas Saya, Absen Manual & Edit Kehadiran',
       points: [
-        'Di menu Absensi Kelas Saya, pilih tanggal pada Filter Per Hari (atau aktifkan Semua Tanggal), filter Status, dan cari Nama/NISN untuk melihat rekap harian kelas.',
-        'Gunakan formulir Absen Manual oleh Wali Kelas bila ada siswa yang lupa membawa kartu QR atau ponsel bermasalah.',
-        'Tekan tombol Edit pada baris log kehadiran kelas Anda untuk memperbaiki Status (Hadir/Terlambat/Izin/Sakit/Alpa) serta Jam Masuk/Pulang.',
+        'Wali Kelas dapat membantu memindai Barcode atau Fingerprint siswa melalui menu Scan Barcode & Fingerprint saat berjaga di area sekolah.',
+        'Di menu Absensi Kelas Saya, gunakan Filter Per Hari, Status, Pencarian, serta formulir Absen Manual bila ada siswa yang terkendala perangkat.',
+        'Tekan tombol Edit pada log kehadiran kelas Anda untuk memperbaiki Status, Jam Masuk/Pulang, serta Alasan Keterlambatan siswa.',
       ],
     },
     {
@@ -283,73 +291,72 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
   ],
   Guru_Mapel: [
     {
-      title: 'Navigasi Guru Mapel, Profil & Reset Password',
+      title: 'Navigasi Guru Mapel, Indikator Sync Header & Reset Password',
       points: [
-        'Top Bar menampilkan pintasan cepat ke Mode Scan Mapel, Rekap Mapel, Laporan, Ubah Tema, dan Profil Pengguna.',
+        'Header menampilkan indikator sinkronisasi Google Sheets ("Online" vs "Pending Sync") serta pintasan ke Scan Barcode & Fingerprint, Mode Scan Mapel, Rekap Mapel, Laporan, Tema, dan Profil.',
         'Klik ikon Profil di kanan atas untuk Reset Password tanpa password lama, lengkap dengan ikon Mata untuk melihat sandi.',
       ],
     },
     {
-      title: 'Mode Cepat Scan QR & Pencatatan Kelas Mata Pelajaran',
+      title: 'Scan Fingerprint/Barcode Area Sekolah & Mode Cepat Scan QR Mapel',
       points: [
-        'Pilih Kelas target dan ketik nama Mata Pelajaran Anda, lalu pilih Status Cepat (Hadir/Terlambat/Izin/Sakit).',
-        'Pindai QR Kartu Siswa menggunakan kamera (atau masukkan NISN / klik tombol status di samping nama siswa pada Daftar Siswa Kelas).',
+        'Saat bertugas piket gerbang, gunakan menu Scan Barcode & Fingerprint untuk memindai sidik jari siswa (sensor perangkat/USB) atau barcode kehadiran harian.',
+        'Di menu Absensi Per Mapel, pilih Kelas target dan Mata Pelajaran, tentukan Status Cepat, lalu pindai QR siswa atau klik tombol H/T/I/S pada Daftar Siswa Kelas.',
       ],
     },
     {
       title: 'Tabel Kehadiran Mata Pelajaran, Filter & Laporan',
       points: [
         'Pada menu Absensi Mapel tersedia ringkasan jumlah Hadir, Terlambat, Izin, Sakit, dan Alpa serta Tabel Kehadiran Mata Pelajaran lengkap.',
-        'Saring tabel berdasarkan Tanggal / Semua Tanggal, Khusus Mapel / Semua Mapel, Status, dan pencarian Nama/NISN.',
-        'Gunakan menu Laporan untuk melihat rekapitulasi siswa dan mengekspor laporan PDF/Excel.',
+        'Saring tabel berdasarkan Tanggal, Mapel, Status, dan Nama/NISN, serta akses menu Laporan untuk ekspor PDF/Excel.',
       ],
     },
   ],
   Siswa: [
     {
-      title: 'Login Langsung, Top Bar & Reset Password (Lihat Sandi)',
+      title: 'Login Langsung, Indikator Sync Header & Reset Password',
       points: [
         'Siswa langsung masuk menggunakan Username/NISN dan Password yang diberikan sekolah tanpa perlu mengatur database spreadsheet.',
-        'Top Bar menyediakan tombol ikon cepat ke Kartu QR, Ajukan Izin, Riwayat Kehadiran, Laporan, Ubah Tema, dan Profil.',
-        'Klik Profil di pojok kanan atas untuk Reset Password kapan saja tanpa password lama, dilengkapi ikon Mata untuk melihat sandi yang diketik.',
+        'Header atas menampilkan status sinkronisasi data fingerprint & presensi ke Google Sheets: "Online" (tersinkron) atau "Pending Sync" (offline / menunggu koneksi).',
+        'Klik Profil di pojok kanan atas untuk Reset Password kapan saja tanpa password lama.',
       ],
     },
     {
-      title: 'Presensi Area Sekolah (GPS Lokasi, Barcode Siswa & Scan oleh Petugas)',
+      title: 'Fingerprint Attendance (Panel Sensor Hardware) & Barcode Petugas',
       points: [
-        'Langkah 1 (Lokasi Area Sekolah GPS): Siswa tiba di area sekolah dan menekan tombol Cek Lokasi / Absen Berdasarkan Lokasi (radius default 100m dari titik sekolah SMA Tarakanita Citra Raya).',
-        'Langkah 2 (Tunjukkan Barcode): Layar HP siswa otomatis menampilkan Barcode / QR Code Presensi Siswa (batas tepat waktu 06:55, pulang minimal 14:35). Tunjukkan layar ke Petugas Sekolah (WKS, Walas, atau Guru).',
-        'Langkah 3 (Di-scan Petugas): Petugas memindai barcode siswa menggunakan menu Scan Barcode Sekolah di Side Menu. Presensi tercatat sah seketika dan notifikasi WhatsApp terkirim ke Orang Tua.',
+        'Panel Fingerprint Attendance di Dashboard menyerupai alat pemindai sidik jari: pilih mode Absen Masuk/Pulang, pastikan GPS dalam radius sekolah, lalu sentuh pad sensor sidik jari (animasi denyut aktif saat memindai).',
+        'Jika sidik jari belum terdaftar, pilih jari Anda dan tekan Daftarkan langsung di panel sensor. Layar LCD sensor menampilkan hasil Sukses (hijau) atau Gagal (merah) serta opsi input Alasan Keterlambatan bila berstatus Terlambat.',
+        'Sebagai pendamping, panel Barcode Presensi Siswa juga tampil di Dashboard untuk dipindai oleh petugas (WKS/Walas/Guru) via menu Scan Barcode & Fingerprint.',
       ],
     },
     {
-      title: 'Riwayat Kehadiran (Filter) & Kartu QR Pelajar',
+      title: 'Status Validasi Harian, Grafik Bulanan & Riwayat Kehadiran',
       points: [
-        'Di menu Riwayat Kehadiran, gunakan kotak Pencarian, filter Status, dan filter Tanggal untuk mencari catatan kehadiran Anda beserta kolom Metode.',
-        'Unduh atau tampilkan Kartu QR Code Pelajar dari menu Kartu QR saya.',
+        'Dashboard menampilkan notifikasi status validasi harian instan (sudah tervalidasi vs perlu pengecekan) serta grafik persentase kehadiran bulanan.',
+        'Di menu Riwayat Kehadiran, saring data memakai Pencarian, Status, dan Tanggal untuk melihat jam masuk/pulang, metode (GPS+Fingerprint / Scan Petugas), dan alasan keterlambatan.',
       ],
     },
     {
       title: 'Ajukan Izin / Sakit (Keterangan Durasi Hari) & Laporan Saya',
       points: [
         'Pada formulir Ajukan Izin / Sakit, pilih Jenis Pengajuan (Izin atau Sakit) lalu isi angka pada kolom Lama / Durasi Tidak Masuk (Jumlah Hari) lengkap dengan satuan Hari.',
-        'Unggah foto surat keterangan bila ada dan pantau status persetujuan (Pending / Approved) serta cetak Laporan pribadi di menu Laporan.',
+        'Unggah foto surat keterangan bila ada dan pantau status persetujuan serta cetak Laporan pribadi di menu Laporan.',
       ],
     },
   ],
   Ortu: [
     {
-      title: 'Login Orang Tua & Pantau Kehadiran Ananda Real-Time',
+      title: 'Login Orang Tua, Indikator Sync Header & Pantau Real-Time',
       points: [
         'Orang Tua langsung masuk memakai akun terdaftar tanpa harus mengatur link spreadsheet sekolah.',
-        'Dashboard menampilkan status kehadiran ananda hari ini (jam masuk, jam pulang, status) serta ringkasan kehadiran bulanan.',
+        'Header atas menampilkan status sinkronisasi Google Sheets ("Online" atau "Pending Sync") dan Dashboard menampilkan status validasi kehadiran harian ananda serta grafik kehadiran bulanan.',
       ],
     },
     {
-      title: 'Riwayat Kehadiran Ananda (Filter) & Log Notifikasi WhatsApp',
+      title: 'Riwayat Ananda (Metode Fingerprint/Barcode, Alasan) & Log WA',
       points: [
-        'Pada halaman Riwayat Kehadiran Anak, saring data menggunakan kotak Pencarian, filter Status, dan filter Tanggal.',
-        'Pantau Log Notifikasi WhatsApp Fonnte untuk melihat riwayat pesan kehadiran, keterlambatan, atau rekap bulanan dari sekolah.',
+        'Pada halaman Riwayat Kehadiran Anak, saring data menggunakan kotak Pencarian, filter Status, dan filter Tanggal untuk melihat metode kehadiran (Fingerprint atau Barcode) serta alasan keterlambatan bila ada.',
+        'Pantau Log Notifikasi WhatsApp Fonnte untuk melihat riwayat pesan kehadiran, keterlambatan, izin, atau rekap bulanan dari sekolah.',
       ],
     },
     {
@@ -362,34 +369,7 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
   ],
 };
 
-const GuideImageCard: React.FC<{
-  src: string;
-  alt: string;
-  caption: string;
-}> = ({ src, alt, caption }) => {
-  const [failed, setFailed] = useState(false);
-
-  return (
-    <figure className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 shadow-sm">
-      {!failed ? (
-        <img
-          src={src}
-          alt={alt}
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="w-full h-auto max-h-80 object-cover object-top"
-        />
-      ) : (
-        <div className="flex h-44 items-center justify-center p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-          {caption}
-        </div>
-      )}
-      <figcaption className="border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-        {caption}
-      </figcaption>
-    </figure>
-  );
-};
+// GuideScreenshotCard diimpor dari ./GuideScreenshots agar seluruh tangkapan layar selalu sinkron dengan fitur STAR terbaru.
 
 export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) => {
   const { settings, user } = useAuth();
@@ -539,19 +519,21 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'navigasi' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6 space-y-4">
-            <GuideImageCard
-              src="/src/assets/images/guide_login_db_gate_1796404879016.jpg"
-              alt="Halaman Login STAR School of Tarakanita Attendance Record"
+            <GuideScreenshotCard
+              variant="login"
+              role={role}
+              roleLabel={roleLabel}
               caption={
                 role === 'Admin'
-                  ? 'Tampilan Login Admin: Database Google Spreadsheet 10-Sheet terhubung otomatis untuk SMA Tarakanita Citra Raya.'
+                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.5) terhubung otomatis untuk SMA Tarakanita Citra Raya.'
                   : `Tampilan Login ${roleLabel}: Langsung masuk menggunakan akun sekolah Anda tanpa perlu mengatur link database.`
               }
             />
-            <GuideImageCard
-              src="/src/assets/images/guide_topbar_sidebar_clean_1796404878256.jpg"
-              alt="Side Menu Nama Sekolah, Top Bar Ikon Khusus Role dan Reset Password"
-              caption={`Side menu lipat anti-bertumpuk, Top Bar berisi pintasan khusus ${roleLabel}, serta dialog Reset Password dengan ikon Mata (Lihat Sandi).`}
+            <GuideScreenshotCard
+              variant="header_sync"
+              role={role}
+              roleLabel={roleLabel}
+              caption={`Side menu lipat, indikator Google Sheets ("Online" / "Pending Sync") di header atas, pintasan ${roleLabel}, serta dialog Reset Password dengan ikon Mata.`}
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -566,7 +548,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
                   <li>
-                    Aplikasi STAR langsung terhubung ke database Google Spreadsheet 10-Sheet bawaan{' '}
+                    Aplikasi STAR langsung terhubung ke database Google Spreadsheet 13-Sheet bawaan{' '}
                     <strong>SMA Tarakanita Citra Raya</strong> tanpa perlu setup manual dari halaman Login.
                   </li>
                   <li>
@@ -596,18 +578,22 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                2. Side Menu Lipat &amp; Top Bar Ringkas untuk {roleLabel}
+                2. Side Menu Lipat, Indikator Sync Google Sheets &amp; Top Bar {roleLabel}
               </p>
               <ol className="list-decimal pl-5 space-y-1 text-xs">
                 <li>
                   Side menu dapat ditutup dan dibuka kembali lewat tombol panah di pojok atas sidebar serta memuat akses ke{' '}
-                  <strong>Scan Barcode Sekolah</strong> bagi petugas berwenang.
+                  <strong>Scan Barcode &amp; Fingerprint</strong> bagi petugas berwenang.
                 </li>
                 <li>
-                  Bagian atas (Top Bar) menampilkan pintasan ringkas yang rapi tanpa tombol berlebih, tombol ubah Tema
-                  (Terang/Gelap), serta ikon Profil Pengguna.
+                  Header atas menampilkan indikator sinkronisasi <strong>Google Sheets</strong> secara langsung:{' '}
+                  <strong>Online</strong> (data fingerprint &amp; presensi terhubung dan tersinkron) atau{' '}
+                  <strong>Pending Sync</strong> (perangkat offline atau terdapat data tertunda yang siap disinkronkan).
                 </li>
-                <li>Banner sekolah di Dashboard menampilkan identitas sekolah, tanggal hari ini, dan ringkasan kehadiran.</li>
+                <li>
+                  Bagian kanan header berisi tombol pintasan khusus {roleLabel}, pengubah Tema (Terang/Gelap), serta ikon
+                  Profil Pengguna.
+                </li>
               </ol>
             </div>
 
@@ -629,10 +615,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {role === 'Admin' && chapter === 'master' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
-            <GuideImageCard
-              src="/src/assets/images/guide_siswa_guru_kelas_1796403391553.jpg"
-              alt="Pengelolaan Tabel Data Siswa Guru dan Kelas dengan Sortir Import Excel dan Bulk Edit"
-              caption="Modul Data Siswa, Data Guru, dan Data Kelas lengkap dengan Template & Import Excel, NISN berawalan 0, Sortir Kolom, serta Bulk Edit & Hapus Masal."
+            <GuideScreenshotCard
+              variant="master_siswa"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Modul Data Siswa, Guru & Kelas: Template & Import Excel (preservasi NISN berawalan 0), registrasi Fingerprint_ID, Bulk Edit, serta Generate Akun Massal."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -661,6 +648,16 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 dilewati tanpa duplikasi).
               </p>
             </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
+              <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                C. Registrasi Biometrik Fingerprint Siswa
+              </p>
+              <p>
+                Tekan tombol <strong>Sidik Jari</strong> pada baris siswa untuk mendaftarkan atau mereset{' '}
+                <code>Fingerprint_ID</code> &amp; <code>Fingerprint_Template_JSON</code> menggunakan sensor WebAuthn
+                perangkat, scanner fingerprint USB, atau Mode Sensor Sekolah.
+              </p>
+            </div>
           </div>
         </div>
       )}
@@ -669,41 +666,45 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'absen' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
-            <GuideImageCard
-              src="/src/assets/images/guide_three_step_absen_1796306411806.jpg"
-              alt="Alur Presensi Area Sekolah Lokasi GPS, Barcode Siswa, dan Scan Petugas"
-              caption="Alur Presensi Area Sekolah — Siswa cek lokasi di area sekolah, tunjukkan Barcode, dan di-scan oleh Petugas (WKS, Walas, atau Guru)."
+            <GuideScreenshotCard
+              variant="fingerprint_absen"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Panel hardware Fingerprint Attendance pada Dashboard Siswa (sensor sidik jari berdenyut, GPS 100m, alasan keterlambatan) & kartu Barcode untuk Scan Petugas."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Prosedur Presensi Area Sekolah (GPS Lokasi + Tunjukkan Barcode + Scan Petugas)
+              Prosedur Fingerprint Attendance &amp; Scan Barcode Area Sekolah
             </h3>
             <ol className="list-decimal pl-5 space-y-2.5 text-xs">
               <li>
-                <strong>Langkah 1 — Cek Lokasi di Area Sekolah (GPS Geofencing):</strong> Setibanya siswa di area sekolah, tekan{' '}
-                <em>Cek Lokasi di Area Sekolah</em>. Sistem menghitung jarak GPS secara real-time dan menolak lokasi
-                palsu (Fake GPS).
+                <strong>Fingerprint Attendance (Dashboard Siswa):</strong> Panel sensor sidik jari menampilkan jam digital,
+                pilihan mode <em>Absen Masuk</em> / <em>Absen Pulang</em>, dan indikator jarak GPS sekolah (radius{' '}
+                100m). Sentuh pad sensor sidik jari — animasi denyut (<em>pulse</em>) berjalan selama verifikasi dan layar
+                memberikan umpan balik <strong>Sukses (Hijau)</strong> atau <strong>Gagal (Merah)</strong>.
               </li>
               <li>
-                <strong>Langkah 2 — Tunjukkan Barcode ke Petugas:</strong> Setelah lokasi valid, layar siswa otomatis
-                menampilkan Barcode/QR <code>STAR:NISN</code>. Tunjukkan layar ke petugas sekolah yang berjaga (<strong>WKS, Walas, atau Guru</strong>).
+                <strong>Registrasi Jari Mandiri / Admin:</strong> Jika sidik jari belum terdaftar, pilih jari (mis.{' '}
+                <em>Jempol Kanan</em>) lalu tekan tombol pendaftaran di panel Fingerprint Attendance atau melalui menu Data
+                Siswa Admin.
               </li>
               <li>
-                <strong>Langkah 3 — Di-scan oleh Petugas Sekolah:</strong> Petugas membuka menu{' '}
-                <strong>Scan Barcode Sekolah</strong> dan memindai barcode siswa. Presensi langsung tercatat, status Hadir/Terlambat
-                otomatis tervalidasi, dan notifikasi WhatsApp terkirim ke orang tua. (Tersedia opsi darurat{' '}
-                <em>Scan Wajah Mandiri</em> apabila petugas sedang sibuk.)
+                <strong>Alasan Keterlambatan &amp; Barcode Pendamping:</strong> Bila masuk melewati batas jam tepat waktu,
+                kolom <strong>Alasan Keterlambatan</strong> muncul untuk diisi. Siswa juga tetap memiliki kartu{' '}
+                <strong>Barcode Presensi</strong> dinamis untuk dipindai petugas di menu{' '}
+                <strong>Scan Barcode &amp; Fingerprint</strong> (kamera QR, sensor sidik jari perangkat, atau USB reader).
               </li>
               <li>
-                <strong>Absen Pulang &amp; Mode Offline:</strong> Tab <em>Absen Pulang</em> aktif setelah jam pulang minimal
-                dan dapat di-scan petugas sekolah dalam mode Pulang. Saat koneksi terputus, data dapat disinkronkan saat online kembali.
+                <strong>Absen Pulang &amp; Status Pending Sync:</strong> Tab <em>Absen Pulang</em> aktif setelah jam pulang
+                minimal. Jika perangkat offline saat melakukan scan fingerprint, data disimpan sementara dengan indikator{' '}
+                <strong>Pending Sync</strong> di header lalu otomatis tersinkron ke Google Sheets saat kembali{' '}
+                <strong>Online</strong>.
               </li>
               {role === 'Admin' && (
                 <li>
-                  <strong>Edit Kehadiran (Admin, Kepsek, WKS, Walas):</strong> Koreksi status atau jam masuk/pulang siswa
-                  dapat dilakukan langsung melalui tombol <strong>Edit</strong> pada tabel Log Presensi Harian di menu
-                  Laporan.
+                  <strong>Edit Kehadiran (Admin, Kepsek, WKS, Walas):</strong> Koreksi status, jam masuk/pulang, atau
+                  alasan keterlambatan siswa dapat dilakukan melalui tombol <strong>Edit</strong> di menu Laporan.
                 </li>
               )}
             </ol>
@@ -715,10 +716,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'laporan' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6 space-y-4">
-            <GuideImageCard
-              src="/src/assets/images/guide_laporan_barcode_1796395717091.jpg"
-              alt="Halaman Laporan Terpadu dengan Filter Edit Kehadiran Export PDF dan 3 TTD Barcode"
-              caption="Halaman Laporan STAR lengkap dengan filter Bulan/Kelas/Status, tombol Edit Kehadiran, serta 3 QR Barcode pengesahan."
+            <GuideScreenshotCard
+              variant="laporan_ttd"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Halaman Laporan STAR lengkap dengan filter Bulan/Kelas/Status, metode Fingerprint/Barcode, Alasan Keterlambatan, tombol Edit, serta 3 QR Barcode pengesahan."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -751,15 +753,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {role === 'Admin' && chapter === 'roles' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-5 space-y-4">
-            <GuideImageCard
-              src="/src/assets/images/guide_dashboard_export_1796306412409.jpg"
-              alt="Dashboard Eksekutif Grafik Mingguan"
-              caption="Dashboard interaktif dengan banner sekolah, grafik mingguan, dan daftar siswa yang dapat diurutkan."
+            <GuideScreenshotCard
+              variant="dashboard_eksekutif"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Dashboard Eksekutif dengan KPI kehadiran, grafik per tingkat (X, XI, XII), dan daftar Siswa Bermasalah."
             />
-            <GuideImageCard
-              src="/src/assets/images/guide_backup_users_1796395716341.jpg"
-              alt="Menu Backup Restore dan Manajemen User Hak Akses 7 Role"
-              caption="Submenu Backup & Restore 10-Sheet (.json/.xlsx) serta Manajemen User berfilter Role & Status Password."
+            <GuideScreenshotCard
+              variant="backup_users"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Submenu Backup & Restore 13-Sheet (.json/.xlsx), Muat Data Percobaan, Reset Data ke 0, serta Manajemen User 7 Role."
             />
           </div>
           <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4">
@@ -770,7 +774,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               {[
                 {
                   role: '1. Admin / Operator TU',
-                  desc: 'Kelola Siswa (NISN berawalan 0), Guru & Kelas (sortir, bulk edit, hapus masal), Edit Kehadiran, Sekolah/Peta Cari Lokasi, Spreadsheet 10-Sheet, Backup/Restore, User & Role (filter).',
+                  desc: 'Kelola Siswa (NISN berawalan 0), Guru & Kelas (sortir, bulk edit, hapus masal), Edit Kehadiran, Sekolah/Peta Cari Lokasi, Spreadsheet 13-Sheet, Log Aktivitas, Backup/Restore, User & Role.',
                 },
                 {
                   role: '2. Kepala Sekolah (Kepsek)',
@@ -778,23 +782,23 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 },
                 {
                   role: '3. WKS Kesiswaan',
-                  desc: 'Monitoring terlambat & siswa bermasalah (filter), Edit Kehadiran, teguran WA, data pelanggaran & surat panggilan PDF, approve izin > 3 hari.',
+                  desc: 'Scan Barcode & Fingerprint gerbang, monitoring terlambat + alasan keterlambatan, siswa bermasalah, Edit Kehadiran, teguran WA, pelanggaran PDF & approve izin > 3 hari.',
                 },
                 {
                   role: '4. Wali Kelas (Walas)',
-                  desc: 'Absensi kelas dengan filter per hari, absen manual & Edit Kehadiran kelas, approve izin kelas (filter), rekap WA & Laporan.',
+                  desc: 'Scan Barcode & Fingerprint gerbang, absensi kelas (filter per hari), absen manual & Edit Kehadiran kelas, approve izin kelas, rekap WA & Laporan.',
                 },
                 {
                   role: '5. Guru Mata Pelajaran',
-                  desc: 'Mode cepat Scan QR mapel, daftar siswa kelas, Tabel Kehadiran Mapel dengan filter lengkap & menu Laporan.',
+                  desc: 'Scan Barcode & Fingerprint gerbang, mode cepat Scan QR mapel, daftar siswa kelas, Tabel Kehadiran Mapel dengan filter lengkap & menu Laporan.',
                 },
                 {
                   role: '6. Siswa',
-                  desc: 'Absen 3 langkah GPS + QR (atau Scan Wajah pengganti barcode), riwayat kehadiran (filter), ajukan izin/sakit (satuan Hari) & Kartu QR.',
+                  desc: 'Panel Fingerprint Attendance (sensor sidik jari + pulse feedback), QR Code dinamis, notifikasi validasi harian, grafik kehadiran bulanan, input alasan keterlambatan & ajukan izin.',
                 },
                 {
                   role: '7. Orang Tua / Wali',
-                  desc: 'Pantau kehadiran ananda real-time, filter riwayat kehadiran anak, cek log WhatsApp Fonnte & unduh Laporan PDF.',
+                  desc: 'Pantau status validasi ananda real-time, grafik kehadiran bulanan, filter riwayat (termasuk metode Fingerprint & alasan terlambat), cek log WhatsApp Fonnte & unduh Laporan PDF.',
                 },
               ].map((r) => (
                 <div
@@ -813,7 +817,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </p>
               <p className="text-slate-700 dark:text-slate-300">
                 Menu <strong>Pengaturan &rarr; Backup &amp; Restore</strong> menyediakan ekspor/impor <code>.json</code>{' '}
-                maupun <code>.xlsx</code> (10 sheet lengkap termasuk <code>Users_Siswa</code> &amp; <code>Users_Guru</code>),
+                maupun <code>.xlsx</code> (13 sheet lengkap termasuk sheet khusus <code>Users_Ortu</code>, <code>Log_WA</code> &amp; <code>Log_Aktivitas</code>),
                 tombol <strong>Muat Data Percobaan</strong> yang mengisi contoh data sekolah (Siswa, Guru, Kelas, Presensi,
                 Izin, Pelanggaran, Log WA) <strong>tanpa membuat akun pengguna</strong> (akun dibuat via tombol{' '}
                 <em>Generate Massal</em>), serta tombol <strong>Reset Seluruh Data ke 0 / Default</strong> yang menghapus
@@ -828,15 +832,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="lg:col-span-5 space-y-4">
-              <GuideImageCard
-                src="/src/assets/images/guide_pengaturan_reset_sample_1796404877912.jpg"
-                alt="Pengaturan Identitas Sekolah Peta Cari Lokasi Radius 100m dan Tombol Simpan Bawah"
+              <GuideScreenshotCard
+                variant="pengaturan_peta"
+                role={role}
+                roleLabel={roleLabel}
                 caption="Pengaturan Sekolah, Logo & TTD: default SMA Tarakanita Citra Raya (Radius 100m, 06:55/14:35), cari alamat di peta, dan tombol Simpan di paling bawah."
               />
-              <GuideImageCard
-                src="/src/assets/images/guide_sheets_sync_1796306412306.jpg"
-                alt="Pengaturan Database & Auto-Sync Google Spreadsheet dan Script v1.2.2"
-                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 10-Sheet, dan Script Code.gs v1.2.2."
+              <GuideScreenshotCard
+                variant="database_sync"
+                role={role}
+                roleLabel={roleLabel}
+                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet, Log Aktivitas, dan Code.gs v1.2.5."
               />
             </div>
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -845,19 +851,19 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </h3>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.2)
+                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.5)
                 </p>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>
                     Di menu <strong>Pengaturan &rarr; Database &amp; Fonnte</strong>, tab{' '}
                     <strong>Database &amp; Auto-Sync</strong> kini menyatukan banner <em>Buka Google Spreadsheet</em>,
                     interval Auto-Sync, tombol <strong>Kirim Data</strong> / <strong>Tarik Data</strong>,
-                    dan daftar struktur 10-Sheet.
+                    dan daftar struktur 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>).
                   </li>
                   <li>
-                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.2)</strong> juga berada langsung di tab{' '}
+                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.5)</strong> juga berada langsung di tab{' '}
                     <strong>Database &amp; Auto-Sync</strong> dengan format kolom Teks Polos (<code>@</code>) agar angka{' '}
-                    <code>0</code> di depan NISN selalu terjaga, sinkronisasi reset non-Admin, serta generate akun tanpa duplikasi.
+                    <code>0</code> di depan NISN serta <code>Fingerprint_ID</code> selalu terjaga, sinkronisasi <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>.
                   </li>
                 </ol>
               </div>
@@ -883,7 +889,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <div className="px-5 py-3.5 flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Struktur Kolom 10-Sheet Google Spreadsheet (Code.gs v1.2.2)
+                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.5)
               </h4>
             </div>
             {SHEET_HEADERS.map((s) => (
@@ -911,11 +917,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.2</code>) — Siap Copy-Paste
+                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.5</code>) — Siap Copy-Paste
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mendukung 10-Sheet, format Teks Polos (<code>@</code>) agar angka <code>0</code> di depan NISN terjaga,
-                riwayat versi perubahan, sinkronisasi reset bersih non-Admin, kirim/tarik data massal, dan cek Alpa jam 08:00.
+                Mendukung 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>), format Teks Polos (<code>@</code>) agar angka <code>0</code> di depan NISN terjaga,
+                sinkronisasi reset bersih non-Admin, kirim/tarik data massal, dan cek Alpa jam 08:00.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -948,7 +954,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               Simpan.
             </li>
             <li>
-              Jalankan fungsi <code>setupSheets</code> untuk membuat seluruh 10 sheet otomatis, lalu{' '}
+              Jalankan fungsi <code>setupSheets</code> untuk membuat seluruh 13 sheet otomatis, lalu{' '}
               <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: <em>Me</em>, Who has access:{' '}
               <em>Anyone</em>) dan kelola sinkronisasinya di tab <strong>Database &amp; Auto-Sync</strong>.
             </li>
@@ -971,10 +977,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="lg:col-span-5">
-              <GuideImageCard
-                src="/src/assets/images/guide_mobile_responsive_1796403392805.jpg"
-                alt="Tampilan Responsif Handphone dan Ekspor Buku Panduan PDF"
-                caption="Tampilan responsif STAR di layar Handphone/Tablet (drawer lipat, tabel geser rapi) serta tombol Download Buku Panduan PDF."
+              <GuideScreenshotCard
+                variant="mobile_pwa"
+                role={role}
+                roleLabel={roleLabel}
+                caption="Tampilan responsif STAR di Handphone/Tablet (drawer lipat, indikator Online di header, Fingerprint Attendance, dan tombol Download Panduan PDF)."
               />
             </div>
             <div className="lg:col-span-7 space-y-4">
@@ -1049,10 +1056,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'kepsek_monitor' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
-            <GuideImageCard
-              src="/src/assets/images/guide_dashboard_export_1796306412409.jpg"
-              alt="Dashboard Kepala Sekolah Grafik Mingguan dan Siswa Bermasalah"
-              caption="Dashboard Eksekutif Kepala Sekolah menampilkan tren mingguan, rekap per tingkat (X, XI, XII), dan daftar Siswa Bermasalah dengan filter lengkap."
+            <GuideScreenshotCard
+              variant="dashboard_eksekutif"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Dashboard Eksekutif Kepala Sekolah menampilkan tren mingguan, rekap per tingkat (X, XI, XII), dan daftar Siswa Bermasalah lengkap dengan alasan keterlambatan."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -1061,16 +1069,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             </h3>
             <ul className="list-disc pl-5 space-y-2">
               <li>
-                <strong>Tren Kehadiran Mingguan &amp; Per Tingkat:</strong> Pantau grafik batang kehadiran harian serta bar
-                persentase hadir setiap tingkat (Tingkat X, XI, dan XII tanpa jurusan).
+                <strong>Tren Kehadiran Mingguan &amp; Per Tingkat:</strong> Pantau grafik batang kehadiran harian (hasil
+                Fingerprint Attendance maupun Scan Barcode Petugas) serta bar persentase hadir setiap tingkat (X, XI, XII).
               </li>
               <li>
-                <strong>Filter Halaman Siswa Bermasalah:</strong> Gunakan kotak pencarian <em>Nama / NISN</em>, dropdown{' '}
-                <strong>Semua Kelas</strong>, dan dropdown <strong>Kategori</strong> (Alpa &ge; 3x atau Terlambat &ge;
-                3x) untuk langsung menemukan siswa yang perlu pembinaan.
+                <strong>Filter Halaman Siswa Bermasalah &amp; Alasan Keterlambatan:</strong> Gunakan kotak pencarian{' '}
+                <em>Nama / NISN</em>, dropdown <strong>Semua Kelas</strong>, dan dropdown <strong>Kategori</strong>{' '}
+                (Alpa &ge; 3x atau Terlambat &ge; 3x) serta tinjau alasan keterlambatan yang tercatat.
               </li>
               <li>
-                Tekan tombol <strong>Reset</strong> untuk mengembalikan seluruh filter ke tampilan penuh.
+                <strong>Indikator Sync Header:</strong> Pastikan indikator Google Sheets di header berstatus{' '}
+                <strong>Online</strong> (atau klik tombol Tarik Data untuk sinkronisasi manual terbaru).
               </li>
             </ul>
           </div>
@@ -1103,29 +1112,33 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'wks_monitor' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
-            <GuideImageCard
-              src="/src/assets/images/guide_dashboard_export_1796306412409.jpg"
-              alt="Monitoring Terlambat dan Siswa Bermasalah WKS"
-              caption="Panel Monitoring Terlambat & Siswa Bermasalah WKS Kesiswaan dilengkapi filter Pencarian, Kelas, Tanggal, Kategori, serta Edit Kehadiran."
+            <GuideScreenshotCard
+              variant="dashboard_eksekutif"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Panel Monitoring Terlambat & Siswa Bermasalah WKS Kesiswaan dilengkapi filter Pencarian, Kelas, Tanggal, Alasan Keterlambatan, serta Edit Kehadiran."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Monitoring Terlambat, Siswa Bermasalah (Filter) &amp; Edit Kehadiran
+              Scan Gerbang (Barcode &amp; Fingerprint), Monitoring Terlambat &amp; Edit
             </h3>
             <ul className="list-disc pl-5 space-y-2">
               <li>
-                <strong>Filter Daftar Siswa Terlambat:</strong> Saring data keterlambatan berdasarkan{' '}
-                <em>Cari Nama/NISN</em>, <em>Kelas</em>, dan <em>Tanggal</em>. Klik <strong>Kirim Teguran WA</strong>{' '}
-                untuk mengirim pesan Fonnte ke orang tua.
+                <strong>Scan Barcode &amp; Fingerprint Petugas:</strong> Buka menu <strong>Scan Barcode &amp; Fingerprint</strong>{' '}
+                untuk memindai barcode HP siswa atau memverifikasi sidik jari siswa (melalui sensor WebAuthn perangkat,
+                scanner USB fingerprint, atau daftar siswa terdaftar). Tersedia kolom pengisian{' '}
+                <strong>Alasan Keterlambatan</strong> sebelum/sesudah scan.
               </li>
               <li>
-                <strong>Edit Kehadiran Siswa:</strong> Klik tombol <strong>Edit</strong> pada baris daftar presensi (atau di
-                menu Laporan &rarr; Log Harian) untuk memperbarui Status, Jam Masuk, atau Jam Pulang siswa.
+                <strong>Filter Daftar Siswa Terlambat &amp; Teguran WA:</strong> Saring data keterlambatan berdasarkan{' '}
+                <em>Cari Nama/NISN</em>, <em>Kelas</em>, dan <em>Tanggal</em>, tinjau alasan keterlambatan siswa, lalu klik{' '}
+                <strong>Kirim Teguran WA</strong> ke orang tua.
               </li>
               <li>
-                <strong>Filter Siswa Bermasalah:</strong> Saring daftar siswa dengan Alpa &ge; 2x atau Terlambat &ge; 3x
-                berdasarkan Nama/NISN, Kelas, dan Kategori.
+                <strong>Edit Kehadiran &amp; Siswa Bermasalah:</strong> Klik tombol <strong>Edit</strong> pada baris
+                presensi untuk mengoreksi Status atau Jam Masuk/Pulang, dan pantau indikator <strong>Online / Pending Sync</strong>{' '}
+                di header atas.
               </li>
             </ul>
           </div>
@@ -1175,30 +1188,32 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'walas_absensi' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
-            <GuideImageCard
-              src="/src/assets/images/guide_laporan_barcode_1796395717091.jpg"
-              alt="Absensi Kelas Wali Kelas Filter Per Hari dan Edit Kehadiran"
-              caption="Halaman Absensi Kelas Saya untuk Wali Kelas: tersedia Filter Per Hari, Absen Manual oleh Wali Kelas, dan Edit Kehadiran."
+            <GuideScreenshotCard
+              variant="walas_kelas"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Halaman Absensi Kelas Saya untuk Wali Kelas: Filter Per Hari, Absen Manual, Edit Kehadiran + Alasan Terlambat, serta Kirim Rekap WA Kelas."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Absensi Kelas Saya (Filter Per Hari), Absen Manual &amp; Edit Kehadiran
+              Scan Fingerprint/Barcode, Absensi Kelas Saya &amp; Edit Kehadiran
             </h3>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
-                <strong>Filter Per Hari:</strong> Pilih tanggal tertentu di kotak <em>Filter Per Hari</em> untuk melihat
-                siapa saja yang hadir/terlambat/izin pada hari tersebut, atau centang <strong>Semua Tanggal</strong> untuk
-                melihat seluruh riwayat kelas. Tersedia juga filter <em>Status</em> dan pencarian <em>Nama/NISN</em>.
+                <strong>Scan Barcode &amp; Fingerprint Area Sekolah:</strong> Wali Kelas dapat membuka menu{' '}
+                <strong>Scan Barcode &amp; Fingerprint</strong> untuk membantu pemindaian sidik jari atau barcode siswa di
+                gerbang/kelas, termasuk mencatat alasan keterlambatan bila ada.
               </li>
               <li>
-                <strong>Absen Manual oleh Wali Kelas:</strong> Jika siswa lupa membawa kartu QR atau ponsel bermasalah,
-                gunakan kartu <em>Absen Manual Siswa oleh Wali Kelas</em> untuk langsung mencatat kehadirannya.
+                <strong>Filter Per Hari &amp; Absen Manual:</strong> Di menu <strong>Absensi Kelas Saya</strong>, pilih
+                tanggal (atau centang <em>Semua Tanggal</em>), filter <em>Status</em>, dan gunakan formulir{' '}
+                <em>Absen Manual</em> jika perangkat/sidik jari siswa terkendala.
               </li>
               <li>
-                <strong>Edit Kehadiran Kelas:</strong> Klik tombol <strong>Edit</strong> di tabel Absensi Kelas (atau menu
-                Laporan &rarr; Log Harian) untuk memperbarui Status, Jam Masuk, maupun Jam Pulang siswa di kelas perwalian
-                Anda.
+                <strong>Edit Kehadiran &amp; Sync Header:</strong> Klik <strong>Edit</strong> di tabel kelas untuk
+                memperbarui Status, Jam Masuk/Pulang, atau Alasan Keterlambatan, lalu pastikan indikator{' '}
+                <strong>Online</strong> di header atas aktif agar data tersinkron ke Google Sheets.
               </li>
             </ol>
           </div>
@@ -1247,27 +1262,32 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'guru_scan' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
-            <GuideImageCard
-              src="/src/assets/images/guide_three_step_absen_1796306411806.jpg"
-              alt="Mode Cepat Scan QR dan Absen Siswa Per Mata Pelajaran"
-              caption="Mode Cepat Scan QR untuk Guru Mata Pelajaran beserta pemilihan status cepat dan daftar siswa kelas."
+            <GuideScreenshotCard
+              variant="guru_mapel_scan"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Mode Cepat Scan QR & Daftar Siswa Kelas untuk Guru Mata Pelajaran beserta tombol status cepat H/T/I/S."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Mode Cepat Scan QR &amp; Daftar Siswa Mata Pelajaran
+              Scan Fingerprint/QR Gerbang &amp; Mode Cepat Scan Mapel
             </h3>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
-                Pilih <strong>Kelas Target</strong> dan ketik nama <strong>Mata Pelajaran</strong> yang sedang Anda ajar.
+                <strong>Scan Barcode &amp; Fingerprint Area Sekolah:</strong> Saat bertugas piket gerbang, buka menu{' '}
+                <strong>Scan Barcode &amp; Fingerprint</strong> untuk memindai sidik jari siswa (sensor perangkat/USB)
+                atau barcode siswa.
               </li>
               <li>
-                Tentukan <strong>Status Cepat</strong> bawaan (Hadir, Terlambat, Izin, atau Sakit) sebelum memindai kartu
-                QR siswa.
+                <strong>Absensi Per Mata Pelajaran:</strong> Di menu <strong>Absensi Per Mapel</strong>, pilih{' '}
+                <strong>Kelas Target</strong> dan ketik nama <strong>Mata Pelajaran</strong> yang Anda ajar, lalu tentukan{' '}
+                <strong>Status Cepat</strong> (Hadir, Terlambat, Izin, atau Sakit).
               </li>
               <li>
-                Pindai QR Kartu Siswa lewat kamera, ketik NISN, atau tekan langsung tombol <strong>H / T / I / S</strong>{' '}
-                di sebelah nama siswa pada panel <em>Daftar Siswa Kelas</em>.
+                <strong>Scan QR / Daftar Siswa Kelas:</strong> Pindai QR Kartu Siswa lewat kamera, ketik NISN, atau tekan
+                langsung tombol <strong>H / T / I / S</strong> pada panel <em>Daftar Siswa Kelas</em>. Status sinkronisasi
+                Google Sheets (<strong>Online / Pending Sync</strong>) terpantau di header atas.
               </li>
             </ol>
           </div>
@@ -1299,25 +1319,39 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
       {/* ==================== SISWA CHAPTERS ==================== */}
       {chapter === 'siswa_riwayat' && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            Riwayat Kehadiran (Filter Pencarian) &amp; Kartu QR Saya
-          </h3>
-          <ol className="list-decimal pl-5 space-y-2">
-            <li>
-              Buka menu <strong>Riwayat Kehadiran</strong>. Gunakan kotak <strong>Cari Tanggal / Status / Metode</strong>,
-              dropdown <strong>Semua Status</strong>, dan pemilih <strong>Tanggal</strong> di atas tabel untuk menemukan
-              catatan presensi Anda dengan cepat.
-            </li>
-            <li>
-              Tabel menampilkan kolom Tanggal, Jam Masuk, Jam Pulang, Status, Jarak (meter), serta <strong>Metode</strong>{' '}
-              (mis. <code>GPS+QR+Wajah</code> atau <code>GPS+Wajah (Tanpa Barcode)</code>).
-            </li>
-            <li>
-              Buka menu <strong>Kartu QR Saya</strong> untuk menampilkan QR Code <code>STAR:NISN</code> atau menyimpannya ke
-              galeri ponsel.
-            </li>
-          </ol>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-6">
+            <GuideScreenshotCard
+              variant="siswa_dashboard_chart"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Banner validasi kehadiran harian instan dan grafik persentase kehadiran bulanan di Dashboard Siswa."
+            />
+          </div>
+          <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Notifikasi Validasi Harian, Grafik Bulanan &amp; Riwayat Kehadiran
+            </h3>
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>
+                <strong>Status Validasi &amp; Grafik Kedisiplinan di Dashboard:</strong> Bagian atas Dashboard langsung
+                menampilkan notifikasi apakah absensi hari ini sudah tervalidasi atau memerlukan pengecekan, lengkap dengan
+                grafik persentase kehadiran bulanan serta panel <strong>Fingerprint Attendance</strong>.
+              </li>
+              <li>
+                <strong>Filter Riwayat Kehadiran:</strong> Di menu <strong>Riwayat Absen</strong>, gunakan kotak{' '}
+                <strong>Cari Tanggal / Metode / Mapel</strong>, dropdown <strong>Semua Status</strong>, dan{' '}
+                <strong>Tanggal</strong> untuk melihat jam masuk/pulang, alasan keterlambatan, dan metode (
+                <code>GPS+Fingerprint (Mandiri)</code>, <code>Scan Fingerprint Petugas</code>, atau{' '}
+                <code>Scan Barcode Petugas</code>).
+              </li>
+              <li>
+                <strong>Status Sync Header:</strong> Pastikan indikator Google Sheets di header atas menunjukkan{' '}
+                <strong>Online</strong>. Jika muncul <strong>Pending Sync</strong> karena absen saat offline, data
+                fingerprint akan tersinkron otomatis begitu koneksi kembali.
+              </li>
+            </ol>
+          </div>
         </div>
       )}
 
@@ -1346,21 +1380,36 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
       {/* ==================== ORTU CHAPTERS ==================== */}
       {chapter === 'ortu_riwayat' && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            Filter Riwayat Kehadiran Ananda &amp; Log Notifikasi WhatsApp
-          </h3>
-          <ol className="list-decimal pl-5 space-y-2">
-            <li>
-              Di menu <strong>Riwayat Kehadiran Anak</strong>, Anda dapat menyaring catatan masuk &amp; pulang ananda
-              menggunakan kotak <strong>Cari Tanggal / Status / Metode</strong>, filter <strong>Status</strong>, dan
-              filter <strong>Tanggal</strong>.
-            </li>
-            <li>
-              Buka menu <strong>Notifikasi WA Sekolah</strong> untuk meninjau riwayat pemberitahuan WhatsApp otomatis yang
-              dikirim sekolah (jam tiba, keterlambatan, izin/alpa, maupun rekap bulanan).
-            </li>
-          </ol>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="lg:col-span-6">
+            <GuideScreenshotCard
+              variant="siswa_dashboard_chart"
+              role={role}
+              roleLabel={roleLabel}
+              caption="Dashboard Orang Tua menampilkan status validasi kehadiran harian ananda dan grafik persentase kehadiran bulanan secara real-time."
+            />
+          </div>
+          <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Status Validasi, Filter Riwayat (Fingerprint &amp; Alasan) &amp; Log WA
+            </h3>
+            <ol className="list-decimal pl-5 space-y-2">
+              <li>
+                <strong>Dashboard Pemantauan Real-Time:</strong> Halaman utama Orang Tua menampilkan banner status validasi
+                harian ananda, grafik persentase kehadiran bulanan, serta indikator Google Sheets (<strong>Online</strong>{' '}
+                / <strong>Pending Sync</strong>) di header atas.
+              </li>
+              <li>
+                <strong>Filter Riwayat Kehadiran Anak:</strong> Di menu <strong>Riwayat Absen</strong>, saring catatan
+                masuk &amp; pulang menggunakan kotak Pencarian, Status, dan Tanggal untuk melihat metode kehadiran (termasuk{' '}
+                <strong>Fingerprint</strong> &amp; <strong>Barcode</strong>) serta alasan keterlambatan bila ananda terlambat.
+              </li>
+              <li>
+                <strong>Notifikasi WA Sekolah:</strong> Tinjau riwayat pesan WhatsApp otomatis (jam tiba, keterlambatan,
+                izin/alpa, maupun rekap bulanan) yang dikirim sekolah via Fonnte.
+              </li>
+            </ol>
+          </div>
         </div>
       )}
 

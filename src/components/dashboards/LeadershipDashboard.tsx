@@ -27,6 +27,7 @@ import type {
   SheetSiswa,
   WeeklyChartDay,
 } from '../../types/star';
+import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
@@ -122,6 +123,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
     Jam_Masuk: string;
     Jam_Pulang: string;
     Metode: string;
+    Alasan_Terlambat?: string;
   } | null>(null);
   const [editPresensiBusy, setEditPresensiBusy] = useState(false);
 
@@ -229,6 +231,10 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
             Jam_Masuk: editPresensiTarget.Jam_Masuk,
             Jam_Pulang: editPresensiTarget.Jam_Pulang,
             Metode: editPresensiTarget.Metode,
+            Alasan_Terlambat:
+              editPresensiTarget.Status === 'Terlambat'
+                ? editPresensiTarget.Alasan_Terlambat || ''
+                : '',
           }),
         }
       );
@@ -365,12 +371,44 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
       {(activeTab === 'dashboard' || activeTab === 'laporan-kehadiran') && (
         <div className="space-y-6">
           {activeTab === 'dashboard' && (
-            <SchoolBanner
-              settings={setting}
-              userRole={roleMode}
-              userName={user?.Nama_Lengkap || roleMode}
-              quickStatText={`${summary?.hadirHariIni ?? 0} / ${summary?.totalSiswa ?? 0} Siswa Hadir`}
-            />
+            <>
+              <SchoolBanner
+                settings={setting}
+                userRole={roleMode}
+                userName={user?.Nama_Lengkap || roleMode}
+                quickStatText={`${summary?.hadirHariIni ?? 0} / ${summary?.totalSiswa ?? 0} Siswa Hadir`}
+              />
+
+              <AttendanceValidationNotice
+                mode="overview"
+                scopeLabel="Seluruh Sekolah"
+                totalSiswa={summary?.totalSiswa ?? siswaList.length}
+                hadirCount={summary?.hadirHariIni ?? 0}
+                terlambatCount={summary?.terlambatHariIni ?? 0}
+                izinSakitCount={summary?.izinSakitHariIni ?? 0}
+                alpaCount={summary?.alpaHariIni ?? 0}
+                pendingIzinCount={
+                  izinList.filter((i) => i.Tipe_Pemohon !== 'Guru' && i.Status_Approve === 'Pending').length
+                }
+                outsideRadiusCount={
+                  setting?.Radius_Meter
+                    ? presensiList.filter(
+                        (p) =>
+                          p.Tanggal === todayISO &&
+                          !p.Mata_Pelajaran &&
+                          p.Status === 'Hadir' &&
+                          Number.isFinite(p.Jarak_Meter) &&
+                          p.Jarak_Meter > setting.Radius_Meter
+                      ).length
+                    : 0
+                }
+                reviewTab={roleMode === 'Kepsek' ? 'laporan-keterlambatan' : 'monitoring-terlambat'}
+                reviewLabel={roleMode === 'Kepsek' ? 'Cek Siswa Bermasalah' : 'Monitoring Terlambat'}
+                scanTab={roleMode === 'WKS' ? 'scan-gerbang' : undefined}
+                onRefresh={loadData}
+                onNavigate={onNavigate}
+              />
+            </>
           )}
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -672,6 +710,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                     <th className="px-4 py-2.5 font-semibold">Kelas</th>
                     <th className="px-4 py-2.5 font-semibold">Jam Masuk</th>
                     <th className="px-4 py-2.5 font-semibold">Jarak</th>
+                    <th className="px-4 py-2.5 font-semibold">Alasan Keterlambatan</th>
                     <th className="px-4 py-2.5 font-semibold text-right">Aksi</th>
                   </tr>
                 </thead>
@@ -685,6 +724,13 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                         {p.Jam_Masuk}
                       </td>
                       <td className="px-4 py-2.5 font-mono tabular-nums">{p.Jarak_Meter}m</td>
+                      <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">
+                        {p.Alasan_Terlambat ? (
+                          <span>{p.Alasan_Terlambat}</span>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-500 italic">Belum diisi</span>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5 text-right">
                         <button
                           type="button"
@@ -698,6 +744,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                               Jam_Masuk: p.Jam_Masuk || '-',
                               Jam_Pulang: p.Jam_Pulang || '',
                               Metode: p.Metode || '',
+                              Alasan_Terlambat: p.Alasan_Terlambat || '',
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
@@ -710,7 +757,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                   ))}
                   {filteredTerlambatRows.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="px-4 py-6 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={7} className="px-4 py-6 text-center text-slate-500 dark:text-slate-400">
                         Tidak ada siswa terlambat yang cocok dengan filter.
                       </td>
                     </tr>
@@ -1195,6 +1242,24 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                   className={`w-full ${inputCls}`}
                 />
               </div>
+              {editPresensiTarget.Status === 'Terlambat' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Alasan Keterlambatan
+                  </label>
+                  <input
+                    value={editPresensiTarget.Alasan_Terlambat || ''}
+                    onChange={(e) =>
+                      setEditPresensiTarget({
+                        ...editPresensiTarget,
+                        Alasan_Terlambat: e.target.value,
+                      })
+                    }
+                    placeholder="Contoh: Macet, hujan, kendala transportasi..."
+                    className={`w-full ${inputCls}`}
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

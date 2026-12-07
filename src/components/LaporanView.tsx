@@ -54,6 +54,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     Jam_Masuk: string;
     Jam_Pulang: string;
     Metode: string;
+    Alasan_Terlambat?: string;
   } | null>(null);
   const [editBusy, setEditBusy] = useState(false);
 
@@ -248,6 +249,8 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
             Jam_Masuk: editTarget.Jam_Masuk,
             Jam_Pulang: editTarget.Jam_Pulang,
             Metode: editTarget.Metode,
+            Alasan_Terlambat:
+              editTarget.Status === 'Terlambat' ? editTarget.Alasan_Terlambat || '' : '',
           }),
         }
       );
@@ -688,7 +691,14 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                       <td className="py-2.5 pr-3">{p.Kelas}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.Jam_Masuk}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.Jam_Pulang || '-'}</td>
-                      <td className="py-2.5 pr-3 font-semibold">{p.Status}</td>
+                      <td className="py-2.5 pr-3 font-semibold">
+                        <div>{p.Status}</div>
+                        {p.Alasan_Terlambat && (
+                          <div className="mt-0.5 text-[10px] font-normal text-amber-700 dark:text-amber-300">
+                            Alasan: {p.Alasan_Terlambat}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-2.5 pr-3 text-slate-500">
                         <div>{p.Metode}</div>
                         {p.Mata_Pelajaran && (
@@ -716,6 +726,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                                 Jam_Masuk: p.Jam_Masuk || '-',
                                 Jam_Pulang: p.Jam_Pulang || '',
                                 Metode: p.Metode || '',
+                                Alasan_Terlambat: p.Alasan_Terlambat || '',
                               })
                             }
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
@@ -900,6 +911,21 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </div>
+              {editTarget.Status === 'Terlambat' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Alasan Keterlambatan
+                  </label>
+                  <input
+                    value={editTarget.Alasan_Terlambat || ''}
+                    onChange={(e) =>
+                      setEditTarget({ ...editTarget, Alasan_Terlambat: e.target.value })
+                    }
+                    placeholder="Contoh: Macet, hujan, kendala transportasi..."
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-slate-900 dark:text-white"
+                  />
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

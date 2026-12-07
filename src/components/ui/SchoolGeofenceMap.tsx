@@ -90,6 +90,8 @@ export const SchoolGeofenceMap: React.FC<SchoolGeofenceMapProps> = ({
 
   useEffect(() => {
     if (!containerRef.current) return;
+    if (!Number.isFinite(schoolLat) || !Number.isFinite(schoolLng)) return;
+    const safeRadius = Number.isFinite(radiusMeters) && radiusMeters > 0 ? radiusMeters : 50;
 
     if (!mapRef.current) {
       mapRef.current = L.map(containerRef.current, {
@@ -115,7 +117,7 @@ export const SchoolGeofenceMap: React.FC<SchoolGeofenceMapProps> = ({
 
     // School Geofence Circle
     L.circle([schoolLat, schoolLng], {
-      radius: radiusMeters,
+      radius: safeRadius,
       color: '#1E3A8A',
       fillColor: '#1E3A8A',
       fillOpacity: 0.14,
@@ -130,11 +132,11 @@ export const SchoolGeofenceMap: React.FC<SchoolGeofenceMapProps> = ({
       fillOpacity: 1,
       weight: 2,
     })
-      .bindPopup(`Titik Pusat Sekolah (Radius ${radiusMeters}m)`)
+      .bindPopup(`Titik Pusat Sekolah (Radius ${safeRadius}m)`)
       .addTo(map);
 
     // Student Live Marker
-    if (typeof studentLat === 'number' && typeof studentLng === 'number') {
+    if (typeof studentLat === 'number' && Number.isFinite(studentLat) && typeof studentLng === 'number' && Number.isFinite(studentLng)) {
       L.circleMarker([studentLat, studentLng], {
         radius: 8,
         color: '#ffffff',
@@ -168,14 +170,21 @@ export const SchoolGeofenceMap: React.FC<SchoolGeofenceMapProps> = ({
       map.on('click', handleClick);
     }
 
-    setTimeout(() => {
+    const resizeTimer = window.setTimeout(() => {
+      if (mapRef.current !== map || !containerRef.current?.isConnected) return;
+      if (!map.getPane('mapPane')) return;
       map.invalidateSize();
     }, 150);
+
+    return () => {
+      window.clearTimeout(resizeTimer);
+    };
   }, [schoolLat, schoolLng, radiusMeters, studentLat, studentLng, interactiveSelect, onSelectSchoolCoords]);
 
   useEffect(() => {
     return () => {
       if (mapRef.current) {
+        mapRef.current.off();
         mapRef.current.remove();
         mapRef.current = null;
       }

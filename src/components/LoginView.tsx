@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Fingerprint,
   Lock,
   Moon,
   RefreshCw,
@@ -13,11 +14,34 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { isWebAuthnSupported, checkPlatformFingerprintAvailability } from '../lib/fingerprint-biometric';
 
 const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
 
+function base64UrlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
+  const padded = base64url.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const base64 = padded + '='.repeat(padLen);
+  const bin = atob(base64);
+  const buffer = new ArrayBuffer(bin.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function arrayBufferToBase64Url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
 export const LoginView: React.FC = () => {
-  const { authStatus, login, bootstrapAdmin, refreshAuthStatus } = useAuth();
+  const { authStatus, login, bootstrapAdmin, refreshAuthStatus, setTokenAndUserDirect } = useAuth() as any;
   const { theme, toggleTheme } = useTheme();
   const needsBootstrap = Boolean(authStatus?.needsBootstrap);
   const logoSrc = authStatus?.logoUrl?.trim() || DEFAULT_LOGO;
@@ -29,6 +53,7 @@ export const LoginView: React.FC = () => {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [biometricLoading, setBiometricLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -45,6 +70,70 @@ export const LoginView: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleBiometricLogin = async () => {
+    const cleanUser = username.trim();
+    if (!cleanUser) {
+      setError('Masukkan Username terlebih dahulu sebelum login dengan FaceID / TouchID.');
+      return;
+    }
+    setError('');
+    setBiometricLoading(true);
+    try {
+      if (!isWebAuthnSupported()) {
+        throw new Error('Peramban Anda tidak mendukung WebAuthn biometrik.');
+      }
+
+      // 1. Fetch challenge from server
+      const chalRes = await fetch('/api/auth/webauthn/challenge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'STAR-PWA' },
+        body: JSON.stringify({ username: cleanUser }),
+      });
+      const chalData = await chalRes.json();
+      if (!chalRes.ok) throw new Error(chalData.error || 'Gagal membuat challenge biometrik.');
+
+      // 2. Prompt navigator.credentials.get
+      const challengeBytes = base64UrlToUint8Array(chalData.challenge);
+      const assertion = (await navigator.credentials.get({
+        publicKey: {
+          challenge: challengeBytes,
+          userVerification: 'required',
+          timeout: 45000,
+        },
+      })) as PublicKeyCredential | null;
+
+      if (!assertion || !assertion.rawId) {
+        throw new Error('Autentikasi FaceID/TouchID dibatalkan.');
+      }
+
+      const credentialId = arrayBufferToBase64Url(assertion.rawId);
+
+      // 3. Verify on server and obtain token
+      const loginRes = await fetch('/api/auth/webauthn/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'STAR-PWA' },
+        body: JSON.stringify({
+          username: cleanUser,
+          challengeId: chalData.challengeId,
+          credentialId,
+        }),
+      });
+      const loginData = await loginRes.json();
+      if (!loginRes.ok) throw new Error(loginData.error || 'Autentikasi biometrik ditolak.');
+
+      if (setTokenAndUserDirect) {
+        setTokenAndUserDirect(loginData.token, loginData.user);
+      } else {
+        window.location.reload();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login biometrik gagal.');
+    } finally {
+      setBiometricLoading(false);
     }
   };
 
@@ -116,8 +205,8 @@ export const LoginView: React.FC = () => {
             </p>
             <p className="mt-4 max-w-xl mx-auto lg:mx-0 text-sm leading-relaxed text-slate-200">
               Sistem presensi siswa berbasis Progressive Web App dengan alur presensi di area sekolah
-              (Cek Lokasi GPS di Area Sekolah, Tunjukkan Barcode Siswa, dan Scan oleh Petugas
-              WKS/Walas/Guru) yang terhubung otomatis ke database Google Spreadsheet serta notifikasi WhatsApp ke orang tua.
+              (Cek GPS, Fingerprint Biometrik, Barcode, &amp; FaceID/TouchID WebAuthn Login) yang terhubung
+              otomatis ke Google Spreadsheet dan notifikasi WhatsApp.
             </p>
 
             <div className="mt-6 grid grid-cols-3 gap-3 text-left max-w-md mx-auto lg:mx-0">
@@ -126,8 +215,8 @@ export const LoginView: React.FC = () => {
                 <p className="mt-0.5 text-xs text-slate-200">Admin hingga Orang Tua</p>
               </div>
               <div className="rounded-xl border border-white/15 bg-white/5 p-3">
-                <p className="text-xs font-semibold text-[#D4AF37]">Lokasi &amp; QR</p>
-                <p className="mt-0.5 text-xs text-slate-200">GPS + Scan Petugas</p>
+                <p className="text-xs font-semibold text-[#D4AF37]">FaceID/TouchID</p>
+                <p className="mt-0.5 text-xs text-slate-200">WebAuthn Biometrik Cepat</p>
               </div>
               <div className="rounded-xl border border-white/15 bg-white/5 p-3">
                 <p className="text-xs font-semibold text-[#D4AF37]">Mode Offline</p>
@@ -150,7 +239,7 @@ export const LoginView: React.FC = () => {
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {needsBootstrap
                       ? 'Database sekolah sudah terhubung. Buat akun Operator / Admin pertama untuk memulai.'
-                      : 'Gunakan username & password yang terdaftar di sistem sekolah.'}
+                      : 'Gunakan username & password atau login cepat dengan FaceID / TouchID.'}
                   </p>
                 </div>
               </div>
@@ -255,20 +344,34 @@ export const LoginView: React.FC = () => {
                   </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#172e6e] disabled:opacity-50 transition"
-                >
-                  <span>
-                    {submitting
-                      ? 'Memproses...'
-                      : needsBootstrap
-                        ? 'Buat Akun Admin & Masuk'
-                        : 'Masuk ke Sistem STAR'}
-                  </span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#172e6e] disabled:opacity-50 transition"
+                  >
+                    <span>
+                      {submitting
+                        ? 'Memproses...'
+                        : needsBootstrap
+                          ? 'Buat Akun Admin & Masuk'
+                          : 'Masuk dengan Password'}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+
+                  {!needsBrowserAuthnUnsupported && !needsBootstrap && (
+                    <button
+                      type="button"
+                      disabled={biometricLoading}
+                      onClick={() => void handleBiometricLogin()}
+                      className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 border-[#1E3A8A] dark:border-[#D4AF37] bg-white dark:bg-slate-800 px-5 py-2.5 text-sm font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition shadow-sm"
+                    >
+                      <Fingerprint className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>{biometricLoading ? 'Memindai Biometrik...' : 'Masuk Cepat dengan FaceID / TouchID'}</span>
+                    </button>
+                  )}
+                </div>
               </form>
 
               <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
@@ -286,8 +389,9 @@ export const LoginView: React.FC = () => {
       </main>
 
       <footer className="px-6 py-4 text-center text-xs text-slate-300 border-t border-white/10">
-        STAR — School of Tarakanita Attendance Record &middot; v1.2.2 - 2026 &middot; Antonius Seno Pratomo
+        STAR — School of Tarakanita Attendance Record &middot; v1.2.5 - 2026 &middot; Antonius Seno Pratomo
       </footer>
     </div>
   );
 };
+const needsBrowserAuthnUnsupported = !isWebAuthnSupported();

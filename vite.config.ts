@@ -85,24 +85,10 @@ export default defineConfig(() => {
                 },
               },
             },
-            {
-              urlPattern: /\/models\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'face-api-models-cache',
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

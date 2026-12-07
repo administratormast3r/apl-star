@@ -41,12 +41,12 @@ export interface PermissionDefinition {
 
 export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { key: 'view_dashboard', label: 'Lihat Dashboard & Grafik', description: 'Akses ringkasan kehadiran dan grafik mingguan.' },
-  { key: 'manage_siswa', label: 'Kelola Data Siswa & Wajah', description: 'Tambah/edit siswa, import Excel, cetak QR, enroll wajah.' },
+  { key: 'manage_siswa', label: 'Kelola Data Siswa & Fingerprint', description: 'Tambah/edit siswa, import Excel, cetak QR, enroll fingerprint.' },
   { key: 'manage_guru', label: 'Kelola Data Guru', description: 'Tambah, ubah, dan hapus daftar guru & wali kelas.' },
   { key: 'manage_kelas', label: 'Lihat Data Kelas', description: 'Melihat daftar rombongan belajar dan wali kelas.' },
   { key: 'manage_settings', label: 'Pengaturan Sekolah, Logo, TTD & DB', description: 'Atur GPS, logo, banner, TTD barcode, Fonnte, link Spreadsheet & Backup/Restore.' },
   { key: 'manage_users', label: 'Manajemen User & Hak Akses', description: 'Kelola akun 7 peran, reset password, dan matriks izin.' },
-  { key: 'take_attendance', label: 'Presensi Area Sekolah (Lokasi + Barcode)', description: 'Cek lokasi di area sekolah dan tunjukkan barcode untuk di-scan petugas.' },
+  { key: 'take_attendance', label: 'Presensi Area Sekolah (Fingerprint & Barcode)', description: 'Absen sidik jari mandiri atau tunjukkan barcode untuk di-scan petugas.' },
   { key: 'absen_manual', label: 'Absen Manual Kelas', description: 'Mencatat kehadiran manual jika HP siswa terkendala.' },
   { key: 'fast_qr_mapel', label: 'Mode Cepat Scan QR Mapel', description: 'Memindai QR siswa satu per satu pada jam pelajaran.' },
   { key: 'approve_izin_siswa', label: 'Approve Izin/Sakit Kelas', description: 'Menyetujui atau menolak pengajuan izin siswa.' },
@@ -142,8 +142,8 @@ export interface SheetSiswa {
   Kelas: string;
   No_HP_Ortu: string;
   NISN_Ortu_Login: string;
-  Foto_Wajah_URL: string;
-  Face_Descriptor_JSON: string;
+  Fingerprint_ID: string;
+  Fingerprint_Template_JSON: string;
   QR_Code_Data: string;
 }
 
@@ -179,6 +179,7 @@ export interface SheetPresensi {
   Metode: string;
   Mata_Pelajaran?: string;
   Dicatat_Oleh?: string;
+  Alasan_Terlambat?: string;
 }
 
 export interface SheetIzin {
@@ -222,6 +223,8 @@ export interface SheetSettingSekolah {
   Last_Sync_At: string;
   Last_Sync_Status: 'Belum' | 'Sukses' | 'Gagal';
   Last_Sync_Message: string;
+  Sheets_Connected?: boolean;
+  Pending_Sheets_Sync?: number;
   Role_Permissions: Record<UserRole, PermissionKey[]>;
 }
 
@@ -244,6 +247,27 @@ export interface WhatsAppLog {
   Jenis: string;
   Pesan: string;
   Status: 'Terkirim' | 'Simulasi' | 'Gagal';
+  Detail: string;
+}
+
+export type ActivityCategory =
+  | 'Auth'
+  | 'Master'
+  | 'Presensi'
+  | 'Izin'
+  | 'Pelanggaran'
+  | 'WhatsApp'
+  | 'Pengaturan'
+  | 'Database';
+
+export interface ActivityLog {
+  ID: string;
+  Timestamp: string;
+  Username: string;
+  Nama: string;
+  Role: UserRole | 'System';
+  Kategori: ActivityCategory;
+  Aksi: string;
   Detail: string;
 }
 

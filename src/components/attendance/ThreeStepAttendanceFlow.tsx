@@ -1,27 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  AlertCircle,
   CheckCircle2,
   Clock,
   LocateFixed,
   LogIn,
   LogOut,
   MapPin,
-  QrCode,
   RefreshCw,
-  ScanFace,
   ShieldCheck,
-  UserCheck,
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { calculateHaversineDistance, detectMockLocation } from '../../lib/haversine';
-import { enqueueOfflineAttendance } from '../../lib/offline-queue';
 import type { SheetPresensi, SheetSettingSekolah, SheetSiswa } from '../../types/star';
-import { SchoolGeofenceMap } from '../ui/SchoolGeofenceMap';
-import { FaceVerificationBox } from './FaceVerificationBox';
 
 interface ThreeStepAttendanceFlowProps {
   siswa: SheetSiswa;
@@ -30,64 +22,33 @@ interface ThreeStepAttendanceFlowProps {
   onSuccess: () => void;
 }
 
-interface AttendanceDraft {
-  tanggal: string;
-  mode: 'masuk' | 'pulang';
-  step: 1 | 2 | 3;
-  studentCoords: { lat: number; lng: number } | null;
-  distanceMeters: number | null;
-  altFaceMode?: boolean;
-}
-
 export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = ({
   siswa,
   settings,
   todayRecord,
   onSuccess,
 }) => {
-  const { apiFetch, refreshMe } = useAuth();
-  const isOnline = useOnlineStatus();
+  const { apiFetch } = useAuth();
   const prevGeoRef = useRef<GeolocationPosition | null>(null);
-  const todayISO = new Date().toISOString().slice(0, 10);
-  const draftKey = `star_attendance_draft_${siswa.NISN}`;
 
-  const loadDraft = (): AttendanceDraft | null => {
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as AttendanceDraft;
-      if (parsed.tanggal !== todayISO || parsed.step === 3) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
-  };
+  const [mode, setMode] = useState<'masuk' | 'pulang'>('masuk');
+  const [showReceipt, setShowReceipt] = useState(false);
 
-  const initialDraft = loadDraft();
-
-  const [mode, setMode] = useState<'masuk' | 'pulang'>(initialDraft?.mode || 'masuk');
-  const [step, setStep] = useState<1 | 2 | 3>(initialDraft?.step || 1);
-
-  // Step 1: GPS Geofencing at Gate
+  // Background GPS capture so location is embedded inside the student's QR barcode
   const [checkingGps, setCheckingGps] = useState(false);
-  const [studentCoords, setStudentCoords] = useState<{ lat: number; lng: number } | null>(
-    initialDraft?.studentCoords || null
-  );
-  const [distanceMeters, setDistanceMeters] = useState<number | null>(
-    initialDraft?.distanceMeters ?? null
-  );
-  const [gpsError, setGpsError] = useState('');
+  const [studentCoords, setStudentCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [distanceMeters, setDistanceMeters] = useState<number | null>(null);
+  const [gpsWarning, setGpsWarning] = useState('');
+  const [qrTimestamp, setQrTimestamp] = useState<number>(() => Date.now());
 
-  // Step 2: Show Barcode & Officer Scan Polling
+  // QR image & Officer Scan Polling
   const [studentQrDataUrl, setStudentQrDataUrl] = useState('');
-  const [altFaceMode, setAltFaceMode] = useState(initialDraft?.altFaceMode || false);
   const [pollingStatus, setPollingStatus] = useState(false);
   const [manualPollingCheck, setManualPollingCheck] = useState(false);
 
-  // Step 3: Receipt & Success
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
+  // Receipt & Success
   const [receipt, setReceipt] = useState<{
+    id?: string;
     title: string;
     status: string;
     jam: string;
@@ -95,76 +56,122 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
     petugas?: string;
     offline: boolean;
     waStatus?: string;
+    alasanTerlambat?: string;
   } | null>(null);
+  const [lateReasonInput, setLateReasonInput] = useState('');
+  const [savingLateReason, setSavingLateReason] = useState(false);
+  const [lateReasonNotice, setLateReasonNotice] = useState('');
 
-  // Sync receipt & step automatically when todayRecord loads or updates
+  const refreshGpsLocation = useCallback(() => {
+    if (!navigator.geolocation) {
+      setGpsWarning('Perangkat tidak mendukung GPS — lokasi akan dicatat oleh perangkat petugas saat scan.');
+      return;
+    }
+    setCheckingGps(true);
+    setGpsWarning('');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setCheckingGps(false);
+        const mockCheck = detectMockLocation(pos, prevGeoRef.current);
+        prevGeoRef.current = pos;
+
+        if (mockCheck.isMocked) {
+          setStudentCoords(null);
+          setDistanceMeters(null);
+          setGpsWarning(`Lokasi tidak disematkan (${mockCheck.reason}). Lokasi tetap dicatat oleh petugas saat scan.`);
+          return;
+        }
+
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const dist = calculateHaversineDistance(
+          lat,
+          lng,
+          settings.Latitude_Sekolah,
+          settings.Longitude_Sekolah
+        );
+        setStudentCoords({ lat, lng });
+        setDistanceMeters(dist);
+        setQrTimestamp(Date.now());
+      },
+      () => {
+        setCheckingGps(false);
+        setGpsWarning('GPS siswa belum aktif — lokasi akan dicatat otomatis oleh perangkat petugas saat discan.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+    );
+  }, [settings.Latitude_Sekolah, settings.Longitude_Sekolah]);
+
+  useEffect(() => {
+    refreshGpsLocation();
+  }, [refreshGpsLocation]);
+
+  // Sync receipt automatically when todayRecord loads or updates
   useEffect(() => {
     if (!todayRecord) return;
+    setLateReasonInput(todayRecord.Alasan_Terlambat || '');
     if (mode === 'pulang') {
       if (todayRecord.Jam_Pulang && todayRecord.Jam_Pulang !== '-') {
         setReceipt({
+          id: todayRecord.ID,
           title: `Presensi Pulang Terdata — ${siswa.Nama}`,
           status: 'Pulang',
           jam: todayRecord.Jam_Pulang,
           jarak: todayRecord.Jarak_Meter || 0,
           petugas: todayRecord.Metode || 'Petugas Sekolah',
           offline: false,
+          alasanTerlambat: todayRecord.Alasan_Terlambat,
         });
-        setStep(3);
+        setShowReceipt(true);
       }
     } else if (todayRecord.Jam_Masuk && todayRecord.Jam_Masuk !== '-') {
       setReceipt({
+        id: todayRecord.ID,
         title: `Presensi Masuk Terdata — ${siswa.Nama}`,
         status: todayRecord.Status,
         jam: todayRecord.Jam_Masuk,
         jarak: todayRecord.Jarak_Meter || 0,
         petugas: todayRecord.Metode || 'Petugas Sekolah',
         offline: false,
+        alasanTerlambat: todayRecord.Alasan_Terlambat,
       });
-      setStep(3);
+      setShowReceipt(true);
     } else if (todayRecord.Status === 'Izin' || todayRecord.Status === 'Sakit' || todayRecord.Status === 'Alpa') {
       setReceipt({
+        id: todayRecord.ID,
         title: `Status Kehadiran Hari Ini — ${siswa.Nama}`,
         status: todayRecord.Status,
         jam: '-',
         jarak: todayRecord.Jarak_Meter || 0,
         petugas: todayRecord.Metode || 'Petugas Sekolah',
         offline: false,
+        alasanTerlambat: todayRecord.Alasan_Terlambat,
       });
-      setStep(3);
+      setShowReceipt(true);
     }
   }, [todayRecord, mode, siswa.Nama]);
 
-  // Generate crisp QR code of student NISN
+  // Periodically rotate QR timestamp every 30 seconds so student QR stays dynamic
   useEffect(() => {
-    const qrPayload = siswa.QR_Code_Data || `STAR:${siswa.NISN}`;
+    if (showReceipt) return;
+    const timer = window.setInterval(() => {
+      setQrTimestamp(Date.now());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [showReceipt]);
+
+  // Generate QR code: embeds student NISN + live GPS coordinates (when available) + dynamic timestamp
+  useEffect(() => {
+    const baseCode = siswa.QR_Code_Data || `STAR:${siswa.NISN}`;
+    const qrPayload = studentCoords
+      ? `${baseCode}|${studentCoords.lat.toFixed(6)},${studentCoords.lng.toFixed(6)}|${qrTimestamp}`
+      : `${baseCode}||${qrTimestamp}`;
     void QRCode.toDataURL(qrPayload, {
       width: 320,
       margin: 2,
       color: { dark: '#11295B', light: '#FFFFFF' },
     }).then(setStudentQrDataUrl);
-  }, [siswa.NISN, siswa.QR_Code_Data]);
-
-  // Persist draft
-  useEffect(() => {
-    try {
-      if (step === 3 || todayRecord) {
-        localStorage.removeItem(draftKey);
-      } else {
-        const draft: AttendanceDraft = {
-          tanggal: todayISO,
-          mode,
-          step,
-          studentCoords,
-          distanceMeters,
-          altFaceMode,
-        };
-        localStorage.setItem(draftKey, JSON.stringify(draft));
-      }
-    } catch {
-      // ignore
-    }
-  }, [draftKey, todayISO, mode, step, studentCoords, distanceMeters, altFaceMode, todayRecord]);
+  }, [siswa.NISN, siswa.QR_Code_Data, studentCoords, qrTimestamp]);
 
   const nowHHMM = () => {
     const d = new Date();
@@ -175,74 +182,12 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
 
   const resetFlow = (nextMode: 'masuk' | 'pulang') => {
     setMode(nextMode);
-    setStep(1);
-    setStudentCoords(null);
-    setDistanceMeters(null);
-    setGpsError('');
-    setAltFaceMode(false);
-    setSubmitError('');
+    setShowReceipt(false);
     setReceipt(null);
-    try {
-      localStorage.removeItem(draftKey);
-    } catch {
-      // ignore
-    }
+    refreshGpsLocation();
   };
 
-  // Step 1: Geofencing check at gate
-  const handleCheckLocation = () => {
-    setGpsError('');
-    if (!navigator.geolocation) {
-      setGpsError('Browser / perangkat tidak mendukung Geolocation API.');
-      return;
-    }
-    setCheckingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCheckingGps(false);
-        const mockCheck = detectMockLocation(pos, prevGeoRef.current);
-        prevGeoRef.current = pos;
-
-        if (mockCheck.isMocked) {
-          setGpsError(`DITOLAK: ${mockCheck.reason}`);
-          return;
-        }
-
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        const dist = calculateHaversineDistance(
-          lat,
-          lng,
-          settings.Latitude_Sekolah,
-          settings.Longitude_Sekolah
-        );
-
-        setStudentCoords({ lat, lng });
-        setDistanceMeters(dist);
-
-        if (dist > settings.Radius_Meter) {
-          setGpsError(
-            `Kamu berada di luar area sekolah, jarak kamu ${dist}m (batas maksimal ${settings.Radius_Meter}m). Silakan mendekat ke area sekolah.`
-          );
-          return;
-        }
-
-        // Auto-advance to Step 2 to show barcode
-        setTimeout(() => {
-          setStep(2);
-        }, 600);
-      },
-      (err) => {
-        setCheckingGps(false);
-        setGpsError(
-          `Gagal mengambil GPS (${err.message}). Aktifkan izin lokasi berpresisi tinggi pada perangkat Anda.`
-        );
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
-  };
-
-  // Active Polling while on Step 2 (waiting for gate officer scan)
+  // Active Polling while waiting for officer barcode/face scan
   const checkGateScanStatus = useCallback(async () => {
     try {
       setPollingStatus(true);
@@ -253,29 +198,32 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
         if (mode === 'pulang') {
           if (resp.presensi.Jam_Pulang && resp.presensi.Jam_Pulang !== '-') {
             setReceipt({
+              id: resp.presensi.ID,
               title: `Presensi Pulang Berhasil Dicatat — ${siswa.Nama}`,
               status: 'Pulang',
               jam: resp.presensi.Jam_Pulang,
               jarak: resp.presensi.Jarak_Meter || (distanceMeters ?? 0),
               petugas: resp.presensi.Metode || 'Petugas Sekolah',
               offline: false,
+              alasanTerlambat: resp.presensi.Alasan_Terlambat,
             });
-            setStep(3);
+            setShowReceipt(true);
             onSuccess();
           }
-        } else {
-          if (resp.presensi.Jam_Masuk && resp.presensi.Jam_Masuk !== '-') {
-            setReceipt({
-              title: `Presensi Masuk Berhasil Dicatat — ${siswa.Nama}`,
-              status: resp.presensi.Status,
-              jam: resp.presensi.Jam_Masuk,
-              jarak: resp.presensi.Jarak_Meter || (distanceMeters ?? 0),
-              petugas: resp.presensi.Metode || 'Petugas Sekolah',
-              offline: false,
-            });
-            setStep(3);
-            onSuccess();
-          }
+        } else if (resp.presensi.Jam_Masuk && resp.presensi.Jam_Masuk !== '-') {
+          setLateReasonInput(resp.presensi.Alasan_Terlambat || '');
+          setReceipt({
+            id: resp.presensi.ID,
+            title: `Presensi Masuk Berhasil Dicatat — ${siswa.Nama}`,
+            status: resp.presensi.Status,
+            jam: resp.presensi.Jam_Masuk,
+            jarak: resp.presensi.Jarak_Meter || (distanceMeters ?? 0),
+            petugas: resp.presensi.Metode || 'Petugas Sekolah',
+            offline: false,
+            alasanTerlambat: resp.presensi.Alasan_Terlambat,
+          });
+          setShowReceipt(true);
+          onSuccess();
         }
       }
     } catch {
@@ -286,14 +234,14 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
   }, [apiFetch, distanceMeters, mode, onSuccess, siswa.NISN, siswa.Nama]);
 
   useEffect(() => {
-    if (step === 2 && !altFaceMode) {
+    if (!showReceipt) {
       void checkGateScanStatus();
       const interval = setInterval(() => {
         void checkGateScanStatus();
       }, 2500);
       return () => clearInterval(interval);
     }
-  }, [step, mode, altFaceMode, checkGateScanStatus]);
+  }, [showReceipt, mode, checkGateScanStatus]);
 
   const handleManualCheck = async () => {
     setManualPollingCheck(true);
@@ -301,103 +249,31 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
     setManualPollingCheck(false);
   };
 
-  // Fallback: Optional Face Verification (if student forgot card or officer camera broken)
-  const handleFaceVerified = async (faceResult: {
-    photoDataUrl: string;
-    descriptor: number[];
-    distance: number | null;
-  }) => {
-    if (!studentCoords) return;
-    setSubmitting(true);
-    setSubmitError('');
-
-    const currentTanggal = todayISO;
-    const currentJam = nowHHMM();
-
+  const handleSaveLateReason = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetId = todayRecord?.ID || receipt?.id;
+    if (!targetId || !lateReasonInput.trim()) return;
+    setSavingLateReason(true);
+    setLateReasonNotice('');
     try {
-      if (!siswa.Face_Descriptor_JSON && isOnline) {
-        await apiFetch(`/api/siswa/${siswa.NISN}/face`, {
+      const res = await apiFetch<{ presensi: SheetPresensi; message: string }>(
+        `/api/presensi/${encodeURIComponent(targetId)}/alasan-terlambat`,
+        {
           method: 'PUT',
-          body: JSON.stringify({
-            descriptorJson: JSON.stringify(faceResult.descriptor),
-            fotoWajahUrl: faceResult.photoDataUrl,
-          }),
-        });
-        await refreshMe();
-      }
-
-      const methodLabel =
-        mode === 'pulang'
-          ? 'Pulang Mandiri GPS+Wajah'
-          : 'Presensi Mandiri GPS+Wajah (Area Sekolah)';
-
-      if (!isOnline) {
-        enqueueOfflineAttendance({
-          localId: `OFF-${Date.now()}`,
-          createdAt: new Date().toISOString(),
-          type: mode,
-          Tanggal: currentTanggal,
-          Jam: currentJam,
-          NISN: siswa.NISN,
-          Latitude: studentCoords.lat,
-          Longitude: studentCoords.lng,
-          Jarak_Meter: distanceMeters || 0,
-          Foto_Bukti_URL: faceResult.photoDataUrl,
-          Metode: methodLabel,
-        });
-
-        setReceipt({
-          title: `Tersimpan Offline — ${siswa.Nama}`,
-          status: currentJam > settings.Jam_Batas_Terlambat ? 'Terlambat' : 'Hadir',
-          jam: currentJam,
-          jarak: distanceMeters || 0,
-          petugas: 'Presensi Mandiri (Offline)',
-          offline: true,
-        });
-        setStep(3);
-        return;
-      }
-
-      const resp = await apiFetch<{
-        presensi: SheetPresensi;
-        waLog?: { Status: string } | null;
-        message: string;
-      }>('/api/presensi', {
-        method: 'POST',
-        body: JSON.stringify({
-          type: mode,
-          NISN: siswa.NISN,
-          Latitude: studentCoords.lat,
-          Longitude: studentCoords.lng,
-          Foto_Bukti_URL: faceResult.photoDataUrl,
-          Tanggal: currentTanggal,
-          Jam: currentJam,
-          Metode: methodLabel,
-        }),
-      });
-
-      setReceipt({
-        title: resp.message,
-        status: resp.presensi.Status,
-        jam: mode === 'masuk' ? resp.presensi.Jam_Masuk : resp.presensi.Jam_Pulang,
-        jarak: resp.presensi.Jarak_Meter,
-        petugas: methodLabel,
-        offline: false,
-        waStatus: resp.waLog?.Status,
-      });
-      setStep(3);
+          body: JSON.stringify({ alasanTerlambat: lateReasonInput.trim() }),
+        }
+      );
+      setReceipt((prev) =>
+        prev ? { ...prev, alasanTerlambat: res.presensi.Alasan_Terlambat || lateReasonInput.trim() } : prev
+      );
+      setLateReasonNotice('Alasan keterlambatan berhasil disimpan.');
       onSuccess();
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Gagal menyimpan presensi.');
+      setLateReasonNotice(err instanceof Error ? err.message : 'Gagal menyimpan alasan keterlambatan.');
     } finally {
-      setSubmitting(false);
+      setSavingLateReason(false);
     }
   };
-
-  const step1Done = Boolean(
-    studentCoords && distanceMeters !== null && distanceMeters <= settings.Radius_Meter
-  );
-  const step2Done = Boolean(receipt || (todayRecord && todayRecord.Jam_Masuk !== '-'));
 
   const cardCls =
     'rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm';
@@ -408,7 +284,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
       <div className={`${cardCls} flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5`}>
         <div>
           <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-            Alur Presensi di Area Sekolah
+            Barcode Presensi Siswa
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Batas Hadir Tepat Waktu:{' '}
@@ -433,7 +309,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
             }`}
           >
             <LogIn className="h-3.5 w-3.5" />
-            Absen Masuk (Area Sekolah)
+            Absen Masuk
           </button>
           <button
             type="button"
@@ -441,7 +317,7 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
             onClick={() => resetFlow('pulang')}
             title={
               canCheckOut
-                ? 'Lakukan Absen Pulang'
+                ? 'Tampilkan Barcode Absen Pulang'
                 : `Aktif setelah pukul ${settings.Jam_Pulang_Min} WIB dan setelah Absen Masuk`
             }
             className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition whitespace-nowrap disabled:opacity-40 ${
@@ -456,257 +332,121 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
         </div>
       </div>
 
-      {/* Visual Step Indicator */}
-      <div className={`${cardCls} p-3 sm:p-4`}>
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => setStep(1)}
-            className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-bold text-left transition ${
-              step1Done
-                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
-                : step === 1
-                  ? 'border-[#1E3A8A] dark:border-[#D4AF37] bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 text-[#1E3A8A] dark:text-[#D4AF37]'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-400'
-            }`}
-          >
-            <MapPin className="h-4 w-4 shrink-0" />
-            <span className="truncate">1. Cek Lokasi {step1Done ? '✓' : ''}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!step1Done}
-            onClick={() => step1Done && setStep(2)}
-            className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-bold text-left transition disabled:cursor-not-allowed ${
-              step2Done
-                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
-                : step === 2
-                  ? 'border-[#1E3A8A] dark:border-[#D4AF37] bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 text-[#1E3A8A] dark:text-[#D4AF37]'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-400'
-            }`}
-          >
-            <QrCode className="h-4 w-4 shrink-0" />
-            <span className="truncate">
-              {mode === 'pulang' ? '2. Konfirmasi Pulang' : `2. Tunjukkan Barcode ${step2Done ? '✓' : ''}`}
-            </span>
-          </button>
-
-          <div
-            className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-xs font-bold ${
-              step === 3 || step2Done
-                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
-                : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-400'
-            }`}
-          >
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span className="truncate">3. Terdata Petugas {step2Done ? '✓' : ''}</span>
+      {/* Barcode View (Default for Student) */}
+      {!showReceipt && (
+        <div className={`${cardCls} p-6 sm:p-8 text-center space-y-5 border-2 border-[#1E3A8A]/30 dark:border-[#D4AF37]/40`}>
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950/50 px-3.5 py-1 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+              <ShieldCheck className="h-4 w-4" />
+              <span>Scan Barcode / Fingerprint oleh Petugas Sekolah</span>
+            </div>
+            <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+              {mode === 'pulang' ? 'Barcode Presensi Pulang' : 'Tunjukkan Barcode ke Petugas Sekolah'}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              Tunjukkan barcode di bawah ini kepada petugas sekolah (WKS, Walas, atau Guru) untuk dipindai, atau lakukan scan fingerprint pada perangkat petugas.
+            </p>
           </div>
-        </div>
-      </div>
 
-      {/* STEP 1: Cek Lokasi Berdasarkan Geofencing Area Sekolah */}
-      {step === 1 && (
-        <div className={`${cardCls} p-5 sm:p-6 space-y-4`}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Langkah 1: Cek Lokasi di Area Sekolah
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Pastikan Anda telah berada di area {settings.Nama_Sekolah} (radius maks{' '}
-                <strong className="tabular-nums">{settings.Radius_Meter} meter</strong>).
+          {/* Student Barcode Card */}
+          <div className="mx-auto max-w-xs rounded-3xl border-2 border-slate-200 dark:border-slate-700 bg-white p-5 shadow-lg space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2 text-left">
+              <div>
+                <h4 className="text-sm font-extrabold text-[#11295B]">{siswa.Nama}</h4>
+                <p className="text-[11px] font-semibold text-slate-500">Kelas {siswa.Kelas}</p>
+              </div>
+              <span className="rounded-lg bg-[#11295B] px-2 py-0.5 text-[10px] font-bold text-[#FCD34D]">
+                STAR
+              </span>
+            </div>
+
+            {studentQrDataUrl ? (
+              <div className="relative mx-auto flex items-center justify-center p-2 rounded-2xl bg-white">
+                <img
+                  src={studentQrDataUrl}
+                  alt={`Barcode Kartu ${siswa.Nama}`}
+                  className="h-56 w-56 object-contain"
+                />
+              </div>
+            ) : (
+              <div className="h-56 flex items-center justify-center">
+                <Clock className="h-8 w-8 animate-spin text-slate-400" />
+              </div>
+            )}
+
+            <div className="rounded-xl bg-slate-50 p-2 text-center">
+              <p className="text-[10px] text-slate-500 font-semibold">NOMOR INDUK SISWA NASIONAL</p>
+              <p className="text-sm font-mono font-extrabold text-[#11295B] tracking-wider tabular-nums">
+                {siswa.NISN}
               </p>
             </div>
-            {distanceMeters !== null && (
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-extrabold tabular-nums ${
-                  distanceMeters <= settings.Radius_Meter
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                    : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                }`}
-              >
-                Jarak Anda: {distanceMeters}m
-              </span>
-            )}
           </div>
 
-          <SchoolGeofenceMap
-            schoolLat={settings.Latitude_Sekolah}
-            schoolLng={settings.Longitude_Sekolah}
-            radiusMeters={settings.Radius_Meter}
-            studentLat={studentCoords?.lat}
-            studentLng={studentCoords?.lng}
-            heightClass="h-60"
-          />
-
-          {gpsError && (
-            <div className="flex items-start gap-2 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-200">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{gpsError}</span>
+          {/* Embedded GPS Location Indicator */}
+          <div className="mx-auto max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 px-4 py-3 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-left">
+                <MapPin
+                  className={`h-4 w-4 shrink-0 ${
+                    studentCoords ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                />
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                  {checkingGps
+                    ? 'Mengambil titik GPS untuk disematkan ke barcode...'
+                    : studentCoords
+                    ? `Lokasi tersemat di barcode (${distanceMeters ?? 0}m dari sekolah)`
+                    : 'Lokasi akan dicatat saat discan petugas'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={checkingGps}
+                onClick={refreshGpsLocation}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50"
+              >
+                <LocateFixed className="h-3 w-3" />
+                <span>{checkingGps ? 'Memuat...' : 'Perbarui GPS'}</span>
+              </button>
             </div>
-          )}
+            {studentCoords ? (
+              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 text-left tabular-nums">
+                Koordinat di barcode: {studentCoords.lat.toFixed(6)}, {studentCoords.lng.toFixed(6)}
+              </p>
+            ) : gpsWarning ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 text-left">{gpsWarning}</p>
+            ) : null}
+          </div>
 
-          <div className="flex flex-wrap gap-3 pt-2">
+          {/* Live Waiting Radar / Status Indicator */}
+          <div className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-4 max-w-md mx-auto space-y-2">
+            <div className="flex items-center justify-center gap-2">
+              <span className="relative flex h-3 w-3">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-600" />
+              </span>
+              <span className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                Menunggu Scan Barcode / Fingerprint oleh Petugas...
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Layar akan otomatis menampilkan bukti presensi beserta lokasi setelah petugas memindai barcode atau fingerprint Anda.
+            </p>
             <button
               type="button"
-              disabled={checkingGps}
-              onClick={handleCheckLocation}
-              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[#1E3A8A] px-5 py-3 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-60 transition shadow-sm"
+              disabled={manualPollingCheck || pollingStatus}
+              onClick={() => void handleManualCheck()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-white dark:bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
             >
-              <LocateFixed className="h-4 w-4" />
-              <span>{checkingGps ? 'Mendeteksi Posisi GPS Area Sekolah...' : 'Cek Lokasi di Area Sekolah'}</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${manualPollingCheck ? 'animate-spin' : ''}`} />
+              <span>{manualPollingCheck ? 'Memeriksa...' : 'Periksa Status Presensi Sekarang'}</span>
             </button>
-
-            {step1Done && (
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#D4AF37] px-6 py-3 text-xs font-extrabold text-[#11295B] hover:bg-[#c59f2e] transition shadow-sm"
-              >
-                <span>Lanjut: Tunjukkan Barcode ke Petugas &rarr;</span>
-              </button>
-            )}
           </div>
         </div>
       )}
 
-      {/* STEP 2: Tunjukkan Barcode ke Petugas Sekolah (WKS / Walas / Guru) */}
-      {step === 2 && !altFaceMode && (
-        <div className="space-y-4">
-          <div className={`${cardCls} p-6 sm:p-8 text-center space-y-5 border-2 border-[#1E3A8A]/30 dark:border-[#D4AF37]/40`}>
-            {/* Header / Notice */}
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950/50 px-3.5 py-1 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                <ShieldCheck className="h-4 w-4" />
-                <span>Petugas Area Sekolah: WKS, Walas, atau Guru</span>
-              </div>
-              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
-                {mode === 'pulang' ? 'Tunjukkan Barcode Presensi Pulang' : 'Tunjukkan Barcode ke Petugas Sekolah'}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                {mode === 'pulang'
-                  ? 'Silakan tunjukkan barcode di bawah ini kepada petugas sekolah untuk dicatat presensi pulang.'
-                  : 'Silakan tunjukkan barcode di bawah ini kepada petugas sekolah (WKS, Walas, atau Guru) untuk dipindai (scan) presensi.'}
-              </p>
-            </div>
-
-            {/* Student Barcode Card */}
-            <div className="mx-auto max-w-xs rounded-3xl border-2 border-slate-200 dark:border-slate-700 bg-white p-5 shadow-lg space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2 text-left">
-                <div>
-                  <h4 className="text-sm font-extrabold text-[#11295B]">{siswa.Nama}</h4>
-                  <p className="text-[11px] font-semibold text-slate-500">Kelas {siswa.Kelas}</p>
-                </div>
-                <span className="rounded-lg bg-[#11295B] px-2 py-0.5 text-[10px] font-bold text-[#FCD34D]">
-                  STAR
-                </span>
-              </div>
-
-              {studentQrDataUrl ? (
-                <div className="relative mx-auto flex items-center justify-center p-2 rounded-2xl bg-white">
-                  <img
-                    src={studentQrDataUrl}
-                    alt={`Barcode Kartu ${siswa.Nama}`}
-                    className="h-56 w-56 object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="h-56 flex items-center justify-center">
-                  <Clock className="h-8 w-8 animate-spin text-slate-400" />
-                </div>
-              )}
-
-              <div className="rounded-xl bg-slate-50 p-2 text-center">
-                <p className="text-[10px] text-slate-500 font-semibold">NOMOR INDUK SISWA NASIONAL</p>
-                <p className="text-sm font-mono font-extrabold text-[#11295B] tracking-wider tabular-nums">
-                  {siswa.NISN}
-                </p>
-              </div>
-            </div>
-
-            {/* Live Waiting Radar / Status Indicator */}
-            <div className="rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-4 max-w-md mx-auto space-y-2">
-              <div className="flex items-center justify-center gap-2">
-                <span className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-600" />
-                </span>
-                <span className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  Menunggu Scan oleh Petugas di Area Sekolah...
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Sistem memeriksa otomatis setiap 3 detik. Layar akan otomatis berganti ke struk hadir setelah petugas memindai barcode Anda.
-              </p>
-              <button
-                type="button"
-                disabled={manualPollingCheck || pollingStatus}
-                onClick={() => void handleManualCheck()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-white dark:bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${manualPollingCheck ? 'animate-spin' : ''}`} />
-                <span>{manualPollingCheck ? 'Memeriksa...' : 'Periksa Status Presensi Sekarang'}</span>
-              </button>
-            </div>
-
-            {/* Fallback Option */}
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500">
-              <button
-                type="button"
-                onClick={() => setAltFaceMode(true)}
-                className="inline-flex items-center gap-1.5 font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:underline"
-              >
-                <ScanFace className="h-4 w-4" />
-                <span>Petugas Sedang Sibuk? Gunakan Scan Wajah Mandiri</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 2 (Alternative): Face Verification Fallback */}
-      {step === 2 && altFaceMode && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
-              <span>
-                Mode <strong>Scan Wajah Mandiri (Pengganti Barcode)</strong> aktif.
-              </span>
-              <button
-                type="button"
-                onClick={() => setAltFaceMode(false)}
-                className="font-bold underline hover:opacity-80 shrink-0"
-              >
-                Kembali ke Tampilkan Barcode
-              </button>
-            </div>
-
-          {submitError && (
-            <div className="flex items-start gap-2 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-200">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{submitError}</span>
-            </div>
-          )}
-
-          {submitting ? (
-            <div className={`${cardCls} p-8 text-center`}>
-              <Clock className="mx-auto h-8 w-8 animate-spin text-[#1E3A8A] dark:text-[#D4AF37]" />
-              <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
-                Menyimpan Presensi &amp; Mengirim Notifikasi WhatsApp Orang Tua...
-              </p>
-            </div>
-          ) : (
-            <FaceVerificationBox
-              studentName={siswa.Nama}
-              storedDescriptorJson={siswa.Face_Descriptor_JSON}
-              onVerified={handleFaceVerified}
-            />
-          )}
-        </div>
-      )}
-
-      {/* STEP 3: Presensi Berhasil Dicatat oleh Petugas Sekolah */}
-      {step === 3 && receipt && (
+      {/* Receipt: Presensi Berhasil Dicatat oleh Petugas Sekolah */}
+      {showReceipt && receipt && (
         <div className="rounded-3xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 p-6 sm:p-8 text-center shadow-md space-y-5">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-300">
             {receipt.offline ? <WifiOff className="h-8 w-8" /> : <CheckCircle2 className="h-8 w-8" />}
@@ -740,9 +480,9 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
                 {receipt.jam && receipt.jam !== '-' ? `${receipt.jam} WIB` : '-'}
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500 dark:text-slate-400">Petugas Pemindai</span>
-              <span className="font-bold text-[#1E3A8A] dark:text-[#D4AF37] text-right truncate max-w-[200px]">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400 shrink-0">Metode &amp; Petugas</span>
+              <span className="font-bold text-[#1E3A8A] dark:text-[#D4AF37] text-right truncate max-w-[210px]">
                 {receipt.petugas || 'Petugas Sekolah'}
               </span>
             </div>
@@ -758,7 +498,76 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
                 {receipt.offline ? 'Menunggu Online' : receipt.waStatus || 'Terkirim via Fonnte'}
               </span>
             </div>
+            {(receipt.alasanTerlambat || todayRecord?.Alasan_Terlambat) && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                  Alasan Keterlambatan
+                </span>
+                <span className="mt-0.5 block font-semibold text-amber-800 dark:text-amber-300">
+                  {receipt.alasanTerlambat || todayRecord?.Alasan_Terlambat}
+                </span>
+              </div>
+            )}
           </div>
+
+          {todayRecord?.Status === 'Terlambat' && (
+            <form
+              onSubmit={handleSaveLateReason}
+              className="mx-auto max-w-sm rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-4 text-left space-y-2.5"
+            >
+              <div>
+                <label className="block text-xs font-bold text-amber-900 dark:text-amber-200">
+                  Input Alasan Keterlambatan
+                </label>
+                <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                  Jelaskan alasan keterlambatan Anda agar tercatat oleh Wali Kelas &amp; WKS Kesiswaan.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Macet / Lalu Lintas',
+                  'Hujan / Cuaca',
+                  'Kendala Transportasi',
+                  'Bangun Kesiangan',
+                  'Keperluan Keluarga',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setLateReasonInput(preset)}
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                      lateReasonInput === preset
+                        ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                        : 'border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 hover:bg-amber-100/60'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={lateReasonInput}
+                  onChange={(e) => setLateReasonInput(e.target.value)}
+                  placeholder="Tuliskan alasan keterlambatan..."
+                  className="flex-1 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={savingLateReason || !lateReasonInput.trim()}
+                  className="rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 whitespace-nowrap"
+                >
+                  {savingLateReason ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+              {lateReasonNotice && (
+                <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  {lateReasonNotice}
+                </p>
+              )}
+            </form>
+          )}
 
           <div className="flex flex-wrap items-center justify-center gap-2">
             {canCheckOut && mode !== 'pulang' && (!todayRecord?.Jam_Pulang || todayRecord.Jam_Pulang === '-') && (
@@ -768,15 +577,15 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
                 className="inline-flex items-center gap-1.5 rounded-2xl bg-[#D4AF37] px-5 py-3 text-xs font-extrabold text-[#11295B] hover:bg-[#c59f2e] transition shadow-sm"
               >
                 <LogOut className="h-4 w-4" />
-                <span>Lanjut Absen Pulang</span>
+                <span>Lanjut Barcode Absen Pulang</span>
               </button>
             )}
             <button
               type="button"
-              onClick={() => resetFlow('masuk')}
-              className="inline-flex items-center justify-center rounded-2xl bg-[#1E3A8A] px-6 py-3 text-xs font-bold text-white hover:bg-[#172e6e] transition shadow-sm"
+              onClick={() => setShowReceipt(false)}
+              className="inline-flex items-center justify-center rounded-2xl border border-slate-300 dark:border-slate-700 px-5 py-3 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
             >
-              Selesai / Kembali
+              Tampilkan Barcode
             </button>
           </div>
         </div>

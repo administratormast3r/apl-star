@@ -10,13 +10,16 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardList,
+  Cloud,
   CloudDownload,
+  CloudOff,
   CloudUpload,
   Database,
   Eye,
   EyeOff,
   FileBarChart2,
   FileCheck2,
+  Fingerprint,
   GraduationCap,
   Home,
   Info,
@@ -28,6 +31,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   QrCode,
+  RefreshCw,
   School,
   Send,
   Settings,
@@ -41,6 +45,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { getOfflineQueue } from '../lib/offline-queue';
 import type { PermissionKey, UserRole } from '../types/star';
 import { AboutView } from './AboutView';
 import { AdminDashboard } from './dashboards/AdminDashboard';
@@ -53,6 +58,28 @@ import { LaporanView } from './LaporanView';
 import { RoleGuard } from './RoleGuard';
 
 const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
+
+function base64UrlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
+  const padded = base64url.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const base64 = padded + '='.repeat(padLen);
+  const bin = atob(base64);
+  const buffer = new ArrayBuffer(bin.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function arrayBufferToBase64Url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
 
 interface NavItem {
   id: string;
@@ -84,10 +111,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'rekap-tingkat', label: 'Rekap Per Tingkat', icon: ClipboardList, roles: ['Kepsek'], group: 'main' },
   { id: 'izin-guru', label: 'Approve Izin Guru', icon: FileCheck2, roles: ['Kepsek'], permission: 'approve_izin_guru', group: 'main' },
 
-  // Scan Barcode Area Sekolah (Petugas: WKS, Walas, Guru_Mapel, Admin)
+  // Scan Barcode & Fingerprint Area Sekolah (Petugas: WKS, Walas, Guru_Mapel, Admin)
   {
     id: 'scan-gerbang',
-    label: 'Scan Barcode Sekolah',
+    label: 'Scan Barcode & Fingerprint',
     icon: QrCode,
     roles: ['WKS', 'Walas', 'Guru_Mapel', 'Admin'],
     group: 'main',
@@ -106,8 +133,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'rekap-mapel', label: 'Rekap Kelas Diajar', icon: BarChart3, roles: ['Guru_Mapel'], group: 'main' },
 
   { id: 'riwayat', label: 'Riwayat Absen', icon: CalendarCheck2, roles: ['Siswa', 'Ortu'], group: 'main' },
-  { id: 'izin', label: 'Ajukan Izin/Sakit', icon: FileCheck2, roles: ['Siswa'], group: 'main' },
-  { id: 'kartu-qr', label: 'Kartu QR Saya', icon: QrCode, roles: ['Siswa'], group: 'main' },
+  { id: 'izin', label: 'Ajukan Izin/Sakit', icon: FileCheck2, roles: ['Siswa', 'Ortu'], group: 'main' },
   { id: 'notifikasi', label: 'Notifikasi WA', icon: Bell, roles: ['Ortu'], group: 'main' },
   { id: 'profil', label: 'Profil', icon: User, roles: ['Siswa', 'Ortu'], group: 'main' },
 
@@ -188,6 +214,7 @@ export const AppShell: React.FC = () => {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [pwRecommendDismissedFor, setPwRecommendDismissedFor] = useState<string>('');
   const [topSyncNotice, setTopSyncNotice] = useState('');
+  const [localPendingCount, setLocalPendingCount] = useState<number>(() => getOfflineQueue().length);
   const profileDropdownRef = useRef<HTMLDivElement>(null);
 
   // Self-service password reset form state (tanpa perlu password lama)
@@ -256,6 +283,17 @@ export const AppShell: React.FC = () => {
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  // Keep local offline attendance/fingerprint queue count synchronized with header indicator
+  useEffect(() => {
+    const syncQueueCount = () => setLocalPendingCount(getOfflineQueue().length);
+    window.addEventListener('star-offline-queue-changed', syncQueueCount);
+    window.addEventListener('storage', syncQueueCount);
+    return () => {
+      window.removeEventListener('star-offline-queue-changed', syncQueueCount);
+      window.removeEventListener('storage', syncQueueCount);
+    };
   }, []);
 
   if (!user) return null;
@@ -330,6 +368,12 @@ export const AppShell: React.FC = () => {
   const formattedSyncTime = settings?.Last_Sync_At
     ? settings.Last_Sync_At.replace('T', ' ').slice(0, 16)
     : 'Belum sinkron';
+  const serverPendingSync = settings?.Pending_Sheets_Sync ?? 0;
+  const totalPendingSync = localPendingCount + serverPendingSync;
+  const sheetsConnected = settings?.Sheets_Connected ?? true;
+  const isSheetsPendingSync =
+    !isOnline || !sheetsConnected || totalPendingSync > 0 || syncStatus === 'Gagal';
+  const canManualPushSync = ['Admin', 'Kepsek', 'Walas'].includes(user.Role);
 
   const initials = (user.Nama_Lengkap || user.Username)
     .split(' ')
@@ -337,6 +381,31 @@ export const AppShell: React.FC = () => {
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase() || '')
     .join('');
+
+  const accountSubtitle = (() => {
+    switch (user.Role) {
+      case 'Admin':
+        return 'Admin / Operator TU';
+      case 'Kepsek':
+        return 'Kepala Sekolah';
+      case 'WKS':
+        return 'WKS Kesiswaan';
+      case 'Walas':
+        return guru?.Kelas_Wali ? `Walas ${guru.Kelas_Wali}` : 'Wali Kelas';
+      case 'Guru_Mapel':
+        return guru?.Mata_Pelajaran ? `Guru ${guru.Mata_Pelajaran}` : 'Guru Mapel';
+      case 'Siswa':
+        return siswa?.Kelas ? `Siswa • ${siswa.Kelas}` : 'Siswa';
+      case 'Ortu':
+        return siswa ? `Ortu • ${siswa.Nama.split(' ')[0]} (${siswa.Kelas})` : 'Orang Tua';
+      default:
+        return roleDisplayName[user.Role];
+    }
+  })();
+
+  const canViewReports = user.Role === 'Admin' || hasPermission('view_reports');
+  const canViewGuide = user.Role === 'Admin' || hasPermission('view_guide');
+  const canScanGate = ['Admin', 'WKS', 'Walas', 'Guru_Mapel'].includes(user.Role);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row overflow-x-hidden">
@@ -439,11 +508,12 @@ export const AppShell: React.FC = () => {
           {mainNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const displayLabel = item.id === 'izin' && user.Role === 'Ortu' ? 'Ajukan Izin Anak' : item.label;
             return (
               <button
                 key={item.id}
                 type="button"
-                title={item.label}
+                title={displayLabel}
                 onClick={() => {
                   setActiveTab(item.id);
                   setSidebarOpen(false);
@@ -457,7 +527,7 @@ export const AppShell: React.FC = () => {
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                {!sidebarCollapsed && <span className="truncate">{displayLabel}</span>}
               </button>
             );
           })}
@@ -572,7 +642,69 @@ export const AppShell: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Role-Specific Icon-Only Quick Action Buttons */}
+            {/* Google Sheets Synchronization Indicator (Fingerprint & Attendance Data) */}
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={() => {
+                if (isOnline && canManualPushSync) {
+                  void handleTransferData('push');
+                } else if (isOnline) {
+                  void refreshMe().then(() => {
+                    setTopSyncNotice(
+                      isSheetsPendingSync
+                        ? 'Memeriksa antrean sinkronisasi data fingerprint & presensi Google Sheets...'
+                        : 'Data fingerprint & presensi terhubung Online dengan Google Sheets.'
+                    );
+                    setTimeout(() => setTopSyncNotice(''), 3500);
+                  });
+                } else {
+                  setTopSyncNotice(
+                    'Perangkat sedang Offline. Data fingerprint & presensi berstatus Pending Sync dan akan otomatis terkirim saat Online.'
+                  );
+                  setTimeout(() => setTopSyncNotice(''), 4000);
+                }
+              }}
+              title={
+                isSheetsPendingSync
+                  ? `Google Sheets: Pending Sync${!isOnline ? ' (Offline)' : totalPendingSync > 0 ? ` (${totalPendingSync} antrean)` : ''}`
+                  : `Google Sheets: Online · Data Fingerprint & Presensi tersinkron (${formattedSyncTime})`
+              }
+              aria-label={
+                isSheetsPendingSync
+                  ? 'Status Sinkronisasi Google Sheets: Pending Sync'
+                  : 'Status Sinkronisasi Google Sheets: Online'
+              }
+              className={`inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition whitespace-nowrap shrink-0 ${
+                isSheetsPendingSync
+                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                  : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+              }`}
+            >
+              {syncBusy ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
+              ) : isSheetsPendingSync ? (
+                <CloudOff className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Cloud className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  isSheetsPendingSync ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {isSheetsPendingSync
+                  ? `Pending Sync${totalPendingSync > 0 ? ` (${totalPendingSync})` : ''}`
+                  : 'Online'}
+              </span>
+              <span className="sm:hidden">
+                {isSheetsPendingSync ? 'Pending' : 'Online'}
+              </span>
+            </button>
+
+            {/* Role-Specific Quick Action Buttons */}
             {user.Role === 'Admin' && (
               <>
                 <button
@@ -581,7 +713,7 @@ export const AppShell: React.FC = () => {
                   onClick={() => void handleTransferData('push')}
                   title="Kirim Data ke Database Spreadsheet"
                   aria-label="Kirim Data ke Database Spreadsheet"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#1E3A8A]/25 dark:border-[#D4AF37]/40 bg-[#1E3A8A] dark:bg-[#D4AF37] text-white dark:text-[#11295B] hover:opacity-95 disabled:opacity-50 transition"
+                  className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[#1E3A8A]/25 dark:border-[#D4AF37]/40 bg-[#1E3A8A] dark:bg-[#D4AF37] text-white dark:text-[#11295B] hover:opacity-95 disabled:opacity-50 transition"
                 >
                   <CloudUpload className={`h-4 w-4 shrink-0 ${syncBusy ? 'animate-pulse' : ''}`} />
                 </button>
@@ -591,16 +723,29 @@ export const AppShell: React.FC = () => {
                   onClick={() => void handleTransferData('pull')}
                   title="Tarik Data dari Database Spreadsheet"
                   aria-label="Tarik Data dari Database Spreadsheet"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
+                  className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
                 >
                   <CloudDownload className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode & Fingerprint"
+                  aria-label="Scan Barcode & Fingerprint"
+                  className={`hidden sm:inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('pengaturan')}
                   title="Pengaturan Sekolah & Sistem"
                   aria-label="Pengaturan Sekolah & Sistem"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab.startsWith('pengaturan')
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -619,7 +764,7 @@ export const AppShell: React.FC = () => {
                   onClick={() => void handleTransferData('pull')}
                   title="Tarik Data Terbaru"
                   aria-label="Tarik Data Terbaru"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
+                  className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
                 >
                   <CloudDownload className={`h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 ${syncBusy ? 'animate-pulse' : ''}`} />
                 </button>
@@ -629,7 +774,7 @@ export const AppShell: React.FC = () => {
                     onClick={() => setActiveTab('izin-guru')}
                     title="Approve Izin Guru"
                     aria-label="Approve Izin Guru"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'izin-guru'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -638,13 +783,13 @@ export const AppShell: React.FC = () => {
                     <FileCheck2 className="h-4 w-4 shrink-0" />
                   </button>
                 )}
-                {hasPermission('view_reports') && (
+                {canViewReports && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('laporan')}
                     title="Laporan Sekolah"
                     aria-label="Laporan Sekolah"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -660,10 +805,23 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode & Fingerprint"
+                  aria-label="Scan Barcode & Fingerprint"
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('monitoring-terlambat')}
                   title="Monitoring Siswa Terlambat"
                   aria-label="Monitoring Siswa Terlambat"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'monitoring-terlambat'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-amber-600 dark:text-amber-400 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -677,7 +835,7 @@ export const AppShell: React.FC = () => {
                     onClick={() => setActiveTab('pelanggaran')}
                     title="Data Pelanggaran Siswa"
                     aria-label="Data Pelanggaran Siswa"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`hidden sm:inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'pelanggaran'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -686,13 +844,13 @@ export const AppShell: React.FC = () => {
                     <ClipboardList className="h-4 w-4 shrink-0" />
                   </button>
                 )}
-                {hasPermission('view_reports') && (
+                {canViewReports && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('laporan')}
                     title="Laporan Kesiswaan"
                     aria-label="Laporan Kesiswaan"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -708,10 +866,23 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode & Fingerprint"
+                  aria-label="Scan Barcode & Fingerprint"
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <QrCode className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('absensi-kelas')}
-                  title="Absensi Kelas Saya"
-                  aria-label="Absensi Kelas Saya"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  title={guru?.Kelas_Wali ? `Absensi Kelas ${guru.Kelas_Wali}` : 'Absensi Kelas Saya'}
+                  aria-label={guru?.Kelas_Wali ? `Absensi Kelas ${guru.Kelas_Wali}` : 'Absensi Kelas Saya'}
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'absensi-kelas'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -725,7 +896,7 @@ export const AppShell: React.FC = () => {
                     onClick={() => setActiveTab('izin-kelas')}
                     title="Izin Kelas Saya"
                     aria-label="Izin Kelas Saya"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`hidden sm:inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'izin-kelas'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -740,7 +911,7 @@ export const AppShell: React.FC = () => {
                     onClick={() => setActiveTab('kirim-laporan')}
                     title="Kirim Laporan WhatsApp Kelas"
                     aria-label="Kirim Laporan WhatsApp Kelas"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'kirim-laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -749,13 +920,13 @@ export const AppShell: React.FC = () => {
                     <Send className="h-4 w-4 shrink-0" />
                   </button>
                 )}
-                {hasPermission('view_reports') && (
+                {canViewReports && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('laporan')}
                     title="Laporan Kelas"
                     aria-label="Laporan Kelas"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`hidden md:inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -771,11 +942,11 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('absensi-mapel')}
-                  title="Absensi Per Mapel (Scan QR)"
-                  aria-label="Absensi Per Mapel (Scan QR)"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
-                    activeTab === 'absensi-mapel'
+                  onClick={() => setActiveTab('scan-gerbang')}
+                  title="Scan Barcode & Fingerprint"
+                  aria-label="Scan Barcode & Fingerprint"
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'scan-gerbang'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                   }`}
@@ -784,10 +955,23 @@ export const AppShell: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('absensi-mapel')}
+                  title="Absensi Per Mapel"
+                  aria-label="Absensi Per Mapel"
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'absensi-mapel'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <CalendarCheck2 className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('rekap-mapel')}
                   title="Rekap Kelas Diajar"
                   aria-label="Rekap Kelas Diajar"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`hidden sm:inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'rekap-mapel'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -795,13 +979,13 @@ export const AppShell: React.FC = () => {
                 >
                   <BarChart3 className="h-4 w-4 shrink-0" />
                 </button>
-                {hasPermission('view_reports') && (
+                {canViewReports && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('laporan')}
                     title="Laporan Mapel"
                     aria-label="Laporan Mapel"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -817,23 +1001,10 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('kartu-qr')}
-                  title="Kartu QR Saya"
-                  aria-label="Kartu QR Saya"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
-                    activeTab === 'kartu-qr'
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <QrCode className="h-4 w-4 shrink-0" />
-                </button>
-                <button
-                  type="button"
                   onClick={() => setActiveTab('izin')}
                   title="Ajukan Izin / Sakit"
                   aria-label="Ajukan Izin / Sakit"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'izin'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -846,7 +1017,7 @@ export const AppShell: React.FC = () => {
                   onClick={() => setActiveTab('riwayat')}
                   title="Riwayat Absen"
                   aria-label="Riwayat Absen"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'riwayat'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -854,13 +1025,13 @@ export const AppShell: React.FC = () => {
                 >
                   <CalendarCheck2 className="h-4 w-4 shrink-0" />
                 </button>
-                {hasPermission('view_reports') && (
+                {canViewReports && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('laporan')}
                     title="Laporan Kehadiran Saya"
                     aria-label="Laporan Kehadiran Saya"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -876,10 +1047,23 @@ export const AppShell: React.FC = () => {
               <>
                 <button
                   type="button"
+                  onClick={() => setActiveTab('izin')}
+                  title="Ajukan Izin / Sakit Anak"
+                  aria-label="Ajukan Izin / Sakit Anak"
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
+                    activeTab === 'izin'
+                      ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <FileCheck2 className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setActiveTab('notifikasi')}
                   title="Notifikasi WhatsApp"
                   aria-label="Notifikasi WhatsApp"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'notifikasi'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -892,7 +1076,7 @@ export const AppShell: React.FC = () => {
                   onClick={() => setActiveTab('riwayat')}
                   title="Riwayat Absen Anak"
                   aria-label="Riwayat Absen Anak"
-                  className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'riwayat'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -900,13 +1084,13 @@ export const AppShell: React.FC = () => {
                 >
                   <CalendarCheck2 className="h-4 w-4 shrink-0" />
                 </button>
-                {hasPermission('view_reports') && (
+                {canViewReports && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('laporan')}
                     title="Laporan Kehadiran Anak"
                     aria-label="Laporan Kehadiran Anak"
-                    className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition ${
+                    className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -923,7 +1107,7 @@ export const AppShell: React.FC = () => {
               onClick={toggleTheme}
               title={theme === 'dark' ? 'Ubah ke Tema Terang' : 'Ubah ke Tema Gelap'}
               aria-label={theme === 'dark' ? 'Ubah ke Tema Terang' : 'Ubah ke Tema Gelap'}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
             >
               {theme === 'dark' ? (
                 <Sun className="h-4 w-4 text-[#D4AF37]" />
@@ -932,26 +1116,35 @@ export const AppShell: React.FC = () => {
               )}
             </button>
 
-            {/* Top-Right User Profile Icon Button (Opens Dropdown -> Profil & Reset Password) */}
+            {/* Top-Right Account Identity Pill & Dropdown Menu */}
             <div className="relative" ref={profileDropdownRef}>
               <button
                 type="button"
                 onClick={() => setProfileMenuOpen((v) => !v)}
-                title={`Profil Pengguna: ${user.Nama_Lengkap}`}
-                aria-label={`Profil Pengguna: ${user.Nama_Lengkap}`}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                title={`${user.Nama_Lengkap} (${accountSubtitle})`}
+                aria-label={`Menu Akun ${user.Nama_Lengkap}`}
+                className="inline-flex h-9 sm:h-10 items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 sm:px-2.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
               >
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1E3A8A] text-[11px] font-extrabold text-[#D4AF37] shrink-0">
                   {initials || <User className="h-3.5 w-3.5" />}
                 </span>
+                <span className="hidden md:flex flex-col items-start text-left leading-tight min-w-0">
+                  <span className="text-[11px] font-bold text-slate-900 dark:text-white truncate max-w-[135px]">
+                    {user.Nama_Lengkap}
+                  </span>
+                  <span className="text-[10px] font-medium text-[#1E3A8A] dark:text-[#D4AF37] truncate max-w-[135px]">
+                    {accountSubtitle}
+                  </span>
+                </span>
+                <ChevronDown className="hidden sm:block h-3.5 w-3.5 text-slate-400 shrink-0" />
               </button>
 
               {profileMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-2 w-68 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl overflow-hidden z-50"
+                  className="absolute right-0 mt-2 w-72 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl overflow-hidden z-50"
                 >
                   <div className="bg-[#11295B] px-4 py-3.5 text-white">
                     <div className="flex items-center gap-3">
@@ -964,7 +1157,15 @@ export const AppShell: React.FC = () => {
                       </div>
                     </div>
                     <p className="mt-2 text-[10px] font-mono text-slate-300 truncate">
-                      ID: {user.Username} {user.NISN_NIP_Terkait ? `• ${user.NISN_NIP_Terkait}` : ''}
+                      {user.Role === 'Siswa'
+                        ? `NISN: ${siswa?.NISN || user.NISN_NIP_Terkait || '-'} • Kelas ${siswa?.Kelas || '-'}`
+                        : user.Role === 'Ortu'
+                          ? `Anak: ${siswa?.Nama || '-'} • Kelas ${siswa?.Kelas || '-'}`
+                          : user.Role === 'Walas'
+                            ? `NIP: ${user.NISN_NIP_Terkait || '-'} • Wali Kelas ${guru?.Kelas_Wali || '-'}`
+                            : user.Role === 'Guru_Mapel'
+                              ? `NIP: ${user.NISN_NIP_Terkait || '-'} • ${guru?.Mata_Pelajaran || 'Mapel'}`
+                              : `ID: ${user.Username}${user.NISN_NIP_Terkait ? ` • ${user.NISN_NIP_Terkait}` : ''}`}
                     </p>
                   </div>
 
@@ -992,47 +1193,168 @@ export const AppShell: React.FC = () => {
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         <User className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-                        <span>Halaman Data Akun</span>
+                        <span>{user.Role === 'Ortu' ? 'Data Anak & Orang Tua' : 'Data Profil Siswa'}</span>
                       </button>
                     )}
 
-                    {user.Role === 'Admin' && (
+                    {canScanGate && (
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveTab('pengaturan-users');
+                          setActiveTab('scan-gerbang');
                           setProfileMenuOpen(false);
                         }}
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
-                        <ShieldCheck className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-                        <span>Manajemen User &amp; Role</span>
+                        <QrCode className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Scan Barcode &amp; Fingerprint</span>
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('laporan');
-                        setProfileMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <FileBarChart2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-                      <span>Halaman Laporan</span>
-                    </button>
+                    {user.Role === 'Admin' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('pengaturan-users');
+                            setProfileMenuOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <ShieldCheck className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                          <span>Manajemen User &amp; Role</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('pengaturan');
+                            setProfileMenuOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Settings className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                          <span>Pengaturan Sekolah &amp; Sistem</span>
+                        </button>
+                      </>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('buku-panduan');
-                        setProfileMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      <BookOpen className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-                      <span>Buku Panduan Lengkap</span>
-                    </button>
+                    {user.Role === 'Kepsek' && hasPermission('approve_izin_guru') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('izin-guru');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <FileCheck2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Approve Izin Guru</span>
+                      </button>
+                    )}
+
+                    {user.Role === 'WKS' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('monitoring-terlambat');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        <span>Monitoring Siswa Terlambat</span>
+                      </button>
+                    )}
+
+                    {user.Role === 'Walas' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('absensi-kelas');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <CalendarCheck2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>{guru?.Kelas_Wali ? `Absensi Kelas ${guru.Kelas_Wali}` : 'Absensi Kelas Saya'}</span>
+                      </button>
+                    )}
+
+                    {user.Role === 'Guru_Mapel' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('absensi-mapel');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <CalendarCheck2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Absensi Per Mapel</span>
+                      </button>
+                    )}
+
+                    {user.Role === 'Siswa' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('izin');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <FileCheck2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Ajukan Izin / Sakit</span>
+                      </button>
+                    )}
+
+                    {user.Role === 'Ortu' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('notifikasi');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <Bell className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Notifikasi WhatsApp</span>
+                      </button>
+                    )}
+
+                    {canViewReports && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('laporan');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <FileBarChart2 className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>
+                          {user.Role === 'Siswa'
+                            ? 'Laporan Kehadiran Saya'
+                            : user.Role === 'Ortu'
+                              ? 'Laporan Kehadiran Anak'
+                              : 'Halaman Laporan'}
+                        </span>
+                      </button>
+                    )}
+
+                    {canViewGuide && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('buku-panduan');
+                          setProfileMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <BookOpen className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                        <span>Buku Panduan Lengkap</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -1188,9 +1510,11 @@ export const AppShell: React.FC = () => {
                 </div>
                 {siswa && (
                   <div className="flex justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-700">
-                    <span className="text-slate-500 dark:text-slate-400">Kelas</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">
-                      {siswa.Kelas}
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {user.Role === 'Ortu' ? 'Data Siswa (Anak)' : 'Kelas'}
+                    </span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
+                      {user.Role === 'Ortu' ? `${siswa.Nama} (${siswa.Kelas})` : siswa.Kelas}
                     </span>
                   </div>
                 )}
@@ -1202,6 +1526,87 @@ export const AppShell: React.FC = () => {
                     </span>
                   </div>
                 )}
+              </div>
+
+              {/* Biometric FaceID / TouchID Registration Section */}
+              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 text-xs space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900 dark:text-emerald-300">
+                    <Fingerprint className="h-4 w-4 text-emerald-600" />
+                    <span>Login Biometrik (FaceID / TouchID)</span>
+                  </span>
+                  <span className="rounded bg-emerald-600 px-2 py-0.5 text-[9px] font-bold text-white">Opsional</span>
+                </div>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Daftarkan sensor biometrik perangkat ini untuk login lebih cepat tanpa mengetik kata sandi.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      if (!window.PublicKeyCredential) {
+                        alert('Peramban ini tidak mendukung WebAuthn biometrik.');
+                        return;
+                      }
+                      const chalRes = await apiFetch<{ challengeId: string; challenge: string }>(
+                        '/api/auth/webauthn/challenge',
+                        { method: 'POST', body: JSON.stringify({ username: user.Username }) }
+                      );
+                      const challengeBytes = base64UrlToUint8Array(chalRes.challenge);
+                      const userIdBytes = new TextEncoder().encode(`STAR-USER-${user.Username}`);
+                      const credential = (await navigator.credentials.create({
+                        publicKey: {
+                          challenge: challengeBytes,
+                          rp: { name: 'STAR Biometric Login' },
+                          user: {
+                            id: userIdBytes,
+                            name: user.Username,
+                            displayName: user.Nama_Lengkap,
+                          },
+                          pubKeyCredParams: [
+                            { type: 'public-key', alg: -7 },
+                            { type: 'public-key', alg: -257 },
+                          ],
+                          authenticatorSelection: {
+                            authenticatorAttachment: 'platform',
+                            userVerification: 'required',
+                            residentKey: 'preferred',
+                          },
+                          timeout: 45000,
+                          attestation: 'none',
+                        },
+                      })) as PublicKeyCredential | null;
+
+                      if (!credential || !credential.rawId) {
+                        alert('Pendaftaran biometrik dibatalkan.');
+                        return;
+                      }
+
+                      const credentialId = arrayBufferToBase64Url(credential.rawId);
+                      const pubKeyBytes = credential.response && 'getPublicKey' in credential.response && typeof (credential.response as any).getPublicKey === 'function'
+                        ? (credential.response as any).getPublicKey()
+                        : new ArrayBuffer(0);
+                      const publicKeyBase64 = arrayBufferToBase64Url(pubKeyBytes);
+
+                      await apiFetch('/api/auth/webauthn/register', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          challengeId: chalRes.challengeId,
+                          credentialId,
+                          publicKeyBase64,
+                        }),
+                      });
+
+                      alert('Biometrik FaceID / TouchID berhasil didaftarkan! Anda sekarang dapat masuk menggunakan biometrik.');
+                    } catch (err) {
+                      alert(err instanceof Error ? err.message : 'Gagal mendaftarkan biometrik.');
+                    }
+                  }}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 font-bold text-white hover:bg-emerald-700 transition"
+                >
+                  <Fingerprint className="h-4 w-4" />
+                  <span>Daftarkan FaceID / TouchID Perangkat Ini</span>
+                </button>
               </div>
 
               {/* Change / Reset Password Form */}
