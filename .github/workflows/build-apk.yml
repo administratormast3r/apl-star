@@ -1,0 +1,127 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build & Package Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Dependencies
+        run: |
+          npm ci || npm install
+
+      - name: Build Web Application (Vite + PWA)
+        run: |
+          npm run build
+
+      - name: Prepare Capacitor Android Project
+        run: |
+          if [ ! -d "android" ]; then
+            echo "Initializing Capacitor Android platform..."
+            npx cap add android
+          fi
+          echo "Syncing web assets to native Android project..."
+          npx cap sync android
+
+      - name: Ensure Android Permissions & Local Network Cleartext
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            echo "Configuring permissions and cleartext traffic in AndroidManifest.xml..."
+            # Enable cleartext traffic for local HTTP server (port 7410 on local LAN)
+            sed -i 's/<application /<application android:usesCleartextTraffic="true" /g' "$MANIFEST" 2>/dev/null || true
+            
+            # Ensure permissions are present
+            for PERM in \
+              "android.permission.INTERNET" \
+              "android.permission.ACCESS_NETWORK_STATE" \
+              "android.permission.CAMERA" \
+              "android.permission.ACCESS_FINE_LOCATION" \
+              "android.permission.ACCESS_COARSE_LOCATION" \
+              "android.permission.USE_BIOMETRIC" \
+              "android.permission.USE_FINGERPRINT"; do
+              if ! grep -q "$PERM" "$MANIFEST"; then
+                sed -i "/<\/manifest>/i \    <uses-permission android:name=\"$PERM\" \/>" "$MANIFEST"
+              fi
+            done
+          fi
+
+      - name: Build Android Debug APK
+        run: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Prepare Output Directory
+        run: |
+          mkdir -p release-apk
+          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ -f "$APK_SRC" ]; then
+            cp "$APK_SRC" release-apk/STAR-Attendance-v1.2.6.apk
+            cp "$APK_SRC" release-apk/STAR-Attendance-latest.apk
+            echo "APK generated successfully at release-apk/STAR-Attendance-v1.2.6.apk"
+          else
+            echo "Error: APK file not found at $APK_SRC"
+            exit 1
+          fi
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: STAR-Attendance-APK
+          path: release-apk/*.apk
+          retention-days: 30
+
+      - name: Create GitHub Release (On Tag Push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-apk/*.apk
+          name: "STAR Attendance Record ${{ github.ref_name }}"
+          body: |
+            ## STAR - School of Tarakanita Attendance Record
+            Android APK release built automatically by GitHub Actions.
+            
+            ### Fitur Utama:
+            - Presensi GPS Geofencing (Radius 100m)
+            - Sensor Hardware Fingerprint Biometrik & WebAuthn
+            - Barcode Scanner Kamera & Petugas Gerbang
+            - Sinkronisasi 13-Sheet Google Spreadsheet (v1.2.6)
+            - Dukungan Server Lokal (Port 7410) & Cloud
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

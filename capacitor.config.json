@@ -1,0 +1,10 @@
+{
+  "appId": "id.sch.tarakanita.star",
+  "appName": "STAR Tarakanita",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}

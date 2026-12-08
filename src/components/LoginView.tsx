@@ -389,7 +389,7 @@ export const LoginView: React.FC = () => {
       </main>
 
       <footer className="px-6 py-4 text-center text-xs text-slate-300 border-t border-white/10">
-        STAR — School of Tarakanita Attendance Record &middot; v1.2.5 - 2026 &middot; Antonius Seno Pratomo
+        STAR — School of Tarakanita Attendance Record &middot; v1.2.6 - 2026 &middot; Antonius Seno Pratomo
       </footer>
     </div>
   );

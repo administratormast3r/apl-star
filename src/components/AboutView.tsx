@@ -108,8 +108,8 @@ export const AboutView: React.FC = () => {
               </p>
               <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Perancang arsitektur sistem informasi presensi sekolah terpadu berbasis Progressive Web App (PWA),
-                sinkronisasi database Google Spreadsheet 13-Sheet (Code.gs v1.2.5), generate akun massal idempoten,
-                audit log aktivitas &amp; WhatsApp, validasi biometrik fingerprint, geofencing peta presisi, dan pelaporan digital 3 TTD Barcode.
+                sinkronisasi database Google Spreadsheet 13-Sheet (Code.gs v1.2.6), generate akun massal idempoten,
+                audit log aktivitas &amp; WhatsApp, validasi biometrik fingerprint, geofencing peta presisi, pelaporan digital 3 TTD Barcode, server lokal port 7410, serta otomatisasi build APK via GitHub Actions.
               </p>
             </div>
 
@@ -121,19 +121,19 @@ export const AboutView: React.FC = () => {
               <dl className="mt-2.5 space-y-2 text-xs">
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Versi Aplikasi</dt>
-                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.5 - 2026</dd>
+                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.6 - 2026</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Perangkat Didukung</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white">HP Android, iPhone, Tablet &amp; Desktop</dd>
+                  <dd className="font-semibold text-slate-900 dark:text-white">HP Android (PWA &amp; APK), iPhone, Tablet &amp; Desktop</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Mesin Database</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet (Users_Ortu) + Excel (.xlsx/.json)</dd>
+                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet (v1.2.6) + Excel (.xlsx/.json)</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="text-slate-500 dark:text-slate-400">Keamanan Sesi</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white">JWT + HttpOnly Cookie &amp; Prompt Sandi Awal</dd>
+                  <dt className="text-slate-500 dark:text-slate-400">Server Lokal &amp; Port</dt>
+                  <dd className="font-semibold text-slate-900 dark:text-white">Port 7410 (On-Premise LAN) / Port 3000 (Cloud)</dd>
                 </div>
               </dl>
             </div>
@@ -163,8 +163,8 @@ export const AboutView: React.FC = () => {
                 },
                 {
                   icon: Database,
-                  title: 'Database & Auto-Sync Terpadu (v1.2.5)',
-                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet (termasuk Users_Ortu, Fingerprint_ID, Log_WA, Log_Aktivitas, Role_Permissions & Alasan_Terlambat) dengan Code.gs v1.2.5 dan preservasi angka 0 di depan NISN.',
+                  title: 'Database & Auto-Sync Terpadu (v1.2.6)',
+                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet (termasuk Users_Ortu, Fingerprint_ID, Log_WA, Log_Aktivitas, Role_Permissions, Auto_WA_Presensi_Ortu & Alasan_Terlambat) dengan Code.gs v1.2.6 dan preservasi angka 0 di depan NISN.',
                 },
                 {
                   icon: FolderArchive,
@@ -253,7 +253,7 @@ export const AboutView: React.FC = () => {
               Dibuat &amp; dikembangkan oleh <strong>Antonius Seno Pratomo</strong>
             </span>
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-              STAR Versi 1.2.4 - 2026
+              STAR Versi 1.2.6 - 2026
             </span>
           </div>
         </div>

@@ -6,12 +6,20 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
+    "dev:local": "tsx server.ts --port 7410",
+    "start:local": "node server.ts --port 7410",
+    "server:local": "tsx server.ts --port 7410",
     "build": "vite build",
     "preview": "vite preview",
+    "cap:sync": "cap sync",
+    "build:apk": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@types/jsonwebtoken": "^9.0.10",

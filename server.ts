@@ -85,10 +85,31 @@ hasAdminPasscode();
 const vapidKeys = getOrCreateVapidKeys();
 webpush.setVapidDetails('mailto:admin@star-tarakanita.sch.id', vapidKeys.publicKey, vapidKeys.privateKey);
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+function resolveServerPort(): number {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    if ((args[i] === '--port' || args[i] === '-p') && args[i + 1]) {
+      const p = Number(args[i + 1]);
+      if (!Number.isNaN(p) && p > 0) return p;
+    }
+    if (args[i].startsWith('--port=')) {
+      const p = Number(args[i].split('=')[1]);
+      if (!Number.isNaN(p) && p > 0) return p;
+    }
+  }
+  if (process.env.PORT) {
+    const p = Number(process.env.PORT);
+    if (!Number.isNaN(p) && p > 0) return p;
+  }
+  // If running in AI Studio cloud preview environment, maintain port 3000
+  if (process.env.DEFAULT_APP_PORT || process.env.CONTROL_PLANE_PORT) {
+    return 3000;
+  }
+  // Default port for on-premise / local server computer
+  return 7410;
+}
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = resolveServerPort();
 const VALID_ROLES: UserRole[] = [
   'Admin',
   'Kepsek',
@@ -453,7 +474,7 @@ async function startServer() {
   app.get('/api/docs', (_req, res) => {
     res.json({
       title: 'STAR Attendance REST API (JWT Protected)',
-      version: '1.2.5',
+      version: '1.2.6',
       authScheme: 'Authorization: Bearer <JWT_TOKEN>',
       endpoints: [
         { method: 'GET', path: '/api/auth/status', auth: 'Public', desc: 'Cek status inisialisasi admin pertama kali & koneksi database.' },
@@ -476,7 +497,7 @@ async function startServer() {
         { method: 'POST', path: '/api/notifications/whatsapp', auth: 'Bearer JWT', desc: 'Proxy aman pengiriman pesan WhatsApp melalui Fonnte API & sinkron sheet Log_WA.' },
         { method: 'GET', path: '/api/activity-logs', auth: 'Bearer JWT (Admin/Kepsek/WKS)', desc: 'Riwayat log audit seluruh aktivitas aplikasi (tersinkron ke sheet Log_Aktivitas).' },
         { method: 'POST', path: '/api/cron/check-alpa', auth: 'Bearer JWT (Admin/WKS)', desc: 'Pengecekan otomatis jam 08:00 untuk siswa yang belum hadir + kirim WA Alpa.' },
-        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.5 (13 Sheet).' },
+        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.6 (13 Sheet).' },
         { method: 'GET/POST', path: '/api/backup & /api/restore', auth: 'Bearer JWT (Admin)', desc: 'Cadangkan & pulihkan 13-Sheet database (.json/.xlsx).' },
         { method: 'POST', path: '/api/admin/seed-sample', auth: 'Bearer JWT (Admin)', desc: 'Muat data percobaan Siswa, Guru, Kelas, Presensi, Izin & Pelanggaran tanpa membuat akun login.' },
         { method: 'POST', path: '/api/admin/reset-data', auth: 'Bearer JWT (Admin)', desc: 'Reset seluruh data ke 0/default dan hapus semua akun selain Admin.' },

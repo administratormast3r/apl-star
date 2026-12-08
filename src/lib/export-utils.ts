@@ -901,7 +901,7 @@ export async function exportBukuPanduanPDF(params: {
   const safeRole = params.roleLabel
     ? `_${params.roleLabel.replace(/[^a-zA-Z0-9]+/g, '_')}`
     : '';
-  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.5_${new Date().toISOString().slice(0, 10)}.pdf`;
+  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.6_${new Date().toISOString().slice(0, 10)}.pdf`;
   doc.save(fileName);
   return fileName;
 }

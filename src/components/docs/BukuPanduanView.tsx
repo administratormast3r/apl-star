@@ -83,8 +83,8 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
     { id: 'laporan', label: '4. Laporan & 3 TTD Barcode', icon: FileBarChart2 },
     { id: 'roles', label: '5. 7 Peran & Backup/Restore', icon: ShieldCheck },
     { id: 'database', label: '6. Pengaturan & Database Sync', icon: Database },
-    { id: 'script', label: '7. Script Google (v1.2.5)', icon: Code2 },
-    { id: 'api', label: '8. Mobile HP, Fonnte & REST API', icon: KeyRound },
+    { id: 'script', label: '7. Script Google (v1.2.6)', icon: Code2 },
+    { id: 'api', label: '8. Server Lokal 7410, APK & API', icon: KeyRound },
   ],
   Kepsek: [
     { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
@@ -155,10 +155,10 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
   },
   {
     name: 'Setting_Sekolah',
-    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Logo_Sekolah_URL | Banner_Sekolah_URL | Role_Permissions | JWT_Secret',
+    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_WA_Presensi_Ortu | Auto_Sync_Interval_Min | Spreadsheet_URL | Logo_Sekolah_URL | Banner_Sekolah_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Role_Permissions | JWT_Secret',
   },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
-  { name: 'Log_WA', cols: 'ID | Timestamp | Target_HP | Nama_Penerima | Jenis | Status | Detail' },
+  { name: 'Log_WA', cols: 'ID | Timestamp | Target_HP | Nama_Penerima | Jenis | Pesan | Status | Detail' },
   { name: 'Log_Aktivitas', cols: 'ID | Timestamp | Username | Nama | Role | Kategori | Aksi | Detail' },
 ];
 
@@ -167,7 +167,7 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
     {
       title: 'Koneksi Database Otomatis, Indikator Sync Header & Navigasi',
       points: [
-        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet (13 Sheet) dan Google Apps Script v1.2.5 bawaan SMA Tarakanita Citra Raya.',
+        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet (13 Sheet) dan Google Apps Script v1.2.6 bawaan SMA Tarakanita Citra Raya.',
         'Header atas menampilkan indikator sinkronisasi Google Sheets secara real-time: "Online" (data fingerprint & presensi tersinkron) atau "Pending Sync" (offline / ada antrean tertunda yang dapat diklik untuk sinkronisasi).',
         'Top Bar berisi pintasan utama, menu Scan Barcode & Fingerprint tersedia di Side Menu, dan akun baru hasil generate massal memakai Password awal = Username.',
       ],
@@ -191,9 +191,17 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
     {
       title: 'Sinkronisasi Database 13-Sheet, Log Aktivitas & WhatsApp Fonnte',
       points: [
-        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet (termasuk Users_Ortu), dan salin Code.gs v1.2.5.',
+        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet (termasuk Users_Ortu & Auto_WA_Presensi_Ortu), dan salin Code.gs v1.2.6.',
         'Tab Log Aktivitas Aplikasi mencatat seluruh aktivitas penting termasuk registrasi/reset Fingerprint dan alasan keterlambatan ke sheet Log_Aktivitas.',
         'Tab Fonnte WhatsApp API mengatur token device Fonnte serta log notifikasi masuk/terlambat/alpa 08:00 yang tersimpan ke sheet Log_WA.',
+      ],
+    },
+    {
+      title: 'Server Lokal Komputer (Port 7410) & Pembuatan APK Otomatis di GitHub',
+      points: [
+        'Aplikasi dapat dijalankan di komputer server lokal sekolah pada port 7410 via "npm run server:local" atau "npm run start:local", dengan fallback otomatis ke port 7410 jika dijalankan on-premise.',
+        'Setiap upload / push ke GitHub langsung memicu workflow GitHub Actions (.github/workflows/build-apk.yml) untuk mengompilasi dan menghasilkan file Android APK (STAR-Attendance-v1.2.6.apk).',
+        'File APK Android siap diunduh dari tab Actions -> Artifacts di GitHub untuk langsung dipasang di HP Android tanpa Google Play Store.',
       ],
     },
   ],
@@ -534,7 +542,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               roleLabel={roleLabel}
               caption={
                 role === 'Admin'
-                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.5) terhubung otomatis untuk SMA Tarakanita Citra Raya.'
+                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.6) terhubung otomatis untuk SMA Tarakanita Citra Raya.'
                   : `Tampilan Login ${roleLabel}: Langsung masuk menggunakan akun sekolah Anda tanpa perlu mengatur link database.`
               }
             />
@@ -851,7 +859,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 variant="database_sync"
                 role={role}
                 roleLabel={roleLabel}
-                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet, Log Aktivitas, dan Code.gs v1.2.5."
+                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet, Log Aktivitas, dan Code.gs v1.2.6."
               />
             </div>
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -860,7 +868,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </h3>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.5)
+                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.6)
                 </p>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>
@@ -870,7 +878,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     dan daftar struktur 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>).
                   </li>
                   <li>
-                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.5)</strong> juga berada langsung di tab{' '}
+                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.6)</strong> juga berada langsung di tab{' '}
                     <strong>Database &amp; Auto-Sync</strong> dengan format kolom Teks Polos (<code>@</code>) agar angka{' '}
                     <code>0</code> di depan NISN serta <code>Fingerprint_ID</code> selalu terjaga, sinkronisasi <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>.
                   </li>
@@ -898,7 +906,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <div className="px-5 py-3.5 flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.5)
+                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.6)
               </h4>
             </div>
             {SHEET_HEADERS.map((s) => (
@@ -926,7 +934,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.5</code>) — Siap Copy-Paste
+                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.6</code>) — Siap Copy-Paste
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Mendukung 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>), format Teks Polos (<code>@</code>) agar angka <code>0</code> di depan NISN terjaga,
@@ -998,14 +1006,77 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 <div className="flex items-center gap-2">
                   <Smartphone className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Akses Nyaman di Handphone Android, iPhone &amp; Tablet
+                    Akses Nyaman di Handphone Android, iPhone &amp; Tablet (PWA)
                   </h3>
                 </div>
                 <p>
                   Navigasi ponsel memakai drawer lipat di kiri atas, Top Bar ikon ringkas, dan otomatis memulihkan posisi
-                  menu terakhir bila halaman tidak sengaja tertutup.
+                  menu terakhir bila halaman tidak sengaja tertutup. Aplikasi dapat langsung dipasang sebagai PWA standalone dari browser.
                 </p>
               </div>
+
+              {/* PANDUAN SERVER KOMPUTER LOKAL PORT 7410 */}
+              <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 p-5 space-y-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <div className="flex items-center gap-2">
+                  <Rocket className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Server Komputer Lokal Sekolah (Port 7410)
+                  </h3>
+                </div>
+                <p>
+                  Aplikasi telah dikonfigurasi untuk dapat berjalan di server komputer lokal sekolah (on-premise / LAN) pada port <strong>7410</strong>:
+                </p>
+                <ol className="list-decimal pl-5 space-y-1.5 font-mono text-[11px]">
+                  <li>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Mode Development Server Lokal:</span>
+                    <br />
+                    <code>npm run dev:local</code> atau <code>npm run server:local</code>
+                  </li>
+                  <li>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Mode Production Server Lokal:</span>
+                    <br />
+                    <code>npm run build && npm run start:local</code>
+                  </li>
+                  <li>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Variabel Lingkungan (.env):</span>
+                    <br />
+                    Isi <code>PORT=7410</code> pada file <code>.env</code>. Saat dijalankan di komputer lokal tanpa cloud, server secara cerdas otomatis default ke port <strong>7410</strong>.
+                  </li>
+                  <li>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Akses Client Jaringan Sekolah:</span>
+                    <br />
+                    Perangkat di jaringan Wi-Fi sekolah dapat mengakses: <code>http://&lt;IP-Komputer-Server&gt;:7410</code>
+                  </li>
+                </ol>
+              </div>
+
+              {/* PANDUAN AUTO-BUILD APK DI GITHUB ACTIONS */}
+              <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-5 space-y-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Otomatisasi Build APK Android di GitHub Actions
+                  </h3>
+                </div>
+                <p>
+                  Setiap kali Anda mengunggah atau melakukan <code>git push</code> ke repository GitHub (branch apa pun atau tag versi), GitHub Actions secara otomatis langsung menjalankan alur pembuatan aplikasi APK Android (<strong>Capacitor Native Android Build</strong>):
+                </p>
+                <ol className="list-decimal pl-5 space-y-1.5 text-xs">
+                  <li>
+                    <strong>Alur Kerja Otomatis:</strong> File workflow <code>.github/workflows/build-apk.yml</code> otomatis terpicu saat push, mengompilasi kode web ke <code>dist</code>, menyinkronkan proyek Capacitor Android, dan memaketkan file <strong>APK Debug</strong>.
+                  </li>
+                  <li>
+                    <strong>Unduh APK Instan:</strong> Buka tab <strong>Actions</strong> pada repository GitHub Anda &rarr; klik run workflow terbaru &rarr; unduh file di bagian <strong>Artifacts: STAR-Attendance-APK</strong>.
+                  </li>
+                  <li>
+                    <strong>Izin Perangkat Terpadu:</strong> APK otomatis dilengkapi izin Kamera, GPS Geofencing, Sensor Fingerprint / Biometrik WebAuthn, serta koneksi HTTP lancar ke server lokal port 7410.
+                  </li>
+                  <li>
+                    <strong>Rilis Otomatis (Opsional):</strong> Jika Anda push dengan tag git (contoh <code>git tag v1.2.6 &amp;&amp; git push origin v1.2.6</code>), GitHub Actions langsung menerbitkan GitHub Release resmi berlampirkan file <code>.apk</code> siap unduh.
+                  </li>
+                </ol>
+              </div>
+
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                 <div className="flex items-center gap-2">
                   <MessageSquare className="h-4 w-4 text-emerald-600" />
