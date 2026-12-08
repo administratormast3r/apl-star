@@ -206,6 +206,35 @@ export async function resolveSafeRemoteUrl(
   return { ok: true, resolvedUrl: current.toString() };
 }
 
+function parseAppsScriptJson<T>(rawText: string): { ok: true; data: T } | { ok: false; error: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Respons kosong dari Google Apps Script.' };
+  }
+  if (trimmed.startsWith('<')) {
+    return {
+      ok: false,
+      error:
+        'Google Apps Script mengembalikan halaman HTML (bukan JSON). Pastikan Web App di-deploy dengan akses "Anyone" dan telah diotorisasi.',
+    };
+  }
+  try {
+    return { ok: true, data: JSON.parse(trimmed) as T };
+  } catch {
+    return { ok: false, error: 'Format respons Google Apps Script tidak valid (bukan JSON).' };
+  }
+}
+
+function formatFetchError(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    if (err.name === 'AbortError' || /abort/i.test(err.message)) {
+      return 'Koneksi ke Google Apps Script melebihi batas waktu (timeout). Silakan coba lagi.';
+    }
+    return err.message || fallback;
+  }
+  return fallback;
+}
+
 export async function pushToAppsScript(
   appsScriptUrl: string,
   action: string,
@@ -231,9 +260,9 @@ export async function pushToAppsScript(
     }
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 150000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(resolvedScript.resolvedUrl, {
       method: 'POST',
       redirect: 'follow',
@@ -248,18 +277,23 @@ export async function pushToAppsScript(
       }),
       signal: controller.signal,
     });
-    clearTimeout(timer);
 
     if (!res.ok) {
       return { synced: false, message: `Apps Script HTTP ${res.status}` };
     }
 
-    const json = (await res.json().catch(() => null)) as {
+    const rawText = await res.text();
+    const parsed = parseAppsScriptJson<{
       status?: string;
       message?: string;
       spreadsheetUrl?: string;
-    } | null;
+    }>(rawText);
 
+    if (!parsed.ok) {
+      return { synced: false, message: parsed.error };
+    }
+
+    const json = parsed.data;
     if (json?.status === 'error') {
       return {
         synced: false,
@@ -275,8 +309,10 @@ export async function pushToAppsScript(
   } catch (err) {
     return {
       synced: false,
-      message: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+      message: formatFetchError(err, 'Gagal menghubungi Google Apps Script.'),
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -302,38 +338,47 @@ export async function pullFromAppsScript(
     }
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 150000);
   try {
     const target = new URL(resolvedScript.resolvedUrl);
     target.searchParams.set('action', 'getAll');
     if (resolvedSheetUrl) {
       target.searchParams.set('spreadsheetUrl', resolvedSheetUrl);
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(target.toString(), {
       method: 'GET',
       redirect: 'follow',
       signal: controller.signal,
     });
-    clearTimeout(timer);
     if (!res.ok) {
       return { ok: false, error: `Apps Script merespons HTTP ${res.status}` };
     }
-    const json = (await res.json()) as {
+    const rawText = await res.text();
+    const parsed = parseAppsScriptJson<{
       status?: string;
       message?: string;
       spreadsheetUrl?: string;
       data?: Record<string, unknown[]>;
-    };
+    }>(rawText);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error };
+    }
+    const json = parsed.data;
     if (json.status === 'error') {
       return { ok: false, error: json.message || 'Google Apps Script mengembalikan error.' };
+    }
+    if (!json.data || typeof json.data !== 'object') {
+      return { ok: false, error: 'Data sheet tidak ditemukan dalam respons Google Apps Script.' };
     }
     return { ok: true, data: json.data, spreadsheetUrl: json.spreadsheetUrl };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Gagal menarik data dari Apps Script.',
+      error: formatFetchError(err, 'Gagal menarik data dari Apps Script.'),
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -359,28 +404,32 @@ export async function pingAppsScript(
     }
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const target = new URL(resolvedScript.resolvedUrl);
     target.searchParams.set('action', 'ping');
     if (resolvedSheetUrl) {
       target.searchParams.set('spreadsheetUrl', resolvedSheetUrl);
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
     const res = await fetch(target.toString(), {
       method: 'GET',
       redirect: 'follow',
       signal: controller.signal,
     });
-    clearTimeout(timer);
     if (!res.ok) {
       return { ok: false, error: `Apps Script merespons HTTP ${res.status}` };
     }
-    const json = (await res.json()) as {
+    const rawText = await res.text();
+    const parsed = parseAppsScriptJson<{
       status?: string;
       message?: string;
       spreadsheetUrl?: string;
-    };
+    }>(rawText);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error };
+    }
+    const json = parsed.data;
     if (json.status === 'error') {
       return { ok: false, error: json.message || 'Google Apps Script mengembalikan error.' };
     }
@@ -392,7 +441,9 @@ export async function pingAppsScript(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Gagal menghubungi Google Apps Script.',
+      error: formatFetchError(err, 'Gagal menghubungi Google Apps Script.'),
     };
+  } finally {
+    clearTimeout(timer);
   }
 }

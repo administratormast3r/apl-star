@@ -167,7 +167,8 @@ function findGuruForAuthUser(
 
 function getWalasClassForUser(username: string, nisnNip: string): string {
   const db = getDb();
-  const user = db.Users.find((u) => u.Username === username);
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const user = db.Users.find((u) => u.Username.toLowerCase() === cleanUser);
   const guru = findGuruForAuthUser(db, username, nisnNip, user?.Nama_Lengkap);
   return guru?.Kelas_Wali || '';
 }
@@ -732,7 +733,8 @@ async function startServer() {
     try {
       const payload = verifyJwt(token);
       const db = getDb();
-      const user = db.Users.find((u) => u.Username === payload.username);
+      const cleanPayloadUser = String(payload.username || '').trim().toLowerCase();
+      const user = db.Users.find((u) => u.Username.toLowerCase() === cleanPayloadUser);
       if (!user) {
         clearSessionCookie(res);
         res.status(401).json({ error: 'Akun tidak ditemukan.' });
@@ -774,7 +776,8 @@ async function startServer() {
 
   app.get('/api/auth/me', (req: AuthenticatedRequest, res) => {
     const db = getDb();
-    const user = db.Users.find((u) => u.Username === req.authUser?.username);
+    const cleanReqUser = String(req.authUser?.username || '').trim().toLowerCase();
+    const user = db.Users.find((u) => u.Username.toLowerCase() === cleanReqUser);
     if (!user) {
       res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
       return;
@@ -816,7 +819,8 @@ async function startServer() {
       return;
     }
     const db = getDb();
-    const idx = db.Users.findIndex((u) => u.Username === req.authUser?.username);
+    const cleanReqUser = String(req.authUser?.username || '').trim().toLowerCase();
+    const idx = db.Users.findIndex((u) => u.Username.toLowerCase() === cleanReqUser);
     if (idx === -1) {
       res.status(404).json({ error: 'Akun tidak ditemukan.' });
       return;

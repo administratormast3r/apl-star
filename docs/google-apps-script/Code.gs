@@ -208,19 +208,23 @@ function getTargetSpreadsheet(spreadsheetUrlOrId) {
   return created;
 }
 
-function setupSheets(spreadsheetUrlOrId) {
+function setupSheets(spreadsheetUrlOrId, forceFormatAll) {
   const ss = getTargetSpreadsheet(spreadsheetUrlOrId);
   if (!ss) {
     throw new Error('Tidak dapat mengakses atau membuat Google Spreadsheet.');
   }
+  const shouldFormatAll = forceFormatAll !== false;
   Object.keys(SHEET_SCHEMA).forEach(function (name) {
     let sheet = ss.getSheetByName(name);
+    let createdOrUpdated = false;
     if (!sheet) {
       sheet = ss.insertSheet(name);
+      createdOrUpdated = true;
     }
     const headers = SHEET_SCHEMA[name];
     if (sheet.getLastRow() === 0) {
       sheet.appendRow(headers);
+      createdOrUpdated = true;
     } else {
       const firstRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), headers.length)).getValues()[0];
       const needsHeaderUpdate = headers.some(function (col, idx) {
@@ -228,11 +232,14 @@ function setupSheets(spreadsheetUrlOrId) {
       });
       if (needsHeaderUpdate) {
         sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+        createdOrUpdated = true;
       }
     }
-    // Pastikan seluruh kolom ID/NISN/NIP/Username/Jam berformat Plain Text '@'
-    const maxRows = Math.max(sheet.getMaxRows() - 1, 1);
-    applyTextColumnFormats(sheet, headers, 2, maxRows);
+    // Format kolom teks '@' hanya saat sheet baru/berubah, setup manual, atau ensureAndSyncAll
+    if (shouldFormatAll || createdOrUpdated) {
+      const maxRows = Math.max(sheet.getMaxRows() - 1, 1);
+      applyTextColumnFormats(sheet, headers, 2, maxRows);
+    }
   });
   return ss;
 }
@@ -314,8 +321,8 @@ function replaceSheetRows(ss, sheetName, rawRows) {
 function doGet(e) {
   try {
     const spreadsheetUrl = (e && e.parameter && e.parameter.spreadsheetUrl) || '';
-    const ss = setupSheets(spreadsheetUrl);
     const action = (e && e.parameter && e.parameter.action) || 'getAll';
+    const ss = setupSheets(spreadsheetUrl, action === 'setup');
     if (action === 'getAll') {
       const payload = {};
       Object.keys(SHEET_SCHEMA).forEach(function (name) {
@@ -352,7 +359,7 @@ function doPost(e) {
       (data && data.Spreadsheet_URL) ||
       '';
 
-    const ss = setupSheets(spreadsheetUrl);
+    const ss = setupSheets(spreadsheetUrl, action === 'ensureAndSyncAll');
     const keyMap = {
       Users: 'Username',
       Users_Siswa: 'Username',
