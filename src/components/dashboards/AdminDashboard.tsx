@@ -4504,7 +4504,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   <div className="space-y-2.5 max-w-2xl">
                     <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
                       <FileSpreadsheet className="h-3.5 w-3.5" />
-                      <span>BASIS DATA GOOGLE SPREADSHEET · VERSI 1.2.3</span>
+                      <span>BASIS DATA GOOGLE SPREADSHEET · VERSI 1.2.6</span>
                     </div>
                     <h3 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
                       Basis Data Spreadsheet — {setting.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
@@ -4665,7 +4665,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className={`${cardCls} space-y-3`}>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.5)
+                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.6)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>Fingerprint_ID</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
@@ -4707,7 +4707,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Script Google Apps Script (Database Spreadsheet v1.2.5)
+                        Script Google Apps Script (Database Spreadsheet v1.2.6)
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, kolom biometrik <code>Fingerprint_ID</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, <code>Alasan_Terlambat</code>, format Plain Text, dan cek Alpa 08:00).

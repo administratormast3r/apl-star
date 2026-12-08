@@ -1,11 +1,18 @@
 /**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.2.4 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.2.6 - 2026 | Developer: Antonius Seno Pratomo
  *
  * =========================================================================
  * CATATAN PERUBAHAN (VERSION HISTORY)
  * =========================================================================
+ * [Versi 1.2.6 - 2026] (Integrasi Notifikasi Ortu: Auto-WA Setting, Bulk Blast & Push PWA)
+ * - Menambahkan kolom 'Auto_WA_Presensi_Ortu' pada sheet 'Setting_Sekolah' untuk sinkronisasi
+ *   toggle pengiriman WA otomatis ke orang tua saat siswa presensi.
+ * - Memperbarui cekAlpaOtomatis() agar mematuhi pengaturan 'Auto_WA_Presensi_Ortu' dari sheet Setting_Sekolah.
+ * - Mendukung pencatatan batch log WhatsApp dari broadcast massal Wali Kelas (Presensi Harian & Rekap Bulanan).
+ * - Menegaskan toleransi NIP kosong pada sheet 'Guru' (keyMap fallback ke 'Nama_Guru') untuk guru honorer/GTT.
+ *
  * [Versi 1.2.5 - 2026] (Sheet Khusus Akun Orang Tua: Users_Ortu)
  * - Menambahkan sheet khusus 'Users_Ortu' untuk memisahkan akun orang tua dari siswa.
  * - Total sheet menjadi 13 Sheet terstruktur.
@@ -66,7 +73,7 @@
  * =========================================================================
  */
 
-const SCRIPT_VERSION = '1.2.5';
+const SCRIPT_VERSION = '1.2.6';
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
 const SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
 
@@ -88,6 +95,7 @@ const SHEET_SCHEMA = {
     'Radius_Meter',
     'Jam_Batas_Terlambat',
     'Jam_Pulang_Min',
+    'Auto_WA_Presensi_Ortu',
     'Auto_Sync_Interval_Min',
     'Spreadsheet_URL',
     'Logo_Sekolah_URL',
@@ -422,6 +430,14 @@ function cekAlpaOtomatis() {
   const today = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
   const nowIso = new Date().toISOString();
   const token = PropertiesService.getScriptProperties().getProperty('FONNTE_TOKEN') || '';
+  const settingRows = sheetToObjects(ss, 'Setting_Sekolah');
+  const setting = settingRows && settingRows.length > 0 ? settingRows[0] : null;
+  const autoWaEnabled = setting
+    ? setting.Auto_WA_Presensi_Ortu === true ||
+      String(setting.Auto_WA_Presensi_Ortu).toUpperCase() === 'TRUE' ||
+      String(setting.Auto_WA_Presensi_Ortu) === '1'
+    : false;
+
   const siswaList = sheetToObjects(ss, 'Siswa');
   const presensiToday = sheetToObjects(ss, 'Presensi').filter(function (p) {
     return String(p.Tanggal).slice(0, 10) === today;
@@ -431,6 +447,7 @@ function cekAlpaOtomatis() {
   presensiToday.forEach(function (p) { hadirSet[String(p.NISN)] = true; });
 
   let alpaCount = 0;
+  let waSentCount = 0;
   siswaList.forEach(function (s) {
     const nisnStr = String(s.NISN || '').trim();
     if (!nisnStr) return;
@@ -456,11 +473,12 @@ function cekAlpaOtomatis() {
         Kelas: s.Kelas,
         Jenis_Pelanggaran: 'Alpa',
         Keterangan: 'Belum tercatat hadir melewati pukul 08:00 (Apps Script Trigger).',
-        Tindak_Lanjut: 'WA Otomatis ke Orang Tua'
+        Tindak_Lanjut: autoWaEnabled ? 'WA Otomatis ke Orang Tua' : 'Tercatat Alpa Sistem'
       });
-      const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas. Terima kasih - STAR';
-      if (s.No_HP_Ortu) {
+      if (s.No_HP_Ortu && autoWaEnabled) {
+        const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas. Terima kasih - STAR';
         const waRes = kirimFonnteWA(token, s.No_HP_Ortu, msg);
+        waSentCount += 1;
         upsertRow(ss, 'Log_WA', 'ID', {
           ID: 'WA-GAS-' + today + '-' + nisnStr,
           Timestamp: nowIso,
@@ -483,6 +501,6 @@ function cekAlpaOtomatis() {
     Role: 'System',
     Kategori: 'Presensi',
     Aksi: 'Auto Check Alpa 08:00',
-    Detail: 'Pengecekan otomatis selesai pada ' + today + ': ' + alpaCount + ' siswa ditandai Alpa.'
+    Detail: 'Pengecekan otomatis selesai pada ' + today + ': ' + alpaCount + ' siswa ditandai Alpa (' + waSentCount + ' notif WA dikirim, Auto-WA: ' + (autoWaEnabled ? 'Aktif' : 'Nonaktif') + ').'
   });
 }

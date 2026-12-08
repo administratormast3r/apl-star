@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Code2, Copy, FileSpreadsheet, KeyRound, Rocket } from 'lucide-react';
 import { TablePagination } from '../ui/TablePagination';
 
-const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs (v1.2.5)
+const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs (v1.2.6)
 // 1. Buat Google Spreadsheet dengan 13 Sheet:
 //    Users | Users_Siswa | Users_Ortu | Users_Guru | Siswa | Guru | Kelas | Presensi | Izin | Setting_Sekolah | Pelanggaran | Log_WA | Log_Aktivitas
 // 2. Buka Extensions -> Apps Script -> Tempel kode Code.gs
@@ -20,9 +20,9 @@ const SHEET_HEADERS = [
   { name: 'Kelas', cols: 'Nama_Kelas | Tingkat | Wali_Kelas_NIP | Kapasitas' },
   { name: 'Presensi', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jam_Masuk | Jam_Pulang | Status | Foto_Bukti_URL | Latitude | Longitude | Jarak_Meter | Metode | Mata_Pelajaran | Dicatat_Oleh | Alasan_Terlambat' },
   { name: 'Izin', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis | Alasan | Bukti_Foto_URL | Status_Approve | Diapprove_Oleh | Durasi_Hari | Tipe_Pemohon' },
-  { name: 'Setting_Sekolah', cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_Sync_Interval_Min | Spreadsheet_URL | Logo_Sekolah_URL | Banner_Sekolah_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Role_Permissions | JWT_Secret' },
+  { name: 'Setting_Sekolah', cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_WA_Presensi_Ortu | Auto_Sync_Interval_Min | Spreadsheet_URL | Logo_Sekolah_URL | Banner_Sekolah_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Role_Permissions | JWT_Secret' },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
-  { name: 'Log_WA', cols: 'ID | Timestamp | Target_HP | Nama_Penerima | Jenis | Status | Detail' },
+  { name: 'Log_WA', cols: 'ID | Timestamp | Target_HP | Nama_Penerima | Jenis | Pesan | Status | Detail' },
   { name: 'Log_Aktivitas', cols: 'ID | Timestamp | Username | Nama | Role | Kategori | Aksi | Detail' },
 ];
 
@@ -58,7 +58,7 @@ export const SetupAndApiDocsView: React.FC = () => {
             Panduan Integrasi Google Sheets, Fonnte, &amp; Dokumentasi REST API (JWT)
           </h3>
           <p className="text-xs text-slate-500">
-            Referensi setup produksi, struktur 13 Sheet, Apps Script v1.2.5 trigger 08:00, dan endpoint pihak ketiga.
+            Referensi setup produksi, struktur 13 Sheet, Apps Script v1.2.6 trigger 08:00, dan endpoint pihak ketiga.
           </p>
         </div>
 
@@ -131,8 +131,9 @@ export const SetupAndApiDocsView: React.FC = () => {
             <ol className="mt-2 list-decimal pl-5 space-y-1">
               <li>Daftar / masuk di dashboard Fonnte dan hubungkan perangkat WhatsApp resmi sekolah via Scan QR.</li>
               <li>Salin <strong>API Token</strong> device Anda dari dashboard Fonnte.</li>
-              <li>Masukkan token di menu <strong>Setting Fonnte Token</strong> pada Dashboard Admin (atau set variabel server <code>FONNTE_TOKEN</code>).</li>
-              <li>Setiap absen berhasil akan otomatis mengirim <code>POST https://api.fonnte.com/send</code> ke <code>No_HP_Ortu</code>.</li>
+              <li>
+                Pengiriman WA presensi harian otomatis dapat diaktifkan/dinonaktifkan melalui toggle <strong>Kirim Notifikasi WA Otomatis</strong> di Pengaturan Sekolah. Wali Kelas juga dapat melakukan broadcast presensi harian &amp; rekap bulanan ke orang tua (via Gateway Fonnte Server atau Peluncur Antrean WA Pribadi tanpa gateway).
+              </li>
             </ol>
           </div>
           <div className="pt-3 border-t border-slate-100">

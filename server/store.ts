@@ -1015,6 +1015,13 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
       if (typeof r.Jam_Pulang_Min === 'string' && r.Jam_Pulang_Min.trim()) {
         nextSettings.Jam_Pulang_Min = r.Jam_Pulang_Min.trim().replace(/^'/, '');
       }
+      if (typeof r.Auto_WA_Presensi_Ortu === 'boolean') {
+        nextSettings.Auto_WA_Presensi_Ortu = r.Auto_WA_Presensi_Ortu;
+      } else if (typeof r.Auto_WA_Presensi_Ortu === 'string' && r.Auto_WA_Presensi_Ortu.trim()) {
+        nextSettings.Auto_WA_Presensi_Ortu =
+          r.Auto_WA_Presensi_Ortu.trim().toUpperCase() === 'TRUE' ||
+          r.Auto_WA_Presensi_Ortu.trim() === '1';
+      }
       if (Number.isFinite(Number(r.Auto_Sync_Interval_Min)) && Number(r.Auto_Sync_Interval_Min) >= 0) {
         nextSettings.Auto_Sync_Interval_Min = Number(r.Auto_Sync_Interval_Min);
       }
