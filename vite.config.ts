@@ -115,6 +115,9 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: ['recharts', 'react-is'],
+    },
     server: {
       host: '0.0.0.0',
       port: 3000,
