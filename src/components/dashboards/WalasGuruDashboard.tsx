@@ -1,15 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   Edit3,
+  ExternalLink,
   FileDown,
   FileSpreadsheet,
+  MessageSquare,
+  Play,
   QrCode,
   Search,
   Send,
   UserCheck,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { buildRekapRows, exportRekapExcel, exportRekapPDF } from '../../lib/export-utils';
@@ -65,6 +73,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   };
   const saved = loadSavedFilter();
 
+  const todayISO = new Date().toISOString().slice(0, 10);
   const [selectedMonth, setSelectedMonth] = useState(saved.month || new Date().toISOString().slice(0, 7));
   const [selectedKelas, setSelectedKelas] = useState(saved.kelas || '');
   const [selectedMapel, setSelectedMapel] = useState(saved.mapel || guru?.Mata_Pelajaran || 'Informatika');
@@ -73,9 +82,29 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   const [manualAlasanTerlambat, setManualAlasanTerlambat] = useState('');
   const [notice, setNotice] = useState('');
   const [lastExportedFile, setLastExportedFile] = useState('');
+  const [selectedParentNisns, setSelectedParentNisns] = useState<string[]>([]);
+  const [waMessageTemplate, setWaMessageTemplate] = useState(
+    'Yth. Bapak/Ibu Orang Tua/Wali dari [Nama Siswa], berikut kami sampaikan rekap kehadiran ananda di kelas [Kelas] per bulan [Bulan]: Hadir: [Hadir], Terlambat: [Terlambat], Izin: [Izin], Sakit: [Sakit], Alpa: [Alpa]. Persentase: [Persentase]%. Kedisiplinan yang Terdata dengan Presisi. — [NamaWalas] (Wali Kelas)'
+  );
+  const [waSendMode, setWaSendMode] = useState<'harian' | 'bulanan'>('harian');
+  const [waDailyDate, setWaDailyDate] = useState(todayISO);
+  const [waDailyTemplate, setWaDailyTemplate] = useState(
+    'Yth. Bapak/Ibu Orang Tua/Wali dari [Nama Siswa], berikut kami sampaikan presensi harian ananda di kelas [Kelas] pada tanggal [Tanggal]: Status: [Status] (Jam Masuk: [JamMasuk], Jam Pulang: [JamPulang]). Keterangan: [Keterangan]. Kedisiplinan yang Terdata dengan Presisi. — [NamaWalas] (Wali Kelas)'
+  );
+  const [selectedDailyNisns, setSelectedDailyNisns] = useState<string[]>([]);
+  const [walasPhoneInput, setWalasPhoneInput] = useState(guru?.No_HP_Guru || user?.No_HP || '');
+  const [queueModalOpen, setQueueModalOpen] = useState(false);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [copiedBroadcast, setCopiedBroadcast] = useState(false);
+  const [bulkSendingBusy, setBulkSendingBusy] = useState(false);
+
+  useEffect(() => {
+    if (!walasPhoneInput && (guru?.No_HP_Guru || user?.No_HP)) {
+      setWalasPhoneInput(guru?.No_HP_Guru || user?.No_HP || '');
+    }
+  }, [guru, user]);
 
   // Filters: Absensi Kelas Saya (Per Hari)
-  const todayISO = new Date().toISOString().slice(0, 10);
   const [kelasDayFilter, setKelasDayFilter] = useState(todayISO);
   const [kelasAllDays, setKelasAllDays] = useState(false);
   const [kelasStatusFilter, setKelasStatusFilter] = useState<string>('ALL');
@@ -172,6 +201,111 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     (p) => p.Tanggal.startsWith(selectedMonth) && (!activeKelas || p.Kelas === activeKelas)
   );
   const rekapRows = buildRekapRows(filteredSiswa, monthPresensi);
+
+  const selectedQueueItems = useMemo(() => {
+    if (waSendMode === 'harian') {
+      return selectedDailyNisns
+        .map((nisn) => {
+          const s = filteredSiswa.find((x) => x.NISN === nisn);
+          if (!s) return null;
+          const rec = presensiList.find(
+            (p) => p.NISN === s.NISN && p.Tanggal === waDailyDate && (!activeKelas || p.Kelas === activeKelas)
+          );
+          const status = rec?.Status || 'Belum Absen';
+          const jamMasuk = rec?.Jam_Masuk || '-';
+          const jamPulang = rec?.Jam_Pulang || '-';
+          const ket = rec?.Alasan_Terlambat || (rec?.Metode ? `Metode: ${rec.Metode}` : '-');
+          const ortuPhone = s.No_HP_Ortu || '';
+          const msg = waDailyTemplate
+            .replaceAll('[Nama Siswa]', s.Nama)
+            .replaceAll('[Kelas]', activeKelas)
+            .replaceAll('[Tanggal]', waDailyDate)
+            .replaceAll('[Status]', status)
+            .replaceAll('[JamMasuk]', jamMasuk)
+            .replaceAll('[JamPulang]', jamPulang)
+            .replaceAll('[Keterangan]', ket)
+            .replaceAll('[NamaWalas]', guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas');
+          return {
+            nisn: s.NISN,
+            nama: s.Nama,
+            kelas: activeKelas,
+            phone: ortuPhone,
+            status,
+            detail: `Masuk: ${jamMasuk} · Pulang: ${jamPulang}`,
+            message: msg,
+            waUrl: ortuPhone
+              ? `https://wa.me/${ortuPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(msg)}`
+              : '',
+          };
+        })
+        .filter(Boolean) as Array<{
+        nisn: string;
+        nama: string;
+        kelas: string;
+        phone: string;
+        status: string;
+        detail: string;
+        message: string;
+        waUrl: string;
+      }>;
+    } else {
+      return selectedParentNisns
+        .map((nisn) => {
+          const r = rekapRows.find((x) => x.nisn === nisn);
+          if (!r) return null;
+          const siswaObj = siswaList.find((s) => s.NISN === r.nisn);
+          const ortuPhone = siswaObj?.No_HP_Ortu || '';
+          const msg = waMessageTemplate
+            .replaceAll('[Nama Siswa]', r.nama)
+            .replaceAll('[Kelas]', activeKelas)
+            .replaceAll('[Bulan]', selectedMonth)
+            .replaceAll('[Hadir]', String(r.hadir))
+            .replaceAll('[Terlambat]', String(r.terlambat))
+            .replaceAll('[Izin]', String(r.izin))
+            .replaceAll('[Sakit]', String(r.sakit))
+            .replaceAll('[Alpa]', String(r.alpa))
+            .replaceAll('[Persentase]', String(r.persentase))
+            .replaceAll('[NamaWalas]', guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas');
+          return {
+            nisn: r.nisn,
+            nama: r.nama,
+            kelas: activeKelas,
+            phone: ortuPhone,
+            status: `${r.persentase}% Hadir`,
+            detail: `H:${r.hadir} T:${r.terlambat} I:${r.izin} S:${r.sakit} A:${r.alpa}`,
+            message: msg,
+            waUrl: ortuPhone
+              ? `https://wa.me/${ortuPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(msg)}`
+              : '',
+          };
+        })
+        .filter(Boolean) as Array<{
+        nisn: string;
+        nama: string;
+        kelas: string;
+        phone: string;
+        status: string;
+        detail: string;
+        message: string;
+        waUrl: string;
+      }>;
+    }
+  }, [
+    waSendMode,
+    selectedDailyNisns,
+    selectedParentNisns,
+    filteredSiswa,
+    rekapRows,
+    presensiList,
+    waDailyDate,
+    activeKelas,
+    waDailyTemplate,
+    guru,
+    user,
+    siswaList,
+    selectedMonth,
+    waMessageTemplate,
+  ]);
 
   const filteredKelasPresensi = useMemo(() => {
     const q = kelasSearchQuery.trim().toLowerCase();
@@ -489,6 +623,93 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Gagal mengirim rekap via Fonnte.');
+    }
+  };
+
+  const handleKirimSekaligusServer = async () => {
+    const validItems = selectedQueueItems.filter((i) => Boolean(i.phone));
+    if (validItems.length === 0) {
+      setNotice('Tidak ada nomor WhatsApp orang tua yang valid dari siswa terpilih.');
+      return;
+    }
+    setBulkSendingBusy(true);
+    try {
+      await runBlockingTask(
+        'Mengirim Pesan WhatsApp Massal ke Orang Tua...',
+        async () => {
+          const res = await apiFetch<{
+            total: number;
+            successCount: number;
+            simCount: number;
+            failCount: number;
+          }>('/api/notifications/whatsapp/bulk', {
+            method: 'POST',
+            body: JSON.stringify({
+              senderWa: walasPhoneInput,
+              batchTitle:
+                waSendMode === 'harian'
+                  ? `WA Presensi Harian ${waDailyDate}`
+                  : `WA Rekap ${selectedMonth}`,
+              items: validItems.map((i) => ({
+                targetHp: i.phone,
+                namaPenerima: `Orang Tua ${i.nama}`,
+                jenis:
+                  waSendMode === 'harian'
+                    ? `Presensi Harian ${waDailyDate}`
+                    : `Rekap Presensi ${selectedMonth}`,
+                message: i.message,
+                nisn: i.nisn,
+              })),
+            }),
+          });
+          const desc =
+            res.successCount > 0
+              ? `${res.successCount} pesan berhasil dikirim langsung via Fonnte Gateway`
+              : `${res.simCount} pesan dicatat dalam log simulasi (Token Fonnte belum aktif di server)`;
+          setNotice(
+            `Kirim Sekaligus Selesai: ${res.total} total diproses (${desc}${
+              res.failCount > 0 ? `, ${res.failCount} gagal` : ''
+            }).`
+          );
+          await loadAll();
+        },
+        `Mengirim ${waSendMode === 'harian' ? 'presensi harian' : 'rekap bulanan'} ke ${
+          validItems.length
+        } orang tua siswa terpilih.`
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Gagal mengirim pesan WhatsApp massal.');
+    } finally {
+      setBulkSendingBusy(false);
+    }
+  };
+
+  const handleCopyAllBroadcast = async () => {
+    if (selectedQueueItems.length === 0) return;
+    const lines = [
+      `*STAR - Presensi Siswa Kelas ${activeKelas}* (${
+        waSendMode === 'harian' ? waDailyDate : selectedMonth
+      })`,
+      `Pengirim: ${guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas'} (${
+        walasPhoneInput || 'Wali Kelas'
+      })`,
+      '----------------------------------------',
+      ...selectedQueueItems.map((item, idx) => {
+        return `[${idx + 1}] ${item.nama} (${item.nisn})\nNo. WA: ${
+          item.phone || '(Kosong)'
+        }\nStatus: ${item.status} (${item.detail})\nPesan:\n${
+          item.message
+        }\n----------------------------------------`;
+      }),
+    ].join('\n');
+
+    try {
+      await navigator.clipboard.writeText(lines);
+      setCopiedBroadcast(true);
+      setTimeout(() => setCopiedBroadcast(false), 3000);
+      setNotice(`Daftar pesan ${selectedQueueItems.length} siswa berhasil disalin ke clipboard.`);
+    } catch {
+      setNotice('Gagal menyalin teks ke clipboard.');
     }
   };
 
@@ -1227,8 +1448,551 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
         </div>
       )}
 
+      {/* WALAS: Kirim WhatsApp Harian & Bulanan ke Orang Tua */}
+      {activeTab === 'kirim-laporan' && roleMode === 'Walas' && (
+        <div className="space-y-6">
+          <div className={`${cardCls} space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Send className="h-4 w-4 text-[#D4AF37]" />
+                  <span>Kirim WhatsApp Presensi ke Orang Tua (Harian &amp; Rekap Bulanan)</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Pilih mode pengiriman (Harian atau Rekap Bulanan), centang siswa kelas {activeKelas} satu per satu atau pilih semua, lalu kirim pesan langsung via tautan WhatsApp dari nomor Anda ({walasPhoneInput || 'Belum diisi'}).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">No. WA Walas:</label>
+                <input
+                  type="text"
+                  value={walasPhoneInput}
+                  onChange={(e) => setWalasPhoneInput(e.target.value)}
+                  placeholder="6281234567890"
+                  className={`${inputCls} font-mono w-40`}
+                />
+              </div>
+            </div>
+
+            {/* Mode Selector & Date / Month pickers */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWaSendMode('harian')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    waSendMode === 'harian'
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  Mode Presensi Harian
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWaSendMode('bulanan')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    waSendMode === 'bulanan'
+                      ? 'bg-[#1E3A8A] text-white'
+                      : 'border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  Mode Rekap Bulanan
+                </button>
+              </div>
+
+              {waSendMode === 'harian' ? (
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Tanggal Harian:</label>
+                  <input
+                    type="date"
+                    value={waDailyDate}
+                    onChange={(e) => setWaDailyDate(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Bulan Rekap:</label>
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Template editor */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Template Pesan WhatsApp ({waSendMode === 'harian' ? 'Harian' : 'Bulanan'})
+              </label>
+              <textarea
+                rows={3}
+                value={waSendMode === 'harian' ? waDailyTemplate : waMessageTemplate}
+                onChange={(e) => {
+                  if (waSendMode === 'harian') setWaDailyTemplate(e.target.value);
+                  else setWaMessageTemplate(e.target.value);
+                }}
+                className={`w-full ${inputCls}`}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                {waSendMode === 'harian' ? (
+                  <>Variabel: <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Nama Siswa]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Kelas]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Tanggal]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Status]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[JamMasuk]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[JamPulang]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Keterangan]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[NamaWalas]</code>.</>
+                ) : (
+                  <>Variabel: <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Nama Siswa]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Kelas]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Bulan]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Hadir]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Terlambat]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Izin]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Sakit]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Alpa]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[Persentase]</code>, <code className="text-[#1E3A8A] dark:text-[#D4AF37]">[NamaWalas]</code>.</>
+                )}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (waSendMode === 'harian') {
+                      if (selectedDailyNisns.length === filteredSiswa.length) {
+                        setSelectedDailyNisns([]);
+                      } else {
+                        setSelectedDailyNisns(filteredSiswa.map((s) => s.NISN));
+                      }
+                    } else {
+                      if (selectedParentNisns.length === rekapRows.length) {
+                        setSelectedParentNisns([]);
+                      } else {
+                        setSelectedParentNisns(rekapRows.map((r) => r.nisn));
+                      }
+                    }
+                  }}
+                  className="rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {(waSendMode === 'harian' ? selectedDailyNisns.length : selectedParentNisns.length) ===
+                  (waSendMode === 'harian' ? filteredSiswa.length : rekapRows.length)
+                    ? 'Batalkan Semua Pilihan'
+                    : 'Pilih Semua Siswa'}
+                </button>
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                  Terpilih:{' '}
+                  <span className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                    {waSendMode === 'harian' ? selectedDailyNisns.length : selectedParentNisns.length}
+                  </span>{' '}
+                  dari {waSendMode === 'harian' ? filteredSiswa.length : rekapRows.length} siswa
+                </span>
+              </div>
+
+              {/* Action Buttons for Kirim Sekaligus */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedQueueItems.length === 0 || bulkSendingBusy}
+                  onClick={() => void handleKirimSekaligusServer()}
+                  title="Kirim ke seluruh orang tua siswa terpilih secara otomatis via Server WhatsApp Gateway"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 shadow-sm transition"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Kirim Sekaligus via Server ({selectedQueueItems.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={selectedQueueItems.length === 0}
+                  onClick={() => {
+                    setQueueIndex(0);
+                    setQueueModalOpen(true);
+                  }}
+                  title="Buka peluncur beruntun dari nomor WhatsApp pribadi Wali Kelas"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 shadow-sm transition"
+                >
+                  <Zap className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  <span>Peluncur Antrean WA Pribadi ({selectedQueueItems.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={selectedQueueItems.length === 0}
+                  onClick={() => void handleCopyAllBroadcast()}
+                  title="Salin nomor HP & pesan seluruh siswa terpilih untuk broadcast WA"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition"
+                >
+                  {copiedBroadcast ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copiedBroadcast ? 'Tersalin!' : 'Salin Pesan'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Table for Harian or Bulanan */}
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+            {waSendMode === 'harian' ? (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="px-4 py-3 w-10">
+                      <input
+                        type="checkbox"
+                        checked={filteredSiswa.length > 0 && selectedDailyNisns.length === filteredSiswa.length}
+                        onChange={(e) => {
+                          if (e.target.checked) setSelectedDailyNisns(filteredSiswa.map((s) => s.NISN));
+                          else setSelectedDailyNisns([]);
+                        }}
+                        className="rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                      />
+                    </th>
+                    <th className="px-4 py-3 font-semibold">Nama Siswa &amp; NISN</th>
+                    <th className="px-4 py-3 font-semibold">No. HP Orang Tua</th>
+                    <th className="px-4 py-3 font-semibold">Status Presensi ({waDailyDate})</th>
+                    <th className="px-4 py-3 font-semibold text-right">Aksi WhatsApp Harian</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredSiswa.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                        Tidak ada siswa untuk kelas {activeKelas}.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSiswa.map((s, idx) => {
+                      const rec = presensiList.find((p) => p.NISN === s.NISN && p.Tanggal === waDailyDate && (!activeKelas || p.Kelas === activeKelas));
+                      const status = rec?.Status || 'Belum Absen';
+                      const jamMasuk = rec?.Jam_Masuk || '-';
+                      const jamPulang = rec?.Jam_Pulang || '-';
+                      const ket = rec?.Alasan_Terlambat || (rec?.Metode ? `Metode: ${rec.Metode}` : '-');
+                      const ortuPhone = s.No_HP_Ortu || '';
+                      const isSelected = selectedDailyNisns.includes(s.NISN);
+
+                      const rawMsg = waDailyTemplate
+                        .replaceAll('[Nama Siswa]', s.Nama)
+                        .replaceAll('[Kelas]', activeKelas)
+                        .replaceAll('[Tanggal]', waDailyDate)
+                        .replaceAll('[Status]', status)
+                        .replaceAll('[JamMasuk]', jamMasuk)
+                        .replaceAll('[JamPulang]', jamPulang)
+                        .replaceAll('[Keterangan]', ket)
+                        .replaceAll('[NamaWalas]', guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas');
+                      const waUrl = ortuPhone ? `https://wa.me/${ortuPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(rawMsg)}` : '';
+
+                      return (
+                        <tr key={`${s.NISN}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedDailyNisns((prev) => [...prev, s.NISN]);
+                                else setSelectedDailyNisns((prev) => prev.filter((id) => id !== s.NISN));
+                              }}
+                              className="rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                            />
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900 dark:text-white">{s.Nama}</div>
+                            <div className="text-[11px] font-mono text-slate-500">{s.NISN}</div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">
+                            {ortuPhone || <span className="text-rose-500 italic">No. HP Ortu kosong</span>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                status === 'Hadir'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : status === 'Terlambat'
+                                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : status === 'Izin' || status === 'Sakit'
+                                      ? 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                                      : status === 'Alpa'
+                                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                              }`}
+                            >
+                              {status}
+                            </span>
+                            <div className="mt-0.5 text-[10px] text-slate-500 font-mono">
+                              Masuk: {jamMasuk} · Pulang: {jamPulang}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {ortuPhone ? (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-sm transition"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                <span>Kirim WA Harian</span>
+                              </a>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">No. HP kosong</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="px-4 py-3 w-10">
+                      <input
+                        type="checkbox"
+                        checked={rekapRows.length > 0 && selectedParentNisns.length === rekapRows.length}
+                        onChange={(e) => {
+                          if (e.target.checked) setSelectedParentNisns(rekapRows.map((r) => r.nisn));
+                          else setSelectedParentNisns([]);
+                        }}
+                        className="rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                      />
+                    </th>
+                    <th className="px-4 py-3 font-semibold">Nama Siswa &amp; NISN</th>
+                    <th className="px-4 py-3 font-semibold">No. HP Orang Tua</th>
+                    <th className="px-4 py-3 font-semibold text-right">Kehadiran (H/T/I/S/A)</th>
+                    <th className="px-4 py-3 font-semibold text-right">Persentase</th>
+                    <th className="px-4 py-3 font-semibold text-right">Aksi WhatsApp Bulanan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {rekapRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                        Tidak ada data siswa untuk kelas {activeKelas}.
+                      </td>
+                    </tr>
+                  ) : (
+                    rekapRows.map((r, idx) => {
+                      const siswaObj = siswaList.find((s) => s.NISN === r.nisn);
+                      const ortuPhone = siswaObj?.No_HP_Ortu || '';
+                      const isSelected = selectedParentNisns.includes(r.nisn);
+                      const rawMsg = waMessageTemplate
+                        .replaceAll('[Nama Siswa]', r.nama)
+                        .replaceAll('[Kelas]', activeKelas)
+                        .replaceAll('[Bulan]', selectedMonth)
+                        .replaceAll('[Hadir]', String(r.hadir))
+                        .replaceAll('[Terlambat]', String(r.terlambat))
+                        .replaceAll('[Izin]', String(r.izin))
+                        .replaceAll('[Sakit]', String(r.sakit))
+                        .replaceAll('[Alpa]', String(r.alpa))
+                        .replaceAll('[Persentase]', String(r.persentase))
+                        .replaceAll('[NamaWalas]', guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas');
+                      const waUrl = ortuPhone ? `https://wa.me/${ortuPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(rawMsg)}` : '';
+
+                      return (
+                        <tr key={`${r.nisn}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedParentNisns((prev) => [...prev, r.nisn]);
+                                else setSelectedParentNisns((prev) => prev.filter((id) => id !== r.nisn));
+                              }}
+                              className="rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                            />
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900 dark:text-white">{r.nama}</div>
+                            <div className="text-[11px] font-mono text-slate-500">{r.nisn}</div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300">
+                            {ortuPhone || <span className="text-rose-500 italic">No. HP Ortu kosong</span>}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums">
+                            <span className="text-emerald-600">{r.hadir}</span> /{' '}
+                            <span className="text-amber-600">{r.terlambat}</span> /{' '}
+                            <span className="text-sky-600">{r.izin}</span> /{' '}
+                            <span className="text-sky-600">{r.sakit}</span> /{' '}
+                            <span className="text-rose-600">{r.alpa}</span>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#1E3A8A] dark:text-[#D4AF37]">
+                            {r.persentase}%
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {ortuPhone ? (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-sm transition"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                <span>Kirim WA Bulanan</span>
+                              </a>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">No. HP kosong</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Modal Peluncur Antrean WhatsApp Pribadi (Nomor Walas) */}
+          {queueModalOpen && selectedQueueItems.length > 0 && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+              <div className="w-full max-w-lg rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+                <div className="flex items-center justify-between bg-[#11295B] px-6 py-4 text-white">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#D4AF37] text-[#11295B]">
+                      <Zap className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-bold">Peluncur Antrean WhatsApp Pribadi</h3>
+                      <p className="text-[11px] text-slate-300">
+                        Siswa ke-{queueIndex + 1} dari {selectedQueueItems.length} terpilih ({activeKelas})
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQueueModalOpen(false)}
+                    className="rounded-lg p-1 text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Progress bar */}
+                <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-300"
+                    style={{
+                      width: `${((queueIndex + 1) / selectedQueueItems.length) * 100}%`,
+                    }}
+                  />
+                </div>
+
+                {(() => {
+                  const current = selectedQueueItems[queueIndex] || selectedQueueItems[0];
+                  if (!current) return null;
+                  const hasPhone = Boolean(current.phone);
+
+                  return (
+                    <div className="p-6 space-y-4">
+                      {/* Student info card */}
+                      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                              NAMA SISWA
+                            </span>
+                            <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                              {current.nama}
+                            </h4>
+                            <p className="text-xs font-mono text-slate-500">
+                              NISN: {current.nisn} · Kelas {current.kelas}
+                            </p>
+                          </div>
+                          <span className="rounded-full bg-[#1E3A8A]/10 text-[#1E3A8A] dark:bg-[#D4AF37]/15 dark:text-[#D4AF37] px-3 py-1 text-xs font-bold">
+                            {current.status}
+                          </span>
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-200 dark:border-slate-700/60 flex items-center justify-between text-xs">
+                          <span className="text-slate-500">No. WhatsApp Orang Tua:</span>
+                          <span
+                            className={`font-mono font-bold ${
+                              hasPhone ? 'text-slate-900 dark:text-white' : 'text-rose-500'
+                            }`}
+                          >
+                            {hasPhone ? current.phone : 'Belum Terdaftar'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Message preview */}
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                          Pratinjau Pesan yang Akan Dikirim:
+                        </label>
+                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-xs text-slate-700 dark:text-slate-200 max-h-36 overflow-y-auto whitespace-pre-wrap font-sans">
+                          {current.message}
+                        </div>
+                      </div>
+
+                      {/* Big action button */}
+                      <div>
+                        {hasPhone ? (
+                          <a
+                            href={current.waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              if (queueIndex + 1 < selectedQueueItems.length) {
+                                setQueueIndex((i) => i + 1);
+                              }
+                            }}
+                            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 py-3.5 px-4 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/20 hover:from-emerald-500 hover:to-teal-500 transition text-center"
+                          >
+                            <Send className="h-4 w-4" />
+                            <span>
+                              Kirim ke WhatsApp &amp; Lanjut ke Siswa Berikutnya ({queueIndex + 1}/
+                              {selectedQueueItems.length})
+                            </span>
+                          </a>
+                        ) : (
+                          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-3 text-xs text-rose-700 dark:text-rose-300 text-center">
+                            Nomor WhatsApp Orang Tua kosong. Klik &quot;Lewati Siswa Ini&quot; untuk lanjut.
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Step navigation & controls */}
+                      <div className="flex items-center justify-between pt-2">
+                        <button
+                          type="button"
+                          disabled={queueIndex === 0}
+                          onClick={() => setQueueIndex((i) => Math.max(0, i - 1))}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                          <span>Sebelumnya</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setQueueModalOpen(false)}
+                          className="rounded-xl px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                        >
+                          Selesai / Tutup
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={queueIndex + 1 >= selectedQueueItems.length}
+                          onClick={() =>
+                            setQueueIndex((i) => Math.min(selectedQueueItems.length - 1, i + 1))
+                          }
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                        >
+                          <span>Lewati Siswa Ini</span>
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* REKAP BULANAN & EXPORT EXCEL / PDF / KIRIM WA (Walas & Guru Mapel) */}
-      {(activeTab === 'rekap-bulanan' || activeTab === 'rekap-mapel' || activeTab === 'kirim-laporan') && (
+      {(activeTab === 'rekap-bulanan' || activeTab === 'rekap-mapel') && (
         <div className="space-y-5">
           <div className={`${cardCls} flex flex-wrap items-end justify-between gap-4`}>
             <div className="flex flex-wrap gap-3">

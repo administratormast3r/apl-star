@@ -1,16 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
+  BellRing,
+  CheckCheck,
   CheckCircle2,
+  Clock,
   FileDown,
   FileText,
   Search,
+  ShieldAlert,
+  Smartphone,
   Upload,
   User,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { buildRekapRows, exportRekapPDF } from '../../lib/export-utils';
-import type { SheetIzin, SheetPresensi, WhatsAppLog } from '../../types/star';
+import {
+  getBrowserNotificationPermission,
+  getExistingPushSubscription,
+  isParentPushSupported,
+  subscribeParentPushNotifications,
+  unsubscribeParentPushNotifications,
+} from '../../lib/parent-push';
+import type { ParentNotification, SheetIzin, SheetPresensi, WhatsAppLog } from '../../types/star';
 import { FingerprintAttendance } from '../attendance/FingerprintAttendance';
 import { ThreeStepAttendanceFlow } from '../attendance/ThreeStepAttendanceFlow';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
@@ -33,6 +45,15 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
   const [izinList, setIzinList] = useState<SheetIzin[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppLog[]>([]);
+  const [parentNotifs, setParentNotifs] = useState<ParentNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission()
+  );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [testPushBusy, setTestPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState('');
 
   const SAKIT_CATEGORIES = [
     'Sakit Ringan (Flu / Demam / Istirahat Mandiri)',
@@ -115,18 +136,42 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   }, [siswa, izinDraftKey, jenisIzin, kategoriAlasan, alasan, durasi]);
 
   const loadData = useCallback(async () => {
-    const [pres, izn, logs] = await Promise.all([
+    const [pres, izn, logs, pNotifs] = await Promise.all([
       apiFetch<SheetPresensi[]>('/api/presensi'),
       apiFetch<SheetIzin[]>('/api/izin'),
       apiFetch<WhatsAppLog[]>('/api/notifications/logs'),
+      apiFetch<{ items: ParentNotification[]; unreadCount: number }>('/api/parent-notifications').catch(() => ({
+        items: [] as ParentNotification[],
+        unreadCount: 0,
+      })),
     ]);
     setPresensiList(pres);
     setIzinList(izn);
     setWaLogs(logs);
+    setParentNotifs(pNotifs.items || []);
+    setUnreadCount(pNotifs.unreadCount || 0);
+    window.dispatchEvent(new CustomEvent('star-parent-notif-unread', { detail: pNotifs.unreadCount || 0 }));
   }, [apiFetch]);
 
   useEffect(() => {
     void loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    setNotifPermission(getBrowserNotificationPermission());
+    void getExistingPushSubscription().then((sub) => {
+      setPushSubscribed(Boolean(sub));
+    });
+  }, []);
+
+  useEffect(() => {
+    const onLiveNotif = () => {
+      void loadData();
+    };
+    window.addEventListener('star-parent-notif', onLiveNotif);
+    return () => {
+      window.removeEventListener('star-parent-notif', onLiveNotif);
+    };
   }, [loadData]);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -205,6 +250,77 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
       setNotice(err instanceof Error ? err.message : 'Gagal mengirim pengajuan.');
     } finally {
       setSubmittingIzin(false);
+    }
+  };
+
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    setPushFeedback('');
+    try {
+      const res = await subscribeParentPushNotifications(apiFetch);
+      setNotifPermission(res.permission);
+      setPushSubscribed(res.pushRegistered);
+      setPushFeedback(res.message);
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : 'Gagal mengaktifkan notifikasi HP.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    setPushFeedback('');
+    try {
+      await unsubscribeParentPushNotifications(apiFetch);
+      setPushSubscribed(false);
+      setPushFeedback('Langganan notifikasi latar belakang perangkat ini telah dimatikan.');
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : 'Gagal mematikan langganan push.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setTestPushBusy(true);
+    setPushFeedback('');
+    try {
+      await apiFetch('/api/parent-notifications/test', { method: 'POST' });
+      setPushFeedback('Notifikasi uji coba dikirim! Periksa bilah notifikasi HP/browser dan daftar di bawah.');
+      await loadData();
+    } catch (err) {
+      setPushFeedback(err instanceof Error ? err.message : 'Gagal mengirim uji notifikasi.');
+    } finally {
+      setTestPushBusy(false);
+    }
+  };
+
+  const handleMarkNotifRead = async (id: string) => {
+    try {
+      const res = await apiFetch<{ unreadCount: number }>('/api/parent-notifications/read', {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+      setParentNotifs((prev) => prev.map((n) => (n.ID === id ? { ...n, Read: true } : n)));
+      setUnreadCount(res.unreadCount);
+      window.dispatchEvent(new CustomEvent('star-parent-notif-unread', { detail: res.unreadCount }));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMarkAllNotifsRead = async () => {
+    try {
+      const res = await apiFetch<{ unreadCount: number }>('/api/parent-notifications/read', {
+        method: 'POST',
+        body: JSON.stringify({ all: true }),
+      });
+      setParentNotifs((prev) => prev.map((n) => ({ ...n, Read: true })));
+      setUnreadCount(res.unreadCount);
+      window.dispatchEvent(new CustomEvent('star-parent-notif-unread', { detail: res.unreadCount }));
+    } catch {
+      // ignore
     }
   };
 
@@ -376,6 +492,90 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
             </p>
           </div>
 
+          {/* Banner Aktivasi Notifikasi Aplikasi HP Orang Tua (PWA) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                  notifPermission === 'granted'
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                {notifPermission === 'granted' ? (
+                  <BellRing className="h-5 w-5" />
+                ) : (
+                  <Smartphone className="h-5 w-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white">
+                    Notifikasi Langsung di HP Orang Tua
+                  </p>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                      notifPermission === 'granted' && pushSubscribed
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : notifPermission === 'granted'
+                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                          : notifPermission === 'denied'
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                    }`}
+                  >
+                    {notifPermission === 'granted' && pushSubscribed
+                      ? 'Push HP Aktif'
+                      : notifPermission === 'granted'
+                        ? 'Notifikasi Aktif'
+                        : notifPermission === 'denied'
+                          ? 'Diblokir Browser'
+                          : 'Belum Diaktifkan'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  Setiap ananda absen masuk, terlambat, pulang, atau izin diproses, notifikasi langsung muncul di aplikasi HP Anda tanpa wajib WhatsApp.
+                </p>
+                {pushFeedback && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    {pushFeedback}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {notifPermission !== 'granted' || !pushSubscribed ? (
+                <button
+                  type="button"
+                  disabled={pushBusy || !isParentPushSupported()}
+                  onClick={() => void handleEnablePush()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+                >
+                  <Bell className="h-3.5 w-3.5 text-[#D4AF37]" />
+                  <span>{pushBusy ? 'Mengaktifkan...' : 'Aktifkan Notifikasi HP'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={testPushBusy}
+                  onClick={() => void handleTestPush()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  <span>{testPushBusy ? 'Menguji...' : 'Uji Notifikasi HP'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate?.('notifikasi')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <span>Buka Kotak Notifikasi{unreadCount > 0 ? ` (${unreadCount})` : ''}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
             <button
               type="button"
@@ -393,11 +593,13 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
               onClick={() => onNavigate?.('notifikasi')}
               className="text-left rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-gradient-to-br from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-slate-900 p-5 hover:border-amber-400 transition"
             >
-              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Total Tercatat</p>
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Notifikasi HP</p>
               <p className="mt-1.5 text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-                {presensiList.length}
+                {parentNotifs.length}
               </p>
-              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">Log Notifikasi WA &rarr;</p>
+              <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                {unreadCount > 0 ? `${unreadCount} belum dibaca →` : 'Kotak Notifikasi →'}
+              </p>
             </button>
             <div className={`col-span-2 sm:col-span-1 ${cardCls} flex items-center justify-between`}>
               <div>
@@ -815,33 +1017,216 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
       )}
 
 
-      {/* ORANG TUA: Notifikasi WA */}
+      {/* ORANG TUA: Notifikasi Aplikasi HP (PWA Push) + Riwayat WA Opsional */}
       {roleMode === 'Ortu' && activeTab === 'notifikasi' && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-          <div className="px-5 py-4 flex items-center gap-2">
-            <Bell className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Riwayat Notifikasi WhatsApp Fonnte
-            </h3>
-          </div>
-          {waLogs.map((l, idx) => (
-            <div key={`${l.ID}-${idx}`} className="px-5 py-4 text-xs space-y-1">
-              <div className="flex justify-between">
-                <span className="font-bold text-slate-900 dark:text-white">{l.Jenis}</span>
-                <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                  {l.Timestamp.slice(0, 16).replace('T', ' ')}
+        <div className="space-y-6">
+          {/* Card Pengaturan Notifikasi HP Orang Tua */}
+          <div className={`${cardCls} space-y-4`}>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#1E3A8A] text-[#D4AF37]">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Notifikasi Aplikasi HP Orang Tua (PWA)
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                    Terima pemberitahuan langsung di HP Anda setiap kali {siswa.Nama} melakukan absen masuk, terlambat, absen pulang, atau pengajuan izin diproses — tanpa wajib mengirim WhatsApp otomatis.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  notifPermission === 'granted' && pushSubscribed
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : notifPermission === 'granted'
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                      : notifPermission === 'denied'
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                        : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                {notifPermission === 'granted' && pushSubscribed
+                  ? 'Aktif di Perangkat Ini (Background Push)'
+                  : notifPermission === 'granted'
+                    ? 'Aktif Saat Aplikasi Dibuka'
+                    : notifPermission === 'denied'
+                      ? 'Izin Notifikasi Diblokir'
+                      : 'Belum Diaktifkan'}
+              </span>
+            </div>
+
+            {notifPermission === 'denied' && (
+              <div className="flex items-start gap-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-800 dark:text-rose-200">
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  Izin notifikasi pada browser/HP sedang diblokir. Buka Pengaturan Situs / Izin Aplikasi di HP Anda, ubah <strong>Notifikasi &rarr; Izinkan</strong>, lalu klik tombol aktifkan ulang di bawah.
                 </span>
               </div>
-              <pre className="whitespace-pre-wrap font-sans text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 rounded-xl p-3">
-                {l.Pesan}
-              </pre>
+            )}
+
+            {pushFeedback && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                {pushFeedback}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={pushBusy || !isParentPushSupported()}
+                onClick={() => void handleEnablePush()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
+              >
+                <Bell className="h-3.5 w-3.5 text-[#D4AF37]" />
+                <span>
+                  {pushBusy
+                    ? 'Memproses...'
+                    : pushSubscribed
+                      ? 'Perbarui Langganan Perangkat Ini'
+                      : 'Aktifkan Notifikasi HP Ini'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={testPushBusy}
+                onClick={() => void handleTestPush()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                <span>{testPushBusy ? 'Mengirim Uji...' : 'Uji Notifikasi HP'}</span>
+              </button>
+
+              {pushSubscribed && (
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={() => void handleDisablePush()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span>Matikan Push Perangkat</span>
+                </button>
+              )}
             </div>
-          ))}
-          {waLogs.length === 0 && (
-            <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              Belum ada notifikasi WhatsApp untuk ananda.
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Tips HP Android / iPhone: Install aplikasi STAR ke Layar Utama (Add to Home Screen) lalu aktifkan izin notifikasi di atas agar notifikasi tetap masuk meski aplikasi ditutup.
             </p>
-          )}
+          </div>
+
+          {/* Feed Notifikasi Kehadiran Ananda (App Push & Real-Time) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+            <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <BellRing className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Notifikasi Kehadiran Ananda ({parentNotifs.length})
+                </h3>
+                {unreadCount > 0 && (
+                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
+                    {unreadCount} Baru
+                  </span>
+                )}
+              </div>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleMarkAllNotifsRead()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  <span>Tandai Semua Dibaca</span>
+                </button>
+              )}
+            </div>
+
+            {parentNotifs.map((n, idx) => (
+              <div
+                key={`${n.ID}-${idx}`}
+                className={`px-5 py-4 text-xs flex flex-wrap items-start justify-between gap-3 transition ${
+                  !n.Read ? 'bg-blue-50/60 dark:bg-blue-950/25' : ''
+                }`}
+              >
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!n.Read && (
+                      <span className="h-2 w-2 rounded-full bg-rose-600 shrink-0" aria-label="Belum dibaca" />
+                    )}
+                    <span className="font-bold text-slate-900 dark:text-white">{n.Title}</span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        n.Tipe === 'alpa' || n.Status.includes('Ditolak')
+                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                          : n.Status === 'Terlambat'
+                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      }`}
+                    >
+                      {n.Status}
+                    </span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">{n.Message}</p>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                      <Clock className="h-3 w-3" />
+                      {n.Timestamp.slice(0, 16).replace('T', ' ')}
+                    </span>
+                    <span>Metode: {n.Metode}</span>
+                  </div>
+                </div>
+                {!n.Read && (
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkNotifRead(n.ID)}
+                    className="shrink-0 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
+                  >
+                    Tandai Dibaca
+                  </button>
+                )}
+              </div>
+            ))}
+
+            {parentNotifs.length === 0 && (
+              <p className="px-5 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Belum ada notifikasi kehadiran untuk ananda. Pemberitahuan akan muncul otomatis saat ananda melakukan presensi.
+              </p>
+            )}
+          </div>
+
+          {/* Riwayat WhatsApp Fonnte / Wali Kelas (Opsional) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+            <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Riwayat Pesan WhatsApp (Opsional / Wali Kelas)
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {waLogs.length} riwayat
+              </span>
+            </div>
+            {waLogs.map((l, idx) => (
+              <div key={`${l.ID}-${idx}`} className="px-5 py-4 text-xs space-y-1">
+                <div className="flex justify-between">
+                  <span className="font-bold text-slate-900 dark:text-white">{l.Jenis}</span>
+                  <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    {l.Timestamp.slice(0, 16).replace('T', ' ')}
+                  </span>
+                </div>
+                <pre className="whitespace-pre-wrap font-sans text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 rounded-xl p-3">
+                  {l.Pesan}
+                </pre>
+              </div>
+            ))}
+            {waLogs.length === 0 && (
+              <p className="px-5 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                Belum ada riwayat pesan WhatsApp otomatis dari server (pengiriman WhatsApp otomatis saat absen bersifat opsional).
+              </p>
+            )}
+          </div>
         </div>
       )}
 

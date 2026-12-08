@@ -1,12 +1,15 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import * as webpush from 'web-push';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   formatNisn,
   type ActivityLog,
+  type ParentNotification,
   type PermissionKey,
   type PublicUser,
+  type PushSubscriptionRecord,
   type SheetGuru,
   type SheetIzin,
   type SheetKelas,
@@ -38,6 +41,8 @@ export interface StarDatabase {
   Pelanggaran: SheetPelanggaran[];
   WhatsAppLogs: WhatsAppLog[];
   ActivityLogs: ActivityLog[];
+  ParentNotifications?: ParentNotification[];
+  PushSubscriptions?: PushSubscriptionRecord[];
 }
 
 interface ServerSecretStore {
@@ -46,6 +51,46 @@ interface ServerSecretStore {
   jwtMode?: 'custom' | 'default';
   adminPasscodeHash?: string;
   adminPasscodeMode?: 'default' | 'custom' | 'disabled';
+  vapidPublicKey?: string;
+  vapidPrivateKey?: string;
+}
+
+export function getOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
+  try {
+    if (fs.existsSync(SECRET_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(SECRET_FILE, 'utf-8')) as ServerSecretStore;
+      if (raw.vapidPublicKey && raw.vapidPrivateKey) {
+        return { publicKey: raw.vapidPublicKey, privateKey: raw.vapidPrivateKey };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  const keys = webpush.generateVAPIDKeys();
+  try {
+    let current: ServerSecretStore = { fonnteToken: '' };
+    if (fs.existsSync(SECRET_FILE)) {
+      current = JSON.parse(fs.readFileSync(SECRET_FILE, 'utf-8')) as ServerSecretStore;
+    }
+    current.vapidPublicKey = keys.publicKey;
+    current.vapidPrivateKey = keys.privateKey;
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(SECRET_FILE, JSON.stringify(current, null, 2), 'utf-8');
+  } catch {
+    // ignore
+  }
+  return keys;
+}
+
+export function appendParentNotification(db: StarDatabase, notif: ParentNotification): void {
+  db.ParentNotifications = db.ParentNotifications || [];
+  db.ParentNotifications.unshift(notif);
+  if (db.ParentNotifications.length > 500) {
+    db.ParentNotifications = db.ParentNotifications.slice(0, 500);
+  }
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');

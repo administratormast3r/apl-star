@@ -205,6 +205,7 @@ export interface SheetSettingSekolah {
   Jam_Batas_Terlambat: string;
   Jam_Pulang_Min: string;
   Fonnte_Configured: boolean;
+  Auto_WA_Presensi_Ortu?: boolean;
   Admin_Passcode_Configured?: boolean;
   Admin_Passcode_Mode?: 'env' | 'default' | 'custom' | 'disabled';
   Jwt_Configured?: boolean;
@@ -226,6 +227,34 @@ export interface SheetSettingSekolah {
   Sheets_Connected?: boolean;
   Pending_Sheets_Sync?: number;
   Role_Permissions: Record<UserRole, PermissionKey[]>;
+}
+
+export interface ParentNotification {
+  ID: string;
+  Timestamp: string;
+  NISN: string;
+  Nama_Siswa: string;
+  Kelas: string;
+  Tipe: string;
+  Status: string;
+  Jam: string;
+  Title: string;
+  Message: string;
+  Metode: string;
+  Read: boolean;
+}
+
+export interface PushSubscriptionRecord {
+  id: string;
+  nisn: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  username: string;
+  userAgent?: string;
+  createdAt?: string;
 }
 
 export interface SheetPelanggaran {

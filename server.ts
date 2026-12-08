@@ -4,6 +4,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import * as webpush from 'web-push';
 import {
   authenticateJWT,
   clearSessionCookie,
@@ -30,11 +31,13 @@ import {
 import { registerWebAuthnRoutes } from './server/webauthnRoutes.ts';
 import {
   appendActivityLog,
+  appendParentNotification,
   getAdminPasscodeMode,
   getDb,
   getFonnteToken,
   getJwtSecret,
   getJwtSecretMode,
+  getOrCreateVapidKeys,
   getSettingSekolahForSheetsSync,
   hasAdminPasscode,
   hydrateDatabaseFromSheets,
@@ -59,7 +62,9 @@ import {
   type ActivityLog,
   type AttendanceStatus,
   type GuruRole,
+  type ParentNotification,
   type PermissionKey,
+  type PushSubscriptionRecord,
   type SheetGuru,
   type SheetIzin,
   type SheetKelas,
@@ -69,13 +74,16 @@ import {
   type SheetUser,
   type UserRole,
   type WeeklyChartDay,
+  type WhatsAppLog,
 } from './src/types/star.ts';
 
 dotenv.config();
 configureJwtSecretGetter(getJwtSecret);
-// Ensure persistent default JWT secret & default emergency Admin Passcode (123456) are initialized on boot
+// Ensure persistent default JWT secret, VAPID keys & default emergency Admin Passcode (123456) are initialized on boot
 getJwtSecret();
 hasAdminPasscode();
+const vapidKeys = getOrCreateVapidKeys();
+webpush.setVapidDetails('mailto:admin@star-tarakanita.sch.id', vapidKeys.publicKey, vapidKeys.privateKey);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -112,10 +120,173 @@ function nowTimeHHMM(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
+function findGuruForAuthUser(
+  db: StarDatabase,
+  username: string,
+  nisnNip: string,
+  namaLengkap?: string
+): SheetGuru | null {
+  const cleanNip = normalizeGuruNip(nisnNip);
+  const cleanUsername = String(username || '').trim().toLowerCase();
+  const cleanNama = String(namaLengkap || '').trim().toLowerCase();
+  return (
+    db.Guru.find((g) => {
+      const gNip = normalizeGuruNip(g.NIP);
+      if (cleanNip && gNip && gNip === cleanNip) return true;
+      const syntheticKey = `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
+      if (cleanUsername && syntheticKey === cleanUsername) return true;
+      if (nisnNip && syntheticKey === String(nisnNip).trim().toLowerCase()) return true;
+      const gName = g.Nama_Guru.trim().toLowerCase();
+      if (cleanNama && gName === cleanNama) return true;
+      if (cleanUsername && gName === cleanUsername) return true;
+      return false;
+    }) || null
+  );
+}
+
 function getWalasClassForUser(username: string, nisnNip: string): string {
   const db = getDb();
-  const guru = db.Guru.find((g) => g.NIP === nisnNip || g.Nama_Guru === username);
+  const user = db.Users.find((u) => u.Username === username);
+  const guru = findGuruForAuthUser(db, username, nisnNip, user?.Nama_Lengkap);
   return guru?.Kelas_Wali || '';
+}
+
+const parentSseClients = new Map<string, Set<express.Response>>();
+
+function registerParentSseClient(nisn: string, res: express.Response): () => void {
+  const cleanNisn = String(nisn || '').trim();
+  let set = parentSseClients.get(cleanNisn);
+  if (!set) {
+    set = new Set();
+    parentSseClients.set(cleanNisn, set);
+  }
+  set.add(res);
+  return () => {
+    const cur = parentSseClients.get(cleanNisn);
+    if (!cur) return;
+    cur.delete(res);
+    if (cur.size === 0) {
+      parentSseClients.delete(cleanNisn);
+    }
+  };
+}
+
+async function emitParentNotification(
+  db: StarDatabase,
+  params: {
+    nisn: string;
+    namaSiswa: string;
+    kelas: string;
+    tipe: 'masuk' | 'pulang' | 'izin' | 'alpa';
+    status: string;
+    jam: string;
+    metode: string;
+    alasanTerlambat?: string;
+    extraDetail?: string;
+  }
+): Promise<ParentNotification> {
+  const schoolName = db.Setting_Sekolah.Nama_Sekolah || 'STAR Tarakanita';
+  let title = `Kehadiran ${params.namaSiswa}`;
+  let message = `${params.namaSiswa} (${params.kelas}) tercatat ${params.status} pada ${params.jam}.`;
+
+  if (params.tipe === 'masuk') {
+    title =
+      params.status === 'Terlambat'
+        ? `Ananda Terlambat: ${params.namaSiswa}`
+        : `Ananda Hadir di Sekolah: ${params.namaSiswa}`;
+    message = `${params.namaSiswa} (${params.kelas}) melakukan presensi masuk pukul ${params.jam} WIB (${params.status}) melalui ${params.metode}.${
+      params.alasanTerlambat ? ` Alasan: ${params.alasanTerlambat}.` : ''
+    }`;
+  } else if (params.tipe === 'pulang') {
+    title = `Ananda Sudah Pulang: ${params.namaSiswa}`;
+    message = `${params.namaSiswa} (${params.kelas}) mencatat presensi pulang pukul ${params.jam} WIB (${params.metode}).`;
+  } else if (params.tipe === 'izin') {
+    title = `Status Izin/Sakit: ${params.namaSiswa}`;
+    message = `Pengajuan untuk ${params.namaSiswa} (${params.kelas}) berstatus ${params.status}${
+      params.extraDetail ? ` (${params.extraDetail})` : ''
+    }.`;
+  } else if (params.tipe === 'alpa') {
+    title = `Peringatan Ketidakhadiran: ${params.namaSiswa}`;
+    message = `${params.namaSiswa} (${params.kelas}) belum tercatat hadir pada pengecekan ${params.jam} WIB (${params.status}).`;
+  }
+
+  const notif: ParentNotification = {
+    ID: `PNTF-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    Timestamp: new Date().toISOString(),
+    NISN: params.nisn,
+    Nama_Siswa: params.namaSiswa,
+    Kelas: params.kelas,
+    Tipe: params.tipe,
+    Status: params.status,
+    Jam: params.jam,
+    Title: title,
+    Message: `${message} — ${schoolName}`,
+    Metode: params.metode,
+    Read: false,
+  };
+
+  appendParentNotification(db, notif);
+  saveDb(db);
+
+  // 1) Broadcast to open Parent/Student PWA SSE streams
+  const listeners = parentSseClients.get(params.nisn);
+  if (listeners && listeners.size > 0) {
+    const payload = `event: attendance\ndata: ${JSON.stringify(notif)}\n\n`;
+    for (const clientRes of listeners) {
+      try {
+        clientRes.write(payload);
+      } catch {
+        // ignore broken SSE socket; close handler cleans up
+      }
+    }
+  }
+
+  // 2) Dispatch true Web Push notifications to registered parent devices
+  const subs = (db.PushSubscriptions || []).filter((s) => s.nisn === params.nisn);
+  if (subs.length > 0) {
+    const pushPayload = JSON.stringify({
+      id: notif.ID,
+      title: notif.Title,
+      body: notif.Message,
+      tag: notif.ID,
+      url: '/',
+      tab: 'notifikasi',
+      nisn: notif.NISN,
+      tipe: notif.Tipe,
+      status: notif.Status,
+    });
+    const results = await Promise.allSettled(
+      subs.map((sub) =>
+        webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: sub.keys,
+          },
+          pushPayload
+        )
+      )
+    );
+
+    const deadEndpoints = new Set<string>();
+    results.forEach((result, i) => {
+      if (result.status === 'rejected') {
+        const errObj = result.reason as { statusCode?: number };
+        if (errObj?.statusCode === 404 || errObj?.statusCode === 410) {
+          deadEndpoints.add(subs[i].endpoint);
+        }
+      }
+    });
+
+    if (deadEndpoints.size > 0) {
+      const latestDb = getDb();
+      latestDb.PushSubscriptions = (latestDb.PushSubscriptions || []).filter(
+        (s) => !deadEndpoints.has(s.endpoint)
+      );
+      saveDb(latestDb);
+    }
+  }
+
+  return notif;
 }
 
 function sanitizeSettingsForRole<T extends {
@@ -126,12 +297,14 @@ function sanitizeSettingsForRole<T extends {
   Last_Sync_Message: string;
   Sheets_Connected?: boolean;
   Pending_Sheets_Sync?: number;
+  Auto_WA_Presensi_Ortu?: boolean;
 }>(settings: T, role: UserRole): T {
   const sheetsConnected = Boolean(settings.Apps_Script_URL?.trim());
   const pendingCount = settings.Pending_Sheets_Sync ?? 0;
   if (role === 'Admin') {
     return {
       ...settings,
+      Auto_WA_Presensi_Ortu: Boolean(settings.Auto_WA_Presensi_Ortu),
       Sheets_Connected: sheetsConnected,
       Pending_Sheets_Sync: pendingCount,
     };
@@ -143,6 +316,7 @@ function sanitizeSettingsForRole<T extends {
     Last_Sync_Message: '',
     Sheets_Connected: sheetsConnected,
     Pending_Sheets_Sync: pendingCount,
+    Auto_WA_Presensi_Ortu: Boolean(settings.Auto_WA_Presensi_Ortu),
     Fonnte_Configured: false,
   };
 }
@@ -590,7 +764,7 @@ async function startServer() {
         : null;
     const guru =
       user.Role === 'Walas' || user.Role === 'WKS' || user.Role === 'Kepsek' || user.Role === 'Guru_Mapel'
-        ? db.Guru.find((g) => g.NIP === user.NISN_NIP_Terkait) || null
+        ? findGuruForAuthUser(db, user.Username, user.NISN_NIP_Terkait, user.Nama_Lengkap)
         : null;
 
     res.json({
@@ -2312,6 +2486,15 @@ async function startServer() {
         'Absen Pulang',
         `${siswa.Nama} (${siswa.NISN}) absen pulang pukul ${jamSekarang}.`
       );
+      void emitParentNotification(db, {
+        nisn: siswa.NISN,
+        namaSiswa: siswa.Nama,
+        kelas: siswa.Kelas,
+        tipe: 'pulang',
+        status: 'Pulang',
+        jam: jamSekarang,
+        metode: body.Metode || db.Presensi[existingIdx].Metode || 'Presensi Pulang',
+      });
       res.json({ presensi: db.Presensi[existingIdx], message: 'Absen Pulang berhasil dicatat.' });
       return;
     }
@@ -2399,9 +2582,21 @@ async function startServer() {
       }.`
     );
 
-    // Send automatic Fonnte WhatsApp notification to parent on check-in
+    // Always push notification to parent mobile PWA app
+    void emitParentNotification(db, {
+      nisn: siswa.NISN,
+      namaSiswa: siswa.Nama,
+      kelas: siswa.Kelas,
+      tipe: status === 'Alpa' ? 'alpa' : status === 'Izin' || status === 'Sakit' ? 'izin' : 'masuk',
+      status,
+      jam: record.Jam_Masuk && record.Jam_Masuk !== '-' ? record.Jam_Masuk : jamSekarang,
+      metode: record.Metode,
+      alasanTerlambat,
+    });
+
+    // Optional automatic Fonnte WhatsApp notification to parent on check-in
     let waLog = null;
-    if ((status === 'Hadir' || status === 'Terlambat') && siswa.No_HP_Ortu) {
+    if (setting.Auto_WA_Presensi_Ortu === true && (status === 'Hadir' || status === 'Terlambat') && siswa.No_HP_Ortu) {
       const pesan = formatPresensiMessage({
         namaSiswa: siswa.Nama,
         tanggal,
@@ -2577,8 +2772,19 @@ async function startServer() {
           `${siswa.Nama} (${siswa.NISN}) pulang pukul ${jamSekarang} via ${pulangVia} (${locationSource}, ${jarakMeter}m).`
         );
 
+        // Always push notification to parent mobile PWA app
+        void emitParentNotification(db, {
+          nisn: siswa.NISN,
+          namaSiswa: siswa.Nama,
+          kelas: siswa.Kelas,
+          tipe: 'pulang',
+          status: 'Pulang',
+          jam: jamSekarang,
+          metode: `Scan ${pulangVia} (${locationSource}, ${jarakMeter}m)`,
+        });
+
         let waLog = null;
-        if (siswa.No_HP_Ortu) {
+        if (setting.Auto_WA_Presensi_Ortu === true && siswa.No_HP_Ortu) {
           const pesan = [
             `*STAR ATTENDANCE - PRESENSI PULANG AREA SEKOLAH*`,
             `Yth. Bapak/Ibu Orang Tua/Wali dari:`,
@@ -2708,9 +2914,21 @@ async function startServer() {
         }.`
       );
 
-      // Send Fonnte WhatsApp notification to parent
+      // Always push notification to parent mobile PWA app
+      void emitParentNotification(db, {
+        nisn: siswa.NISN,
+        namaSiswa: siswa.Nama,
+        kelas: siswa.Kelas,
+        tipe: 'masuk',
+        status,
+        jam: jamSekarang,
+        metode: `${scanVia} (${locationSource}, ${jarakMeter}m)`,
+        alasanTerlambat,
+      });
+
+      // Optional automatic Fonnte WhatsApp notification to parent
       let waLog = null;
-      if (siswa.No_HP_Ortu) {
+      if (setting.Auto_WA_Presensi_Ortu === true && siswa.No_HP_Ortu) {
         const pesan = [
           `*STAR ATTENDANCE - PRESENSI AREA SEKOLAH*`,
           `Yth. Bapak/Ibu Orang Tua/Wali dari:`,
@@ -3066,6 +3284,17 @@ async function startServer() {
 
     saveDb(db);
     if (syncedRecords.length > 0) {
+      for (const rec of syncedRecords) {
+        void emitParentNotification(db, {
+          nisn: rec.NISN,
+          namaSiswa: rec.Nama,
+          kelas: rec.Kelas,
+          tipe: rec.Jam_Pulang && rec.Jam_Pulang !== '-' ? 'pulang' : 'masuk',
+          status: rec.Status,
+          jam: rec.Jam_Pulang && rec.Jam_Pulang !== '-' ? rec.Jam_Pulang : rec.Jam_Masuk,
+          metode: rec.Metode,
+        });
+      }
       trackSheetsPush('bulkUpsert', 'Presensi', syncedRecords);
       if (newPelanggaranRecords.length > 0) {
         void pushToAppsScript(
@@ -3267,11 +3496,21 @@ async function startServer() {
       );
     }
 
-    // Trigger WhatsApp notification to Parents if Fonnte is configured
+    // Push app notification + optional Fonnte WA when student leave is processed
     if (item.Tipe_Pemohon !== 'Guru') {
+      void emitParentNotification(db, {
+        nisn: item.NISN,
+        namaSiswa: item.Nama,
+        kelas: item.Kelas,
+        tipe: 'izin',
+        status: `${item.Jenis} ${statusApprove}`,
+        jam: nowTimeHHMM(),
+        metode: `Verifikasi ${role}`,
+        extraDetail: `${item.Durasi_Hari} hari mulai ${item.Tanggal}`,
+      });
       const siswa = db.Siswa.find((s) => s.NISN === item.NISN);
       const fonnteToken = getFonnteToken();
-      if (fonnteToken && siswa?.No_HP_Ortu) {
+      if (db.Setting_Sekolah.Auto_WA_Presensi_Ortu === true && fonnteToken && siswa?.No_HP_Ortu) {
         const message = [
           'STAR - Notifikasi Status Izin/Sakit Siswa',
           `Halo Bapak/Ibu Orang Tua dari ${item.Nama} (${item.Kelas}),`,
@@ -3472,6 +3711,10 @@ async function startServer() {
         typeof body.Auto_Sync_Interval_Min === 'number' && body.Auto_Sync_Interval_Min >= 0
           ? body.Auto_Sync_Interval_Min
           : db.Setting_Sekolah.Auto_Sync_Interval_Min,
+      Auto_WA_Presensi_Ortu:
+        typeof body.Auto_WA_Presensi_Ortu === 'boolean'
+          ? body.Auto_WA_Presensi_Ortu
+          : Boolean(db.Setting_Sekolah.Auto_WA_Presensi_Ortu),
       Fonnte_Configured: Boolean(getFonnteToken()),
       Admin_Passcode_Configured: hasAdminPasscode(),
       Admin_Passcode_Mode: getAdminPasscodeMode(),
@@ -3554,13 +3797,14 @@ async function startServer() {
   });
 
   app.post('/api/notifications/whatsapp', requireRoles('Admin', 'WKS', 'Walas', 'Kepsek'), async (req: AuthenticatedRequest, res) => {
-    const { targetHp, namaPenerima, jenis, message, nisn, mode } = req.body as {
+    const { targetHp, namaPenerima, jenis, message, nisn, mode, senderWa } = req.body as {
       targetHp?: string;
       namaPenerima?: string;
       jenis?: string;
       message?: string;
       nisn?: string;
       mode?: 'teguran_terlambat' | 'custom';
+      senderWa?: string;
     };
 
     const db = getDb();
@@ -3568,20 +3812,31 @@ async function startServer() {
     let finalName = namaPenerima || 'Penerima';
     let finalMessage = message || '';
 
-    if (mode === 'teguran_terlambat' && nisn) {
+    if (nisn) {
       const siswa = db.Siswa.find((s) => s.NISN === nisn);
       if (!siswa) {
         res.status(404).json({ error: 'Siswa tidak ditemukan.' });
         return;
       }
-      const lateCount = db.Presensi.filter((p) => p.NISN === nisn && p.Status === 'Terlambat').length;
-      finalTarget = siswa.No_HP_Ortu;
-      finalName = `Orang Tua ${siswa.Nama}`;
-      finalMessage = formatTeguranTerlambatMessage({
-        namaSiswa: siswa.Nama,
-        kelas: siswa.Kelas,
-        jumlahTerlambat: lateCount || 3,
-      });
+      if (req.authUser!.role === 'Walas') {
+        const kelasWali = getWalasClassForUser(req.authUser!.username, req.authUser!.nisnNip);
+        if (kelasWali && siswa.Kelas !== kelasWali) {
+          res.status(403).json({ error: 'Wali Kelas hanya dapat mengirim WA kepada orang tua siswa di kelas perwaliannya.' });
+          return;
+        }
+      }
+      if (!finalTarget) finalTarget = siswa.No_HP_Ortu;
+      if (!namaPenerima) finalName = `Orang Tua ${siswa.Nama}`;
+      if (mode === 'teguran_terlambat') {
+        const lateCount = db.Presensi.filter((p) => p.NISN === nisn && p.Status === 'Terlambat').length;
+        finalTarget = siswa.No_HP_Ortu;
+        finalName = `Orang Tua ${siswa.Nama}`;
+        finalMessage = formatTeguranTerlambatMessage({
+          namaSiswa: siswa.Nama,
+          kelas: siswa.Kelas,
+          jumlahTerlambat: lateCount || 3,
+        });
+      }
     }
 
     if (!finalTarget || !finalMessage) {
@@ -3610,9 +3865,231 @@ async function startServer() {
       actorFromReq(req),
       'WhatsApp',
       'Kirim Notifikasi WhatsApp',
-      `${log.Jenis} ke ${log.Nama_Penerima} (${log.Status}).`
+      `${log.Jenis} ke ${log.Nama_Penerima}${senderWa ? ` (Pengirim WA: ${senderWa})` : ''} (${log.Status}).`
     );
     res.json(log);
+  });
+
+  app.post(
+    '/api/notifications/whatsapp/bulk',
+    requireRoles('Admin', 'WKS', 'Walas', 'Kepsek'),
+    async (req: AuthenticatedRequest, res) => {
+      const { items, senderWa, batchTitle } = req.body as {
+        items?: Array<{
+          targetHp: string;
+          namaPenerima: string;
+          jenis: string;
+          message: string;
+          nisn?: string;
+        }>;
+        senderWa?: string;
+        batchTitle?: string;
+      };
+
+      if (!Array.isArray(items) || items.length === 0) {
+        res.status(400).json({ error: 'Daftar penerima WhatsApp kosong.' });
+        return;
+      }
+
+      const db = getDb();
+      const fonnteToken = getFonnteToken();
+      const results: WhatsAppLog[] = [];
+      let successCount = 0;
+      let failCount = 0;
+      let simCount = 0;
+
+      for (const item of items) {
+        if (!item.targetHp || !item.message) continue;
+
+        if (req.authUser!.role === 'Walas' && item.nisn) {
+          const s = db.Siswa.find((x) => x.NISN === item.nisn);
+          const kelasWali = getWalasClassForUser(req.authUser!.username, req.authUser!.nisnNip);
+          if (kelasWali && s && s.Kelas !== kelasWali) {
+            continue;
+          }
+        }
+
+        const log = await dispatchFonnteWhatsApp({
+          token: fonnteToken,
+          targetHp: item.targetHp,
+          namaPenerima: item.namaPenerima,
+          jenis: item.jenis || 'Notifikasi STAR Massal',
+          message: item.message,
+        });
+
+        results.push(log);
+        db.WhatsAppLogs.unshift(log);
+
+        if (log.Status === 'Terkirim') successCount++;
+        else if (log.Status === 'Simulasi') simCount++;
+        else failCount++;
+
+        if (fonnteToken) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+
+      saveDb(db);
+
+      if (results.length > 0) {
+        void pushToAppsScript(
+          db.Setting_Sekolah.Apps_Script_URL,
+          'upsert',
+          'Log_WA',
+          results.slice(0, 20),
+          db.Setting_Sekolah.Spreadsheet_URL
+        );
+      }
+
+      recordActivity(
+        db,
+        actorFromReq(req),
+        'WhatsApp',
+        'Kirim WhatsApp Massal',
+        `${batchTitle || 'Kirim Sekaligus'}: ${results.length} pesan (${successCount} terkirim, ${simCount} simulasi, ${failCount} gagal)${senderWa ? ` oleh WA ${senderWa}` : ''}.`
+      );
+
+      res.json({
+        total: results.length,
+        successCount,
+        simCount,
+        failCount,
+        logs: results,
+      });
+    }
+  );
+
+  // NOTIFIKASI APLIKASI HP ORANG TUA (SSE + WEB PUSH PWA)
+  app.get('/api/parent-notifications', requireRoles('Ortu', 'Siswa', 'Admin'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const role = req.authUser!.role;
+    const targetNisn =
+      role === 'Admin' && typeof req.query.nisn === 'string' && req.query.nisn.trim()
+        ? req.query.nisn.trim()
+        : req.authUser!.nisnNip;
+    const allItems = (db.ParentNotifications || []).filter((n) =>
+      role === 'Admin' && !req.query.nisn ? true : n.NISN === targetNisn
+    );
+    const unreadCount = allItems.filter((n) => !n.Read).length;
+    res.json({ items: allItems.slice(0, 100), unreadCount });
+  });
+
+  app.post('/api/parent-notifications/read', requireRoles('Ortu', 'Siswa'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const nisn = req.authUser!.nisnNip;
+    const { id, all } = (req.body || {}) as { id?: string; all?: boolean };
+    let updated = 0;
+    for (const item of db.ParentNotifications || []) {
+      if (item.NISN !== nisn) continue;
+      if (all || (id && item.ID === id)) {
+        if (!item.Read) {
+          item.Read = true;
+          updated += 1;
+        }
+      }
+    }
+    if (updated > 0) saveDb(db);
+    const unreadCount = (db.ParentNotifications || []).filter((n) => n.NISN === nisn && !n.Read).length;
+    res.json({ updated, unreadCount });
+  });
+
+  app.get('/api/parent-notifications/stream', requireRoles('Ortu', 'Siswa'), (req: AuthenticatedRequest, res) => {
+    const nisn = req.authUser!.nisnNip;
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(': connected\n\n');
+
+    const cleanup = registerParentSseClient(nisn, res);
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        // handled by close listener
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      cleanup();
+    });
+  });
+
+  app.get('/api/parent-notifications/vapid-public-key', requireRoles('Ortu', 'Siswa'), (_req, res) => {
+    res.json({ publicKey: getOrCreateVapidKeys().publicKey });
+  });
+
+  app.post('/api/parent-notifications/subscribe', requireRoles('Ortu', 'Siswa'), (req: AuthenticatedRequest, res) => {
+    const body = (req.body || {}) as {
+      subscription?: {
+        endpoint?: string;
+        keys?: { p256dh?: string; auth?: string };
+      };
+    };
+    const sub = body.subscription;
+    const endpoint = String(sub?.endpoint || '').trim();
+    const p256dh = String(sub?.keys?.p256dh || '').trim();
+    const authKey = String(sub?.keys?.auth || '').trim();
+
+    const isSafeEndpoint =
+      endpoint.startsWith('https://') || endpoint.startsWith('http://localhost');
+    if (!isSafeEndpoint || !p256dh || !authKey) {
+      res.status(400).json({ error: 'Data langganan push notification tidak valid.' });
+      return;
+    }
+
+    const db = getDb();
+    db.PushSubscriptions = db.PushSubscriptions || [];
+    const existingIdx = db.PushSubscriptions.findIndex(
+      (s) => s.endpoint === endpoint && s.nisn === req.authUser!.nisnNip
+    );
+    const record: PushSubscriptionRecord = {
+      id: existingIdx >= 0 ? db.PushSubscriptions[existingIdx].id : `PSUB-${Date.now()}`,
+      username: req.authUser!.username,
+      nisn: req.authUser!.nisnNip,
+      endpoint,
+      keys: { p256dh, auth: authKey },
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 180),
+      createdAt: new Date().toISOString(),
+    };
+    if (existingIdx >= 0) {
+      db.PushSubscriptions[existingIdx] = record;
+    } else {
+      db.PushSubscriptions.push(record);
+    }
+    saveDb(db);
+    res.json({ subscribed: true, id: record.id });
+  });
+
+  app.delete('/api/parent-notifications/subscribe', requireRoles('Ortu', 'Siswa'), (req: AuthenticatedRequest, res) => {
+    const endpoint = String((req.body as { endpoint?: string })?.endpoint || '').trim();
+    const db = getDb();
+    const before = (db.PushSubscriptions || []).length;
+    db.PushSubscriptions = (db.PushSubscriptions || []).filter((s) => {
+      if (s.nisn !== req.authUser!.nisnNip) return true;
+      if (!endpoint) return false;
+      return s.endpoint !== endpoint;
+    });
+    if (db.PushSubscriptions.length !== before) saveDb(db);
+    res.json({ unsubscribed: true });
+  });
+
+  app.post('/api/parent-notifications/test', requireRoles('Ortu', 'Siswa'), async (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const nisn = req.authUser!.nisnNip;
+    const siswa = db.Siswa.find((s) => s.NISN === nisn);
+    const notif = await emitParentNotification(db, {
+      nisn,
+      namaSiswa: siswa?.Nama || req.authUser!.nama || 'Ananda',
+      kelas: siswa?.Kelas || '-',
+      tipe: 'masuk',
+      status: 'Hadir',
+      jam: nowTimeHHMM(),
+      metode: 'Uji Notifikasi HP Orang Tua',
+    });
+    res.json({ ok: true, notification: notif });
   });
 
   // LOG AKTIVITAS APLIKASI (AUDIT TRAIL)
@@ -3683,7 +4160,17 @@ async function startServer() {
       db.Pelanggaran.unshift(pelanggaran);
       createdPelanggaran.push(pelanggaran);
 
-      if (siswa.No_HP_Ortu) {
+      void emitParentNotification(db, {
+        nisn: siswa.NISN,
+        namaSiswa: siswa.Nama,
+        kelas: siswa.Kelas,
+        tipe: 'alpa',
+        status: 'Alpa',
+        jam: nowTimeHHMM(),
+        metode: 'Auto Check 08:00',
+      });
+
+      if (db.Setting_Sekolah.Auto_WA_Presensi_Ortu === true && siswa.No_HP_Ortu) {
         const waLog = await dispatchFonnteWhatsApp({
           token: getFonnteToken(),
           targetHp: siswa.No_HP_Ortu,

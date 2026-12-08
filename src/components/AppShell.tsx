@@ -46,7 +46,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { getOfflineQueue } from '../lib/offline-queue';
-import type { PermissionKey, UserRole } from '../types/star';
+import { showSystemNotification } from '../lib/parent-push';
+import type { ParentNotification, PermissionKey, UserRole } from '../types/star';
 import { AboutView } from './AboutView';
 import { AdminDashboard } from './dashboards/AdminDashboard';
 import { LeadershipDashboard } from './dashboards/LeadershipDashboard';
@@ -127,14 +128,14 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'absensi-kelas', label: 'Absensi Kelas Saya', icon: CalendarCheck2, roles: ['Walas'], group: 'main' },
   { id: 'rekap-bulanan', label: 'Rekap Bulanan', icon: BarChart3, roles: ['Walas'], permission: 'export_reports', group: 'main' },
   { id: 'izin-kelas', label: 'Izin Kelas Saya', icon: FileCheck2, roles: ['Walas'], permission: 'approve_izin_siswa', group: 'main' },
-  { id: 'kirim-laporan', label: 'Kirim Laporan WA', icon: Send, roles: ['Walas'], permission: 'send_whatsapp', group: 'main' },
+  { id: 'kirim-laporan', label: 'Kirim WA Orang Tua', icon: Send, roles: ['Walas'], permission: 'send_whatsapp', group: 'main' },
 
   { id: 'absensi-mapel', label: 'Absensi Per Mapel', icon: QrCode, roles: ['Guru_Mapel'], group: 'main' },
   { id: 'rekap-mapel', label: 'Rekap Kelas Diajar', icon: BarChart3, roles: ['Guru_Mapel'], group: 'main' },
 
   { id: 'riwayat', label: 'Riwayat Absen', icon: CalendarCheck2, roles: ['Siswa', 'Ortu'], group: 'main' },
   { id: 'izin', label: 'Ajukan Izin/Sakit', icon: FileCheck2, roles: ['Siswa', 'Ortu'], group: 'main' },
-  { id: 'notifikasi', label: 'Notifikasi WA', icon: Bell, roles: ['Ortu'], group: 'main' },
+  { id: 'notifikasi', label: 'Notifikasi Kehadiran', icon: Bell, roles: ['Ortu'], group: 'main' },
   { id: 'profil', label: 'Profil', icon: User, roles: ['Siswa', 'Ortu'], group: 'main' },
 
   // 5. Laporan (After Data Kelas for Admin)
@@ -215,6 +216,9 @@ export const AppShell: React.FC = () => {
   const [pwRecommendDismissedFor, setPwRecommendDismissedFor] = useState<string>('');
   const [topSyncNotice, setTopSyncNotice] = useState('');
   const [localPendingCount, setLocalPendingCount] = useState<number>(() => getOfflineQueue().length);
+  const [parentUnreadCount, setParentUnreadCount] = useState(0);
+  const [liveParentToast, setLiveParentToast] = useState<ParentNotification | null>(null);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const profileDropdownRef = useRef<HTMLDivElement>(null);
 
   // Self-service password reset form state (tanpa perlu password lama)
@@ -295,6 +299,73 @@ export const AppShell: React.FC = () => {
       window.removeEventListener('storage', syncQueueCount);
     };
   }, []);
+
+  // Real-time Parent / Student attendance notifications (SSE + Service Worker click handler)
+  useEffect(() => {
+    if (!user || (user.Role !== 'Ortu' && user.Role !== 'Siswa')) {
+      setParentUnreadCount(0);
+      setLiveParentToast(null);
+      return;
+    }
+
+    let cancelled = false;
+    void apiFetch<{ items: ParentNotification[]; unreadCount: number }>('/api/parent-notifications')
+      .then((res) => {
+        if (cancelled) return;
+        setParentUnreadCount(res.unreadCount || 0);
+        for (const item of res.items || []) {
+          seenNotifIdsRef.current.add(item.ID);
+        }
+      })
+      .catch(() => {});
+
+    const es = new EventSource('/api/parent-notifications/stream', { withCredentials: true });
+    const handleIncoming = (ev: MessageEvent) => {
+      try {
+        const notif = JSON.parse(ev.data) as ParentNotification;
+        if (!notif?.ID || seenNotifIdsRef.current.has(notif.ID)) return;
+        seenNotifIdsRef.current.add(notif.ID);
+        setParentUnreadCount((c) => c + 1);
+        setLiveParentToast(notif);
+        window.dispatchEvent(new CustomEvent('star-parent-notif', { detail: notif }));
+        void showSystemNotification(notif);
+      } catch {
+        // ignore malformed SSE event
+      }
+    };
+    es.addEventListener('attendance', handleIncoming as EventListener);
+
+    const onUnreadSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<number>).detail;
+      if (typeof detail === 'number') setParentUnreadCount(detail);
+    };
+    const onOpenTab = (ev: Event) => {
+      const targetTab = (ev as CustomEvent<string>).detail;
+      if (targetTab) setActiveTab(targetTab);
+    };
+    const onSwMessage = (ev: MessageEvent) => {
+      const data = ev.data as { type?: string; tab?: string };
+      if (data?.type === 'STAR_OPEN_TAB' && data.tab) {
+        setActiveTab(data.tab);
+      }
+    };
+
+    window.addEventListener('star-parent-notif-unread', onUnreadSync);
+    window.addEventListener('star-open-tab', onOpenTab);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    return () => {
+      cancelled = true;
+      es.close();
+      window.removeEventListener('star-parent-notif-unread', onUnreadSync);
+      window.removeEventListener('star-open-tab', onOpenTab);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
+  }, [user, apiFetch]);
 
   if (!user) return null;
 
@@ -527,7 +598,12 @@ export const AppShell: React.FC = () => {
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate">{displayLabel}</span>}
+                {!sidebarCollapsed && <span className="truncate flex-1 text-left">{displayLabel}</span>}
+                {!sidebarCollapsed && item.id === 'notifikasi' && parentUnreadCount > 0 && (
+                  <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white tabular-nums">
+                    {parentUnreadCount > 99 ? '99+' : parentUnreadCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -909,8 +985,8 @@ export const AppShell: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('kirim-laporan')}
-                    title="Kirim Laporan WhatsApp Kelas"
-                    aria-label="Kirim Laporan WhatsApp Kelas"
+                    title="Kirim WhatsApp ke Orang Tua"
+                    aria-label="Kirim WhatsApp ke Orang Tua"
                     className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                       activeTab === 'kirim-laporan'
                         ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
@@ -1061,15 +1137,20 @@ export const AppShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab('notifikasi')}
-                  title="Notifikasi WhatsApp"
-                  aria-label="Notifikasi WhatsApp"
-                  className={`inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
+                  title="Notifikasi Kehadiran HP"
+                  aria-label="Notifikasi Kehadiran HP"
+                  className={`relative inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border transition ${
                     activeTab === 'notifikasi'
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-[#D4AF37] dark:border-[#D4AF37] dark:bg-[#D4AF37] dark:text-[#11295B]'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                   }`}
                 >
                   <Bell className="h-4 w-4 shrink-0" />
+                  {parentUnreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white tabular-nums">
+                      {parentUnreadCount > 9 ? '9+' : parentUnreadCount}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -1318,7 +1399,12 @@ export const AppShell: React.FC = () => {
                         className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         <Bell className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
-                        <span>Notifikasi WhatsApp</span>
+                        <span>Notifikasi Kehadiran HP</span>
+                        {parentUnreadCount > 0 && (
+                          <span className="ml-auto rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                            {parentUnreadCount}
+                          </span>
+                        )}
                       </button>
                     )}
 
@@ -1395,6 +1481,37 @@ export const AppShell: React.FC = () => {
             <button type="button" onClick={() => setTopSyncNotice('')} className="underline ml-3">
               Tutup
             </button>
+          </div>
+        )}
+
+        {/* Real-time Parent Attendance Notification Toast */}
+        {liveParentToast && user.Role === 'Ortu' && (
+          <div className="bg-emerald-600 dark:bg-emerald-700 px-4 py-2.5 text-xs text-white flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bell className="h-4 w-4 shrink-0 text-[#FCD34D]" />
+              <span className="font-bold truncate">{liveParentToast.Title}:</span>
+              <span className="truncate">{liveParentToast.Message}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('notifikasi');
+                  setLiveParentToast(null);
+                }}
+                className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-50"
+              >
+                Lihat Notifikasi
+              </button>
+              <button
+                type="button"
+                onClick={() => setLiveParentToast(null)}
+                className="rounded-lg p-1 hover:bg-white/15"
+                aria-label="Tutup notifikasi"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1836,13 +1953,18 @@ export const AppShell: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
+              className={`relative flex h-14 flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
                 active
                   ? 'text-[#1E3A8A] dark:text-[#D4AF37]'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               <Icon className="h-5 w-5" />
+              {item.id === 'notifikasi' && parentUnreadCount > 0 && (
+                <span className="absolute top-1.5 right-4 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white tabular-nums">
+                  {parentUnreadCount > 9 ? '9+' : parentUnreadCount}
+                </span>
+              )}
               <span className="truncate max-w-[78px]">{item.label}</span>
             </button>
           );

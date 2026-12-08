@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
+  Archive,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -36,6 +37,7 @@ import {
   School,
   Search,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -2007,6 +2009,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           </div>
 
           {summary && <WeeklyAttendanceChart days={summary.weeklyChart} />}
+
+          {/* Quick Access Admin Settings & Database Cards */}
+          <div className="rounded-2xl border border-[#1E3A8A]/20 bg-gradient-to-br from-[#1E3A8A]/10 via-amber-500/10 to-emerald-500/10 p-5 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Settings className="h-4 w-4 text-[#D4AF37]" />
+              <span>Akses Cepat Pengaturan Sistem, Sekolah &amp; Database Google Spreadsheet</span>
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Kelola identitas sekolah, geofencing GPS, logo &amp; TTD barcode, token Fonnte API, serta cadangan database dengan cepat dari tombol pintasan berikut:
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => onNavigate?.('pengaturan')}
+                className="flex items-center gap-3 rounded-xl bg-white dark:bg-slate-900 p-3.5 border border-slate-200 dark:border-slate-800 hover:border-[#1E3A8A] transition text-left shadow-xs"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1E3A8A] text-white shrink-0">
+                  <School className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">Pengaturan Sekolah</p>
+                  <p className="text-[10px] text-slate-500 truncate">Nama, Koordinat, GPS &amp; TTD</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate?.('pengaturan-sheet')}
+                className="flex items-center gap-3 rounded-xl bg-white dark:bg-slate-900 p-3.5 border border-slate-200 dark:border-slate-800 hover:border-[#1E3A8A] transition text-left shadow-xs"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shrink-0">
+                  <Database className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">Database &amp; Fonnte</p>
+                  <p className="text-[10px] text-slate-500 truncate">Spreadsheet &amp; WhatsApp API</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate?.('pengaturan-users')}
+                className="flex items-center gap-3 rounded-xl bg-white dark:bg-slate-900 p-3.5 border border-slate-200 dark:border-slate-800 hover:border-[#1E3A8A] transition text-left shadow-xs"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shrink-0">
+                  <ShieldCheck className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">Manajemen User &amp; Role</p>
+                  <p className="text-[10px] text-slate-500 truncate">7 Peran &amp; Matriks Akses</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate?.('pengaturan-backup')}
+                className="flex items-center gap-3 rounded-xl bg-white dark:bg-slate-900 p-3.5 border border-slate-200 dark:border-slate-800 hover:border-[#1E3A8A] transition text-left shadow-xs"
+              >
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-600 text-white shrink-0">
+                  <Archive className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-white truncate">Backup &amp; Restore</p>
+                  <p className="text-[10px] text-slate-500 truncate">Ekspor/Impor Berkas Cadangan</p>
+                </div>
+              </button>
+            </div>
+          </div>
 
           {/* Tabel Kehadiran Siswa dengan Filter Lengkap */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -4865,6 +4935,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     )}
                   </div>
                 </form>
+
+                <div className={`${cardCls} space-y-4`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Kirim WA Otomatis ke Orang Tua (Opsional)
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Jika dinonaktifkan, presensi siswa tetap selesai secara instan dan orang tua menerima notifikasi instan di aplikasi PWA (serta Wali Kelas dapat mengirim WA manual menggunakan nomor pribadi).
+                      </p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={setting?.Auto_WA_Presensi_Ortu === true}
+                        onChange={async (e) => {
+                          const val = e.target.checked;
+                          try {
+                            const updated = await apiFetch<SheetSettingSekolah>('/api/settings', {
+                              method: 'PUT',
+                              body: JSON.stringify({ Auto_WA_Presensi_Ortu: val }),
+                            });
+                            setSetting(updated);
+                            setNotice({
+                              type: 'ok',
+                              text: val
+                                ? 'Kirim WA otomatis ke orang tua diaktifkan.'
+                                : 'Kirim WA otomatis ke orang tua dinonaktifkan (notifikasi via aplikasi PWA diutamakan).',
+                            });
+                          } catch (err) {
+                            setNotice({
+                              type: 'err',
+                              text: err instanceof Error ? err.message : 'Gagal memperbarui pengaturan Auto WA.',
+                            });
+                          }
+                        }}
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-slate-600 peer-checked:bg-emerald-600"></div>
+                    </label>
+                  </div>
+                </div>
 
                 <form onSubmit={handleTestWa} className={`${cardCls} space-y-3`}>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">Uji Kirim Pesan WhatsApp</h4>
