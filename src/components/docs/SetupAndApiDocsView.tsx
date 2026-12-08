@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Code2, Copy, FileSpreadsheet, KeyRound, Rocket } from 'lucide-react';
+import { TablePagination } from '../ui/TablePagination';
 
 const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs (v1.2.5)
 // 1. Buat Google Spreadsheet dengan 13 Sheet:
@@ -33,6 +34,8 @@ export const SetupAndApiDocsView: React.FC = () => {
     endpoints: Array<{ method: string; path: string; auth: string; desc: string }>;
   } | null>(null);
   const [copied, setCopied] = useState('');
+  const [apiPage, setApiPage] = useState(1);
+  const [apiPageSize, setApiPageSize] = useState(10);
 
   useEffect(() => {
     fetch('/api/docs')
@@ -160,7 +163,12 @@ export const SetupAndApiDocsView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {apiDocs.endpoints.map((ep) => (
+                {apiDocs.endpoints
+                  .slice(
+                    (Math.min(apiPage, Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize))) - 1) * apiPageSize,
+                    Math.min(apiPage, Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize))) * apiPageSize
+                  )
+                  .map((ep) => (
                   <tr key={ep.path}>
                     <td className="px-4 py-2.5 font-mono font-bold text-[#1E3A8A]">{ep.method}</td>
                     <td className="px-4 py-2.5 font-mono text-slate-900">{ep.path}</td>
@@ -171,6 +179,14 @@ export const SetupAndApiDocsView: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={Math.min(apiPage, Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize)))}
+            totalPages={Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize))}
+            pageSize={apiPageSize}
+            totalItems={apiDocs.endpoints.length}
+            onPageChange={setApiPage}
+            onPageSizeChange={setApiPageSize}
+          />
         </div>
       )}
     </div>

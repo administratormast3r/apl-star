@@ -38,6 +38,7 @@ import {
   getSettingSekolahForSheetsSync,
   hasAdminPasscode,
   hydrateDatabaseFromSheets,
+  normalizeGuruNip,
   resetAdminPasscodeDefault,
   resetSchoolDataKeepUsers,
   restoreDatabaseFromBackup,
@@ -969,7 +970,8 @@ async function startServer() {
 
     // 2. Guru (Walas, Mapel, WKS, Kepsek) — idempoten
     for (const g of db.Guru) {
-      const nip = g.NIP.trim() || `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
+      const cleanNip = normalizeGuruNip(g.NIP);
+      const nip = cleanNip || `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
       if (!findExistingGuruUser(db, g, nip)) {
         const role: UserRole =
           g.Role_Guru === 'Kepsek'
@@ -983,7 +985,7 @@ async function startServer() {
           Username: nip,
           Password_Hash: hashPassword(nip),
           Role: role,
-          NISN_NIP_Terkait: g.NIP.trim() || nip,
+          NISN_NIP_Terkait: cleanNip || nip,
           No_HP: g.No_HP_Guru || '',
           Nama_Lengkap: g.Nama_Guru,
           Must_Change_Password: true,
@@ -1090,7 +1092,8 @@ async function startServer() {
     let skippedCount = 0;
 
     for (const g of db.Guru) {
-      const nip = g.NIP.trim() || `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
+      const cleanNip = normalizeGuruNip(g.NIP);
+      const nip = cleanNip || `guru_${g.Nama_Guru.trim().replace(/\s+/g, '_').toLowerCase()}`;
       if (!findExistingGuruUser(db, g, nip)) {
         const role: UserRole =
           g.Role_Guru === 'Kepsek'
@@ -1104,7 +1107,7 @@ async function startServer() {
           Username: nip,
           Password_Hash: hashPassword(nip),
           Role: role,
-          NISN_NIP_Terkait: g.NIP.trim() || nip,
+          NISN_NIP_Terkait: cleanNip || nip,
           No_HP: g.No_HP_Guru || '',
           Nama_Lengkap: g.Nama_Guru,
           Must_Change_Password: true,
@@ -1622,14 +1625,28 @@ async function startServer() {
     res.json({ message: 'Data siswa dihapus.' });
   });
 
+  function normalizeGuruRole(raw: unknown): GuruRole {
+    const cleaned = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    if (cleaned === 'walas' || cleaned === 'wali kelas' || cleaned === 'guru wali' || cleaned === 'wk') {
+      return 'Walas';
+    }
+    if (cleaned === 'wks' || cleaned.includes('wakil kepala') || cleaned.includes('wakasek') || cleaned.includes('kesiswaan')) {
+      return 'WKS';
+    }
+    if (cleaned === 'kepsek' || cleaned.includes('kepala sekolah')) {
+      return 'Kepsek';
+    }
+    return 'Mapel';
+  }
+
   function matchesGuruIdentifier(g: SheetGuru, rawId: string): boolean {
     const id = String(rawId || '').trim();
     if (!id) return false;
     if (id.startsWith('NAMA::')) {
       const targetName = id.slice(6).trim().toLowerCase();
-      return !g.NIP.trim() && g.Nama_Guru.trim().toLowerCase() === targetName;
+      return !normalizeGuruNip(g.NIP) && g.Nama_Guru.trim().toLowerCase() === targetName;
     }
-    return g.NIP.trim() === id;
+    return normalizeGuruNip(g.NIP) === id;
   }
 
   // GURU
@@ -1644,19 +1661,19 @@ async function startServer() {
       return;
     }
     const db = getDb();
-    const nip = String(payload.NIP || '').trim();
+    const nip = normalizeGuruNip(payload.NIP);
     const namaGuru = String(payload.Nama_Guru).trim();
     const record: SheetGuru = {
       NIP: nip,
       Nama_Guru: namaGuru,
-      Role_Guru: payload.Role_Guru,
+      Role_Guru: normalizeGuruRole(payload.Role_Guru),
       Kelas_Wali: String(payload.Kelas_Wali || '').trim(),
       Mata_Pelajaran: String(payload.Mata_Pelajaran || '').trim(),
       No_HP_Guru: String(payload.No_HP_Guru || '').trim(),
     };
     const idx = nip
-      ? db.Guru.findIndex((g) => g.NIP === nip)
-      : db.Guru.findIndex((g) => !g.NIP.trim() && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
+      ? db.Guru.findIndex((g) => normalizeGuruNip(g.NIP) === nip)
+      : db.Guru.findIndex((g) => !normalizeGuruNip(g.NIP) && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
     if (idx >= 0) db.Guru[idx] = record;
     else db.Guru.push(record);
     syncDerivedKelas(db);
@@ -1694,18 +1711,20 @@ async function startServer() {
       res.status(400).json({ error: 'Data guru Excel kosong.' });
       return;
     }
-    const validRoles = new Set<GuruRole>(['Walas', 'WKS', 'Kepsek', 'Mapel']);
     const db = getDb();
     let added = 0;
     let updated = 0;
+    let skipped = 0;
     let preferredKepsek: SheetGuru | null = null;
     let preferredWks: SheetGuru | null = null;
     for (const row of rows) {
-      if (!row.Nama_Guru) continue;
-      const nip = String(row.NIP || '').trim();
-      const namaGuru = String(row.Nama_Guru).trim();
-      const rawRole = String(row.Role_Guru || 'Mapel').trim() as GuruRole;
-      const roleGuru: GuruRole = validRoles.has(rawRole) ? rawRole : 'Mapel';
+      const namaGuru = String(row.Nama_Guru || '').trim();
+      if (!namaGuru) {
+        skipped += 1;
+        continue;
+      }
+      const nip = normalizeGuruNip(row.NIP);
+      const roleGuru = normalizeGuruRole(row.Role_Guru);
       const item: SheetGuru = {
         NIP: nip,
         Nama_Guru: namaGuru,
@@ -1717,8 +1736,8 @@ async function startServer() {
       if (item.Role_Guru === 'Kepsek') preferredKepsek = item;
       if (item.Role_Guru === 'WKS') preferredWks = item;
       const existingIdx = nip
-        ? db.Guru.findIndex((g) => g.NIP === nip)
-        : db.Guru.findIndex((g) => !g.NIP.trim() && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
+        ? db.Guru.findIndex((g) => normalizeGuruNip(g.NIP) === nip)
+        : db.Guru.findIndex((g) => !normalizeGuruNip(g.NIP) && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
       if (existingIdx >= 0) {
         db.Guru[existingIdx] = item;
         updated += 1;
@@ -1726,6 +1745,12 @@ async function startServer() {
         db.Guru.push(item);
         added += 1;
       }
+    }
+    if (added === 0 && updated === 0) {
+      res.status(400).json({
+        error: 'Tidak ada baris guru valid yang dapat diimpor. Pastikan header kolom menggunakan Nama_Guru (atau Nama) dan terisi.',
+      });
+      return;
     }
     syncDerivedKelas(db);
     const pejabatChanged = syncDerivedPejabatFromGuru(db, { preferredKepsek, preferredWks });
@@ -1739,8 +1764,8 @@ async function startServer() {
         : { Guru: db.Guru },
       db.Setting_Sekolah.Spreadsheet_URL
     );
-    recordActivity(db, actorFromReq(req), 'Master', 'Import Excel Guru', `${added} guru baru, ${updated} diperbarui.`);
-    res.json({ added, updated, total: db.Guru.length });
+    recordActivity(db, actorFromReq(req), 'Master', 'Import Excel Guru', `${added} guru baru, ${updated} diperbarui${skipped > 0 ? `, ${skipped} dilewati` : ''}.`);
+    res.json({ added, updated, skipped, total: db.Guru.length });
   });
 
   app.put('/api/guru/bulk-update', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
@@ -1851,10 +1876,10 @@ async function startServer() {
       return;
     }
     const prev = db.Guru[idx];
-    const nextNip = String(payload.NIP ?? prev.NIP).trim();
+    const nextNip = normalizeGuruNip(payload.NIP ?? prev.NIP);
     const dupIdx = nextNip
-      ? db.Guru.findIndex((g, i) => i !== idx && g.NIP === nextNip)
-      : db.Guru.findIndex((g, i) => i !== idx && !g.NIP.trim() && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
+      ? db.Guru.findIndex((g, i) => i !== idx && normalizeGuruNip(g.NIP) === nextNip)
+      : db.Guru.findIndex((g, i) => i !== idx && !normalizeGuruNip(g.NIP) && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
     if (dupIdx >= 0) {
       res.status(409).json({ error: 'NIP atau Nama Guru tanpa NIP sudah terdaftar pada baris lain.' });
       return;

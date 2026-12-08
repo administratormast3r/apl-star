@@ -26,6 +26,7 @@ import type {
 import { QrScannerBox } from '../attendance/QrScannerBox';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
+import { TablePagination } from '../ui/TablePagination';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
 interface WalasGuruDashboardProps {
@@ -39,7 +40,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   roleMode,
   onNavigate,
 }) => {
-  const { apiFetch, guru, token, user, hasPermission } = useAuth();
+  const { apiFetch, guru, token, user, hasPermission, runBlockingTask } = useAuth();
   const [summary, setSummary] = useState<{
     totalSiswa: number;
     hadirHariIni: number;
@@ -79,6 +80,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   const [kelasAllDays, setKelasAllDays] = useState(false);
   const [kelasStatusFilter, setKelasStatusFilter] = useState<string>('ALL');
   const [kelasSearchQuery, setKelasSearchQuery] = useState('');
+  const [kelasPage, setKelasPage] = useState(1);
+  const [kelasPageSize, setKelasPageSize] = useState(10);
 
   // Edit Kehadiran (Walas)
   const [editPresensiTarget, setEditPresensiTarget] = useState<{
@@ -107,6 +110,10 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   const [mapelSubjectScope, setMapelSubjectScope] = useState<'CURRENT' | 'ALL'>('CURRENT');
   const [mapelStatusFilter, setMapelStatusFilter] = useState<string>('ALL');
   const [mapelSearchQuery, setMapelSearchQuery] = useState('');
+  const [mapelPage, setMapelPage] = useState(1);
+  const [mapelPageSize, setMapelPageSize] = useState(10);
+  const [rekapPage, setRekapPage] = useState(1);
+  const [rekapPageSize, setRekapPageSize] = useState(10);
 
   // Pengajuan Izin Guru / Staf (ke Kepala Sekolah)
   const [izinGuruOpen, setIzinGuruOpen] = useState(false);
@@ -231,6 +238,39 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     mapelStatusFilter,
     mapelSearchQuery,
   ]);
+
+  useEffect(() => {
+    setKelasPage(1);
+  }, [activeKelas, kelasAllDays, kelasDayFilter, kelasStatusFilter, kelasSearchQuery]);
+
+  useEffect(() => {
+    setMapelPage(1);
+  }, [activeKelas, mapelAllDates, mapelTableDate, mapelSubjectScope, selectedMapel, mapelStatusFilter, mapelSearchQuery]);
+
+  useEffect(() => {
+    setRekapPage(1);
+  }, [activeKelas, selectedMonth]);
+
+  const kelasTotalPages = Math.max(1, Math.ceil(filteredKelasPresensi.length / kelasPageSize));
+  const safeKelasPage = Math.min(kelasPage, kelasTotalPages);
+  const paginatedKelasPresensi = filteredKelasPresensi.slice(
+    (safeKelasPage - 1) * kelasPageSize,
+    safeKelasPage * kelasPageSize
+  );
+
+  const mapelTotalPages = Math.max(1, Math.ceil(filteredMapelTable.length / mapelPageSize));
+  const safeMapelPage = Math.min(mapelPage, mapelTotalPages);
+  const paginatedMapelTable = filteredMapelTable.slice(
+    (safeMapelPage - 1) * mapelPageSize,
+    safeMapelPage * mapelPageSize
+  );
+
+  const rekapTotalPages = Math.max(1, Math.ceil(rekapRows.length / rekapPageSize));
+  const safeRekapPage = Math.min(rekapPage, rekapTotalPages);
+  const paginatedRekapRows = rekapRows.slice(
+    (safeRekapPage - 1) * rekapPageSize,
+    safeRekapPage * rekapPageSize
+  );
 
   const mapelTodayStatusMap = useMemo(() => {
     const map = new Map<string, SheetPresensi>();
@@ -370,17 +410,23 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     }
   };
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
     if (!setting) return;
-    const file = exportRekapExcel({
-      setting,
-      kelas: activeKelas || 'Kelas',
-      bulanLabel: selectedMonth,
-      waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
-      rows: rekapRows,
-    });
-    setLastExportedFile(file);
-    setNotice(`File Excel ${file} berhasil diunduh.`);
+    await runBlockingTask(
+      'Membuat Rekap Presensi Excel (.xlsx)...',
+      () => {
+        const file = exportRekapExcel({
+          setting,
+          kelas: activeKelas || 'Kelas',
+          bulanLabel: selectedMonth,
+          waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
+          rows: rekapRows,
+        });
+        setLastExportedFile(file);
+        setNotice(`File Excel ${file} berhasil diunduh.`);
+      },
+      `Menyiapkan rekap Excel kelas ${activeKelas || 'Kelas'} (${selectedMonth}).`
+    );
   };
 
   const handleDownloadPdf = async () => {
@@ -389,16 +435,22 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
       return;
     }
     try {
-      const file = await exportRekapPDF({
-        setting,
-        kelas: activeKelas || 'Kelas',
-        bulanLabel: selectedMonth,
-        waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
-        waliKelasNip: guru?.NIP || '',
-        rows: rekapRows,
-      });
-      setLastExportedFile(file);
-      setNotice(`File PDF resmi ${file} berhasil diunduh.`);
+      await runBlockingTask(
+        'Membuat Laporan Rekap Resmi PDF...',
+        async () => {
+          const file = await exportRekapPDF({
+            setting,
+            kelas: activeKelas || 'Kelas',
+            bulanLabel: selectedMonth,
+            waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
+            waliKelasNip: guru?.NIP || '',
+            rows: rekapRows,
+          });
+          setLastExportedFile(file);
+          setNotice(`File PDF resmi ${file} berhasil diunduh.`);
+        },
+        `Menyusun laporan PDF dan QR pengesahan kelas ${activeKelas || 'Kelas'}.`
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Gagal membuat file PDF rekap.');
     }
@@ -422,13 +474,19 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
     ].join('\n');
 
     try {
-      const log = await sendWhatsAppViaServer(token, {
-        targetHp,
-        namaPenerima: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
-        jenis: 'Rekap Bulanan Kelas',
-        message: summaryText,
-      });
-      setNotice(`Kirim Rekap WA ke Wali Kelas (${targetHp}): ${log.Status} — ${log.Detail}`);
+      await runBlockingTask(
+        'Mengirim Rekap Laporan ke WhatsApp...',
+        async () => {
+          const log = await sendWhatsAppViaServer(token, {
+            targetHp,
+            namaPenerima: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
+            jenis: 'Rekap Bulanan Kelas',
+            message: summaryText,
+          });
+          setNotice(`Kirim Rekap WA ke Wali Kelas (${targetHp}): ${log.Status} — ${log.Detail}`);
+        },
+        `Mengirim ringkasan presensi kelas ${activeKelas} ke WhatsApp Wali Kelas.`
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Gagal mengirim rekap via Fonnte.');
     }
@@ -838,7 +896,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredKelasPresensi.slice(0, 60).map((p, idx) => (
+                    paginatedKelasPresensi.map((p, idx) => (
                       <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                         <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
@@ -884,6 +942,14 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={safeKelasPage}
+              totalPages={kelasTotalPages}
+              pageSize={kelasPageSize}
+              totalItems={filteredKelasPresensi.length}
+              onPageChange={setKelasPage}
+              onPageSizeChange={setKelasPageSize}
+            />
           </div>
         </div>
       )}
@@ -1131,7 +1197,7 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    filteredMapelTable.slice(0, 100).map((p, idx) => (
+                    paginatedMapelTable.map((p, idx) => (
                       <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                         <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                         <td className="px-4 py-3 font-mono tabular-nums">{p.NISN}</td>
@@ -1149,6 +1215,14 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={safeMapelPage}
+              totalPages={mapelTotalPages}
+              pageSize={mapelPageSize}
+              totalItems={filteredMapelTable.length}
+              onPageChange={setMapelPage}
+              onPageSizeChange={setMapelPageSize}
+            />
           </div>
         </div>
       )}
@@ -1230,33 +1304,41 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                   <th className="px-4 py-3 font-semibold text-right">Persentase</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {rekapRows.map((r, idx) => (
-                  <tr key={`${r.nisn}-${idx}`}>
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{r.nama}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                      {r.hadir}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
-                      {r.terlambat}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-sky-600 dark:text-sky-400">
-                      {r.izin}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-sky-600 dark:text-sky-400">
-                      {r.sakit}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">
-                      {r.alpa}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#1E3A8A] dark:text-[#D4AF37]">
-                      {r.persentase}%
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {paginatedRekapRows.map((r, idx) => (
+                    <tr key={`${r.nisn}-${idx}`}>
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{r.nama}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {r.hadir}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
+                        {r.terlambat}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-sky-600 dark:text-sky-400">
+                        {r.izin}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-sky-600 dark:text-sky-400">
+                        {r.sakit}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-rose-600 dark:text-rose-400">
+                        {r.alpa}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-[#1E3A8A] dark:text-[#D4AF37]">
+                        {r.persentase}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <TablePagination
+                currentPage={safeRekapPage}
+                totalPages={rekapTotalPages}
+                pageSize={rekapPageSize}
+                totalItems={rekapRows.length}
+                onPageChange={setRekapPage}
+                onPageSizeChange={setRekapPageSize}
+              />
+            </div>
         </div>
       )}
 

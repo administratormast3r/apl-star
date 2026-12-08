@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, ShieldAlert } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { clearOfflineQueue, getOfflineQueue } from '../lib/offline-queue';
 import {
@@ -20,6 +21,11 @@ interface AuthStatusResponse {
   bannerUrl?: string;
 }
 
+export interface BlockingTaskInfo {
+  title: string;
+  detail?: string;
+}
+
 interface AuthContextValue {
   token: string | null;
   user: PublicUser | null;
@@ -31,6 +37,8 @@ interface AuthContextValue {
   loading: boolean;
   offlineSyncCount: number;
   syncBusy: boolean;
+  blockingTask: BlockingTaskInfo | null;
+  runBlockingTask: <T>(title: string, fn: () => Promise<T> | T, detail?: string) => Promise<T>;
   hasPermission: (key: PermissionKey) => boolean;
   apiFetch: <T = unknown>(url: string, options?: RequestInit) => Promise<T>;
   login: (username: string, password: string) => Promise<void>;
@@ -59,6 +67,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [offlineSyncCount, setOfflineSyncCount] = useState(0);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [blockingTask, setBlockingTask] = useState<BlockingTaskInfo | null>(null);
+  const blockingCounterRef = useRef(0);
   const isOnline = useOnlineStatus();
 
   const refreshAuthStatus = useCallback(async () => {
@@ -257,25 +267,84 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setGuru(null);
   };
 
-  const triggerSync = useCallback(
-    async (direction: 'push' | 'pull' | 'ensureAndPush') => {
-      setSyncBusy(true);
+  const runBlockingTask = useCallback(
+    async <T,>(title: string, fn: () => Promise<T> | T, detail?: string): Promise<T> => {
+      blockingCounterRef.current += 1;
+      setBlockingTask({ title, detail });
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      // Yield briefly so the blocking overlay renders cleanly before heavy synchronous PDF/Excel work
+      await new Promise((resolve) => setTimeout(resolve, 45));
       try {
-        const res = await apiFetch<{ message: string; settings?: SheetSettingSekolah }>('/api/sheets/sync', {
-          method: 'POST',
-          body: JSON.stringify({ direction }),
-        });
-        if (res.settings) {
-          setSettings(res.settings);
-        } else {
-          await refreshMe();
-        }
-        return { message: res.message };
+        return await fn();
       } finally {
-        setSyncBusy(false);
+        blockingCounterRef.current = Math.max(0, blockingCounterRef.current - 1);
+        if (blockingCounterRef.current === 0) {
+          setBlockingTask(null);
+        }
       }
     },
-    [apiFetch, refreshMe]
+    []
+  );
+
+  useEffect(() => {
+    if (!blockingTask) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const blockKeys = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const blockUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('keydown', blockKeys, true);
+    window.addEventListener('keyup', blockKeys, true);
+    window.addEventListener('keypress', blockKeys, true);
+    window.addEventListener('beforeunload', blockUnload);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', blockKeys, true);
+      window.removeEventListener('keyup', blockKeys, true);
+      window.removeEventListener('keypress', blockKeys, true);
+      window.removeEventListener('beforeunload', blockUnload);
+    };
+  }, [blockingTask]);
+
+  const triggerSync = useCallback(
+    async (direction: 'push' | 'pull' | 'ensureAndPush') => {
+      const label =
+        direction === 'pull'
+          ? 'Menarik Data dari Google Sheets...'
+          : 'Menyinkronkan Data ke Google Sheets...';
+      return runBlockingTask(
+        label,
+        async () => {
+          setSyncBusy(true);
+          try {
+            const res = await apiFetch<{ message: string; settings?: SheetSettingSekolah }>('/api/sheets/sync', {
+              method: 'POST',
+              body: JSON.stringify({ direction }),
+            });
+            if (res.settings) {
+              setSettings(res.settings);
+            } else {
+              await refreshMe();
+            }
+            return { message: res.message };
+          } finally {
+            setSyncBusy(false);
+          }
+        },
+        'Sedang memproses komunikasi 13-Sheet dengan Google Spreadsheet.'
+      );
+    },
+    [apiFetch, refreshMe, runBlockingTask]
   );
 
   const rolePermissions = useMemo(() => {
@@ -309,6 +378,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         offlineSyncCount,
         syncBusy,
+        blockingTask,
+        runBlockingTask,
         hasPermission,
         apiFetch,
         login,
@@ -321,6 +392,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }}
     >
       {children}
+      {blockingTask && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-busy="true"
+          aria-labelledby="star-blocking-title"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 select-none cursor-wait"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-2xl text-center space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1E3A8A]/10 dark:bg-[#D4AF37]/15 text-[#1E3A8A] dark:text-[#D4AF37]">
+              <Loader2 className="h-8 w-8 animate-spin" />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#1E3A8A] dark:text-[#D4AF37]">
+                Proses Sedang Berjalan
+              </p>
+              <h3
+                id="star-blocking-title"
+                className="font-display text-base font-extrabold text-slate-900 dark:text-white"
+              >
+                {blockingTask.title}
+              </h3>
+              {blockingTask.detail && (
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {blockingTask.detail}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              <span>
+                Layar dikunci sementara. Jangan klik menu lain atau menutup halaman hingga proses selesai.
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </AuthContext.Provider>
   );
 };

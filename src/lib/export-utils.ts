@@ -776,9 +776,30 @@ export function exportGuruTemplateExcel(): void {
     ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru'],
     ['198801012015031001', 'Contoh Guru Walas, S.Pd.', 'Walas', 'X.A', 'Matematika', '6281299990001'],
     ['', 'Contoh Guru Mapel (Tanpa NIP), S.Kom.', 'Mapel', '', 'Informatika', '6281299990002'],
+    ['', 'Contoh Kepala Sekolah, M.Pd.', 'Kepsek', '', 'Manajemen Pendidikan', '6281299990003'],
+    ['', 'Contoh WKS Kesiswaan, S.Pd.', 'WKS', '', 'Bimbingan Konseling', '6281299990004'],
   ]);
-  ws['!cols'] = [{ wch: 20 }, { wch: 28 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 16 }];
+  ws['!cols'] = [{ wch: 20 }, { wch: 32 }, { wch: 14 }, { wch: 14 }, { wch: 24 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, ws, 'Template_Guru');
+
+  const wsRef = XLSX.utils.aoa_to_sheet([
+    ['KODE Role_Guru', 'Nama Kategori / Jabatan', 'Alias yang Diterima Saat Import', 'Hak Akses & Keterangan'],
+    ['Kepsek', 'Kepala Sekolah', 'Kepsek, Kepala Sekolah', 'Monitoring seluruh sekolah, approval izin guru, TTD barcode laporan'],
+    ['WKS', 'Wakil Kepala Sekolah / Kesiswaan', 'WKS, WKS Kesiswaan, Wakasek, Wakil Kepala Sekolah', 'Approval izin >3 hari, kelola pelanggaran, surat panggilan, TTD barcode'],
+    ['Walas', 'Wali Kelas', 'Walas, Wali Kelas, Guru Wali, WK', 'Kelola presensi & izin siswa di kelas wali (isi kolom Kelas_Wali, mis. X.A)'],
+    ['Mapel', 'Guru Mata Pelajaran (Default)', 'Mapel, Guru Mapel, Guru_Mapel, Guru', 'Scan QR cepat saat jam pelajaran mapel (Kelas_Wali boleh dikosongkan)'],
+    [],
+    ['ATURAN KOLOM', 'Wajib / Opsional', 'Format Penulisan', 'Catatan Penting'],
+    ['NIP', 'Opsional (Boleh Kosong)', 'Angka NIP atau kosongkan', 'Jika guru belum punya NIP, cukup kosongkan sel (jangan diisi "-" yang sama; sistem tetap menganggap "-" sebagai kosong). Akun login otomatis dibuat dari nama guru.'],
+    ['Nama_Guru', 'Wajib Diisi', 'Nama lengkap beserta gelar', 'Digunakan sebagai identitas unik jika NIP dikosongkan'],
+    ['Role_Guru', 'Wajib (Default: Mapel)', 'Kepsek / WKS / Walas / Mapel', 'Jika kosong atau tidak dikenali otomatis diset ke Mapel'],
+    ['Kelas_Wali', 'Wajib jika Role = Walas', 'Contoh: X.A, XI.B, XII.C', 'Kosongkan untuk Kepsek, WKS, dan Guru Mapel'],
+    ['Mata_Pelajaran', 'Opsional', 'Contoh: Matematika, Informatika', 'Mata pelajaran yang diampu'],
+    ['No_HP_Guru', 'Opsional', 'Format 628xxxxxxxxxx', 'Nomor WhatsApp aktif guru'],
+  ]);
+  wsRef['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 34 }, { wch: 64 }];
+  XLSX.utils.book_append_sheet(wb, wsRef, 'Referensi_Kategori');
+
   XLSX.writeFile(wb, 'Template_Import_Guru_STAR.xlsx');
 }
 

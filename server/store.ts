@@ -155,8 +155,18 @@ function dedupeByKey<T>(items: T[], getKey: (item: T) => string): T[] {
   return Array.from(map.values());
 }
 
+const PLACEHOLDER_NIP_RE = /^(?:-+|–+|—+|_+|\.+|0+|n\/?a|null|none|kosong|tidak\s*ada|belum\s*ada)$/i;
+
+export function normalizeGuruNip(raw: unknown): string {
+  const cleaned = String(raw ?? '').trim().replace(/^'/, '').trim();
+  if (!cleaned || PLACEHOLDER_NIP_RE.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
+}
+
 function getGuruIdentityKey(g: { NIP?: string; Nama_Guru?: string }): string {
-  const nip = String(g.NIP || '').trim();
+  const nip = normalizeGuruNip(g.NIP);
   if (nip) return `NIP:${nip}`;
   const nama = String(g.Nama_Guru || '').trim().toLowerCase();
   return nama ? `NAMA:${nama}` : '';
@@ -239,7 +249,17 @@ export function getDb(): StarDatabase {
           QR_Code_Data: String(r.QR_Code_Data || `STAR:${String(r.NISN || '').trim()}`),
         } as SheetSiswa;
       });
-      const rawGuru = Array.isArray(parsed.Guru) ? parsed.Guru : [];
+      const rawGuru = (Array.isArray(parsed.Guru) ? parsed.Guru : []).map((raw) => {
+        const g = raw as SheetGuru;
+        const normNip = normalizeGuruNip(g.NIP);
+        if (normNip !== String(g.NIP || '')) {
+          healedOnLoad = true;
+        }
+        return {
+          ...g,
+          NIP: normNip,
+        };
+      });
       const rawKelas = Array.isArray(parsed.Kelas) ? parsed.Kelas : [];
       const rawPresensi = Array.isArray(parsed.Presensi) ? parsed.Presensi : [];
       const rawIzin = Array.isArray(parsed.Izin) ? parsed.Izin : [];
@@ -770,7 +790,7 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
       sheetsData.Guru.map((raw) => {
         const r = raw as Record<string, unknown>;
         return {
-          NIP: String(r.NIP || '').trim().replace(/^'/, ''),
+          NIP: normalizeGuruNip(r.NIP),
           Nama_Guru: String(r.Nama_Guru || '').trim(),
           Role_Guru: (String(r.Role_Guru || 'Mapel') as SheetGuru['Role_Guru']),
           Kelas_Wali: String(r.Kelas_Wali || '').trim(),

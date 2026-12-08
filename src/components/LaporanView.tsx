@@ -22,13 +22,14 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { buildRekapRows, exportRekapExcel, exportRekapPDF } from '../lib/export-utils';
 import type { AttendanceStatus, SheetGuru, SheetPresensi, SheetSiswa, UserRole } from '../types/star';
+import { TablePagination } from './ui/TablePagination';
 
 interface LaporanViewProps {
   roleMode: UserRole;
 }
 
 export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
-  const { user, guru, settings, apiFetch, hasPermission } = useAuth();
+  const { user, guru, settings, apiFetch, hasPermission, runBlockingTask } = useAuth();
   const [siswaList, setSiswaList] = useState<SheetSiswa[]>([]);
   const [guruList, setGuruList] = useState<SheetGuru[]>([]);
   const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
@@ -43,6 +44,10 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   const [rekapSortDir, setRekapSortDir] = useState<'asc' | 'desc'>('asc');
   const [harianSortBy, setHarianSortBy] = useState<'Tanggal' | 'Nama' | 'Kelas' | 'Status'>('Tanggal');
   const [harianSortDir, setHarianSortDir] = useState<'asc' | 'desc'>('desc');
+  const [rekapPage, setRekapPage] = useState(1);
+  const [rekapPageSize, setRekapPageSize] = useState(10);
+  const [harianPage, setHarianPage] = useState(1);
+  const [harianPageSize, setHarianPageSize] = useState(10);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const canEditKehadiran = ['Admin', 'WKS', 'Kepsek', 'Walas'].includes(roleMode);
   const [editTarget, setEditTarget] = useState<{
@@ -141,6 +146,25 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     });
   }, [filteredSiswa, filteredPresensi, rekapSortBy, rekapSortDir]);
 
+  useEffect(() => {
+    setRekapPage(1);
+    setHarianPage(1);
+  }, [selectedMonth, selectedKelas, selectedStatus, searchQuery]);
+
+  const rekapTotalPages = Math.max(1, Math.ceil(rekapRows.length / rekapPageSize));
+  const safeRekapPage = Math.min(rekapPage, rekapTotalPages);
+  const paginatedRekapRows = rekapRows.slice(
+    (safeRekapPage - 1) * rekapPageSize,
+    safeRekapPage * rekapPageSize
+  );
+
+  const harianTotalPages = Math.max(1, Math.ceil(filteredPresensi.length / harianPageSize));
+  const safeHarianPage = Math.min(harianPage, harianTotalPages);
+  const paginatedPresensi = filteredPresensi.slice(
+    (safeHarianPage - 1) * harianPageSize,
+    safeHarianPage * harianPageSize
+  );
+
   const summaryStats = useMemo(() => {
     const totalSiswa = filteredSiswa.length;
     const hadir = filteredPresensi.filter((p) => p.Status === 'Hadir').length;
@@ -187,20 +211,26 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     };
   }, [settings, resolvedWalas, selectedMonth]);
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
     if (!settings) {
       setFeedback({ type: 'err', text: 'Pengaturan sekolah belum dimuat.' });
       return;
     }
     try {
-      const file = exportRekapExcel({
-        setting: settings,
-        kelas: resolvedWalas.kelasLabel,
-        bulanLabel: selectedMonth,
-        waliKelasNama: resolvedWalas.nama,
-        rows: rekapRows,
-      });
-      setFeedback({ type: 'ok', text: `File Excel ${file} berhasil diunduh.` });
+      await runBlockingTask(
+        'Membuat Laporan Excel (.xlsx)...',
+        () => {
+          const file = exportRekapExcel({
+            setting: settings,
+            kelas: resolvedWalas.kelasLabel,
+            bulanLabel: selectedMonth,
+            waliKelasNama: resolvedWalas.nama,
+            rows: rekapRows,
+          });
+          setFeedback({ type: 'ok', text: `File Excel ${file} berhasil diunduh.` });
+        },
+        `Menyiapkan rekapitulasi presensi Excel untuk ${resolvedWalas.kelasLabel} (${selectedMonth}).`
+      );
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -215,18 +245,24 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
       return;
     }
     try {
-      const file = await exportRekapPDF({
-        setting: settings,
-        kelas: resolvedWalas.kelasLabel,
-        bulanLabel: selectedMonth,
-        waliKelasNama: resolvedWalas.nama,
-        waliKelasNip: resolvedWalas.nip,
-        rows: rekapRows,
-      });
-      setFeedback({
-        type: 'ok',
-        text: `Laporan PDF resmi (${file}) dengan 3 TTD Barcode berhasil diunduh.`,
-      });
+      await runBlockingTask(
+        'Membuat Laporan Resmi PDF + 3 TTD Barcode...',
+        async () => {
+          const file = await exportRekapPDF({
+            setting: settings,
+            kelas: resolvedWalas.kelasLabel,
+            bulanLabel: selectedMonth,
+            waliKelasNama: resolvedWalas.nama,
+            waliKelasNip: resolvedWalas.nip,
+            rows: rekapRows,
+          });
+          setFeedback({
+            type: 'ok',
+            text: `Laporan PDF resmi (${file}) dengan 3 TTD Barcode berhasil diunduh.`,
+          });
+        },
+        `Menyusun dokumen PDF resmi dan QR tanda tangan untuk ${resolvedWalas.kelasLabel}.`
+      );
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -641,9 +677,11 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                     </td>
                   </tr>
                 ) : (
-                  rekapRows.map((row, idx) => (
+                  paginatedRekapRows.map((row, idx) => (
                     <tr key={`${row.nisn}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                      <td className="py-2.5 pr-3 tabular-nums text-slate-500">{idx + 1}</td>
+                      <td className="py-2.5 pr-3 tabular-nums text-slate-500">
+                        {(safeRekapPage - 1) * rekapPageSize + idx + 1}
+                      </td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{row.nisn}</td>
                       <td className="py-2.5 pr-3 font-semibold text-slate-900 dark:text-white">{row.nama}</td>
                       <td className="py-2.5 pr-3">{row.kelas}</td>
@@ -658,6 +696,14 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                 )}
               </tbody>
             </table>
+            <TablePagination
+              currentPage={safeRekapPage}
+              totalPages={rekapTotalPages}
+              pageSize={rekapPageSize}
+              totalItems={rekapRows.length}
+              onPageChange={setRekapPage}
+              onPageSizeChange={setRekapPageSize}
+            />
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -683,7 +729,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                     </td>
                   </tr>
                 ) : (
-                  filteredPresensi.slice(0, 120).map((p, idx) => (
+                  paginatedPresensi.map((p, idx) => (
                     <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.Tanggal}</td>
                       <td className="py-2.5 pr-3 font-mono tabular-nums">{p.NISN}</td>
@@ -741,6 +787,14 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                 )}
               </tbody>
             </table>
+            <TablePagination
+              currentPage={safeHarianPage}
+              totalPages={harianTotalPages}
+              pageSize={harianPageSize}
+              totalItems={filteredPresensi.length}
+              onPageChange={setHarianPage}
+              onPageSizeChange={setHarianPageSize}
+            />
           </div>
         )}
       </section>

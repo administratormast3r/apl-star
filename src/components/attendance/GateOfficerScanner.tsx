@@ -28,6 +28,7 @@ import {
   verifyStudentFingerprintWebAuthn,
 } from '../../lib/fingerprint-biometric';
 import type { AttendanceStatus, SheetPresensi, SheetSiswa } from '../../types/star';
+import { TablePagination } from '../ui/TablePagination';
 
 interface GateOfficerScannerProps {
   onNavigate?: (tabId: string) => void;
@@ -84,6 +85,8 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [currentTime, setCurrentTime] = useState('');
   const [filterQuery, setFilterQuery] = useState('');
+  const [logsPage, setLogsPage] = useState(1);
+  const [logsPageSize, setLogsPageSize] = useState(10);
 
   // Officer GPS location state
   const [officerCoords, setOfficerCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -644,6 +647,13 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
       log.kelas.toLowerCase().includes(q)
     );
   });
+
+  const logsTotalPages = Math.max(1, Math.ceil(filteredLogs.length / logsPageSize));
+  const safeLogsPage = Math.min(logsPage, logsTotalPages);
+  const paginatedLogs = filteredLogs.slice(
+    (safeLogsPage - 1) * logsPageSize,
+    safeLogsPage * logsPageSize
+  );
 
   return (
     <div className="space-y-6">
@@ -1246,7 +1256,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredLogs.map((log) => (
+              {paginatedLogs.map((log) => (
                 <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                   <td className="px-3.5 py-2.5 font-mono text-slate-600 dark:text-slate-400">
                     {log.nisn}
@@ -1311,6 +1321,14 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          currentPage={safeLogsPage}
+          totalPages={logsTotalPages}
+          pageSize={logsPageSize}
+          totalItems={filteredLogs.length}
+          onPageChange={setLogsPage}
+          onPageSizeChange={setLogsPageSize}
+        />
       </div>
     </div>
   );

@@ -133,7 +133,7 @@ async function resizeImageToDataUrl(
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpenDocs: _onOpenDocs, onNavigate }) => {
-  const { apiFetch, token, user, refreshMe, refreshAuthStatus, triggerSync, syncBusy } = useAuth();
+  const { apiFetch, token, user, refreshMe, refreshAuthStatus, triggerSync, syncBusy, runBlockingTask } = useAuth();
 
   const sheetSectionKey = `star_sheet_section_${user?.Username || 'admin'}`;
   const [sheetSection, setSheetSection] = useState<SheetSectionTab>(() => {
@@ -169,8 +169,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [usersPageSize, setUsersPageSize] = useState(10);
   const [siswaUsersPage, setSiswaUsersPage] = useState(1);
   const [siswaUsersPageSize, setSiswaUsersPageSize] = useState(10);
-  const [pelanggaranPage, setPelanggaranPage] = useState(1);
-  const [pelanggaranPageSize, setPelanggaranPageSize] = useState(10);
+  const [guruUsersPage, setGuruUsersPage] = useState(1);
+  const [guruUsersPageSize, setGuruUsersPageSize] = useState(10);
   const [syncLogPage, setSyncLogPage] = useState(1);
   const [syncLogPageSize, setSyncLogPageSize] = useState(10);
 
@@ -459,22 +459,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     });
   }, [activityLogs, activityCategoryFilter, activityQuery]);
 
+  const activityTotalPages = Math.max(1, Math.ceil(filteredActivityLogs.length / activityPageSize));
+  const safeActivityPage = Math.min(activityPage, activityTotalPages);
   const paginatedActivityLogs = useMemo(() => {
-    const start = (activityPage - 1) * activityPageSize;
+    const start = (safeActivityPage - 1) * activityPageSize;
     return filteredActivityLogs.slice(start, start + activityPageSize);
-  }, [filteredActivityLogs, activityPage, activityPageSize]);
+  }, [filteredActivityLogs, safeActivityPage, activityPageSize]);
 
   const handleSeedSample = async (e: React.FormEvent) => {
     e.preventDefault();
     setSampleBusy(true);
     try {
-      const res = await apiFetch<{ message: string }>('/api/admin/seed-sample', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      setNotice({ type: 'ok', text: res.message });
-      await loadAll();
-      await refreshMe();
+      await runBlockingTask(
+        'Membuat Data Percobaan Sekolah...',
+        async () => {
+          const res = await apiFetch<{ message: string }>('/api/admin/seed-sample', {
+            method: 'POST',
+            body: JSON.stringify({}),
+          });
+          setNotice({ type: 'ok', text: res.message });
+          await loadAll();
+          await refreshMe();
+        },
+        'Mengisi data sampel Siswa, Guru, Kelas, Presensi, Izin, dan Pelanggaran.'
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat data percobaan.' });
     } finally {
@@ -485,15 +493,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const handleResetSchoolData = async () => {
     setResetBusy(true);
     try {
-      const res = await apiFetch<{ message: string; settings?: SheetSettingSekolah }>('/api/admin/reset-data', {
-        method: 'POST',
-        body: JSON.stringify({ confirmReset: true }),
-      });
-      if (res.settings) setSetting(res.settings);
-      setResetConfirmOpen(false);
-      setNotice({ type: 'ok', text: res.message });
-      await loadAll();
-      await refreshMe();
+      await runBlockingTask(
+        'Mereset Seluruh Data Sekolah ke 0...',
+        async () => {
+          const res = await apiFetch<{ message: string; settings?: SheetSettingSekolah }>('/api/admin/reset-data', {
+            method: 'POST',
+            body: JSON.stringify({ confirmReset: true }),
+          });
+          if (res.settings) setSetting(res.settings);
+          setResetConfirmOpen(false);
+          setNotice({ type: 'ok', text: res.message });
+          await loadAll();
+          await refreshMe();
+        },
+        'Menghapus data sekolah dan menyinkronkan reset ke Google Spreadsheet.'
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal mereset data sekolah.' });
     } finally {
@@ -520,28 +534,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf);
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
-      const mapped = rows.map((r) => {
-        const rawNisn = String(r.NISN ?? r.nisn ?? '').trim();
-        return {
-          NISN: formatNisn(rawNisn) || rawNisn,
-          Nama: String(r.Nama ?? r.nama ?? '').trim(),
-          Kelas: String(r.Kelas ?? r.kelas ?? '').trim(),
-          No_HP_Ortu: String(r.No_HP_Ortu ?? r.no_hp_ortu ?? '').trim(),
-        };
-      });
-      const res = await apiFetch<{ added: number; updated: number }>('/api/siswa/bulk', {
-        method: 'POST',
-        body: JSON.stringify({ rows: mapped }),
-      });
-      setNotice({
-        type: 'ok',
-        text: `Import Excel selesai: ${res.added} siswa baru, ${res.updated} diperbarui.`,
-      });
-      await loadAll();
+      await runBlockingTask(
+        'Mengimpor Data Siswa dari Excel...',
+        async () => {
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf);
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
+          const mapped = rows.map((r) => {
+            const rawNisn = String(r.NISN ?? r.nisn ?? '').trim();
+            return {
+              NISN: formatNisn(rawNisn) || rawNisn,
+              Nama: String(r.Nama ?? r.nama ?? '').trim(),
+              Kelas: String(r.Kelas ?? r.kelas ?? '').trim(),
+              No_HP_Ortu: String(r.No_HP_Ortu ?? r.no_hp_ortu ?? '').trim(),
+            };
+          });
+          const res = await apiFetch<{ added: number; updated: number }>('/api/siswa/bulk', {
+            method: 'POST',
+            body: JSON.stringify({ rows: mapped }),
+          });
+          setNotice({
+            type: 'ok',
+            text: `Import Excel selesai: ${res.added} siswa baru, ${res.updated} diperbarui.`,
+          });
+          await loadAll();
+        },
+        `Memproses file "${file.name}" ke database Siswa.`
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membaca file Excel.' });
     } finally {
@@ -550,18 +570,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   };
 
   const handleDownloadSiswaTemplate = () => {
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([
-      ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu'],
-      ['0012345678', 'Contoh Siswa Satu', 'X.A', '6281234567890'],
-    ]);
-    ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 12 }, { wch: 18 }];
-    if (ws['A2']) {
-      ws['A2'].t = 's';
-      ws['A2'].z = '@';
-    }
-    XLSX.utils.book_append_sheet(wb, ws, 'Template_Siswa');
-    XLSX.writeFile(wb, 'Template_Import_Siswa_STAR.xlsx');
+    void runBlockingTask('Membuat Template Excel Siswa...', () => {
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet([
+        ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu'],
+        ['0012345678', 'Contoh Siswa Satu', 'X.A', '6281234567890'],
+      ]);
+      ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 12 }, { wch: 18 }];
+      if (ws['A2']) {
+        ws['A2'].t = 's';
+        ws['A2'].z = '@';
+      }
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_Siswa');
+      XLSX.writeFile(wb, 'Template_Import_Siswa_STAR.xlsx');
+    });
   };
 
   const openFingerprintEnrollment = (s: SheetSiswa) => {
@@ -677,27 +699,98 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf);
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
-      const mapped = rows.map((r) => ({
-        NIP: String(r.NIP ?? r.nip ?? '').trim(),
-        Nama_Guru: String(r.Nama_Guru ?? r.nama_guru ?? r.Nama ?? '').trim(),
-        Role_Guru: String(r.Role_Guru ?? r.role_guru ?? r.Jabatan ?? 'Mapel').trim(),
-        Kelas_Wali: String(r.Kelas_Wali ?? r.kelas_wali ?? '').trim(),
-        Mata_Pelajaran: String(r.Mata_Pelajaran ?? r.mata_pelajaran ?? r.Mapel ?? '').trim(),
-        No_HP_Guru: String(r.No_HP_Guru ?? r.no_hp_guru ?? r.No_HP ?? '').trim(),
-      }));
-      const res = await apiFetch<{ added: number; updated: number }>('/api/guru/bulk', {
-        method: 'POST',
-        body: JSON.stringify({ rows: mapped }),
-      });
-      setNotice({
-        type: 'ok',
-        text: `Import Excel Guru selesai: ${res.added} guru baru, ${res.updated} diperbarui.`,
-      });
-      await Promise.all([loadAll(), refreshMe()]);
+      await runBlockingTask(
+        'Mengimpor Data Guru dari Excel...',
+        async () => {
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf, { type: 'array' });
+          const preferredSheet =
+            wb.SheetNames.find((n) => /^(guru|template_guru|data_guru|data guru)$/i.test(n.trim())) ||
+            wb.SheetNames[0];
+          const ws = wb.Sheets[preferredSheet];
+          if (!ws) {
+            throw new Error('Sheet data guru tidak ditemukan di dalam file.');
+          }
+
+          // Detect header row automatically (supports optional title rows above header)
+          const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: false });
+          const normKey = (v: unknown) =>
+            String(v ?? '')
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '_')
+              .replace(/^_+|_+$/g, '');
+
+          let headerRowIdx = 0;
+          for (let i = 0; i < Math.min(matrix.length, 10); i++) {
+            const rowKeys = (matrix[i] || []).map(normKey);
+            if (
+              rowKeys.some((k) =>
+                ['nama_guru', 'nama', 'nama_lengkap', 'guru', 'nip'].includes(k)
+              )
+            ) {
+              headerRowIdx = i;
+              break;
+            }
+          }
+
+          const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
+            defval: '',
+            raw: false,
+            range: headerRowIdx,
+          });
+
+          const pickField = (normRow: Record<string, string>, keys: string[]) => {
+            for (const k of keys) {
+              if (normRow[k]) return normRow[k];
+            }
+            return '';
+          };
+
+          const placeholderNipRe = /^(?:-+|–+|—+|_+|\.+|0+|n\/?a|null|none|kosong|tidak\s*ada|belum\s*ada)$/i;
+
+          const mapped = rawRows
+            .map((r) => {
+              const normRow: Record<string, string> = {};
+              for (const [k, v] of Object.entries(r)) {
+                const nk = normKey(k);
+                if (nk && !(nk in normRow)) {
+                  normRow[nk] = String(v ?? '').trim();
+                }
+              }
+              const rawNip = pickField(normRow, ['nip', 'nip_nuptk', 'nuptk', 'kode_guru']);
+              const cleanNip = placeholderNipRe.test(rawNip) ? '' : rawNip;
+              return {
+                NIP: cleanNip,
+                Nama_Guru: pickField(normRow, ['nama_guru', 'nama', 'nama_lengkap', 'guru']),
+                Role_Guru: pickField(normRow, ['role_guru', 'role', 'jabatan', 'peran', 'tugas']) || 'Mapel',
+                Kelas_Wali: pickField(normRow, ['kelas_wali', 'wali_kelas', 'kelas']),
+                Mata_Pelajaran: pickField(normRow, ['mata_pelajaran', 'mapel', 'bidang_studi']),
+                No_HP_Guru: pickField(normRow, ['no_hp_guru', 'no_hp', 'hp', 'no_wa', 'wa', 'telepon', 'telp']),
+              };
+            })
+            .filter((row) => row.Nama_Guru.length > 0);
+
+          if (mapped.length === 0) {
+            throw new Error(
+              'Tidak ditemukan baris guru dengan kolom Nama_Guru (atau Nama). Pastikan baris header berada di bagian atas sheet.'
+            );
+          }
+
+          const res = await apiFetch<{ added: number; updated: number; skipped?: number }>('/api/guru/bulk', {
+            method: 'POST',
+            body: JSON.stringify({ rows: mapped }),
+          });
+          setNotice({
+            type: 'ok',
+            text: `Import Excel Guru selesai: ${res.added} guru baru, ${res.updated} diperbarui${
+              res.skipped ? `, ${res.skipped} baris kosong dilewati` : ''
+            }.`,
+          });
+          await Promise.all([loadAll(), refreshMe()]);
+        },
+        `Memproses file "${file.name}" ke database Guru.`
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membaca file Excel Guru.' });
     } finally {
@@ -721,25 +814,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf);
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
-      const mapped = rows.map((r) => ({
-        Nama_Kelas: String(r.Nama_Kelas ?? r.nama_kelas ?? r.Kelas ?? '').trim(),
-        Tingkat: String(r.Tingkat ?? r.tingkat ?? 'X').trim(),
-        Wali_Kelas_NIP: String(r.Wali_Kelas_NIP ?? r.wali_kelas_nip ?? '').trim(),
-        Kapasitas: Number(r.Kapasitas ?? r.kapasitas ?? 36) || 36,
-      }));
-      const res = await apiFetch<{ added: number; updated: number }>('/api/kelas/bulk', {
-        method: 'POST',
-        body: JSON.stringify({ rows: mapped }),
-      });
-      setNotice({
-        type: 'ok',
-        text: `Import Excel Kelas selesai: ${res.added} kelas baru, ${res.updated} diperbarui.`,
-      });
-      await loadAll();
+      await runBlockingTask(
+        'Mengimpor Data Kelas dari Excel...',
+        async () => {
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf);
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '', raw: false });
+          const mapped = rows.map((r) => ({
+            Nama_Kelas: String(r.Nama_Kelas ?? r.nama_kelas ?? r.Kelas ?? '').trim(),
+            Tingkat: String(r.Tingkat ?? r.tingkat ?? 'X').trim(),
+            Wali_Kelas_NIP: String(r.Wali_Kelas_NIP ?? r.wali_kelas_nip ?? '').trim(),
+            Kapasitas: Number(r.Kapasitas ?? r.kapasitas ?? 36) || 36,
+          }));
+          const res = await apiFetch<{ added: number; updated: number }>('/api/kelas/bulk', {
+            method: 'POST',
+            body: JSON.stringify({ rows: mapped }),
+          });
+          setNotice({
+            type: 'ok',
+            text: `Import Excel Kelas selesai: ${res.added} kelas baru, ${res.updated} diperbarui.`,
+          });
+          await loadAll();
+        },
+        `Memproses file "${file.name}" ke database Kelas.`
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membaca file Excel Kelas.' });
     } finally {
@@ -1078,12 +1177,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     if (generateUsersBusy) return;
     setGenerateUsersBusy(true);
     try {
-      const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
-        '/api/users/bulk-generate-all',
-        { method: 'POST' }
+      await runBlockingTask(
+        'Meng-generate Massal Semua Akun Pengguna...',
+        async () => {
+          const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
+            '/api/users/bulk-generate-all',
+            { method: 'POST' }
+          );
+          setNotice({ type: 'ok', text: res.message });
+          await loadAll();
+        },
+        'Membuat akun Siswa, Orang Tua, Guru, dan Wali Kelas ke 4 sheet pengguna.'
       );
-      setNotice({ type: 'ok', text: res.message });
-      await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun pengguna.' });
     } finally {
@@ -1095,12 +1200,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     if (generateUsersBusy) return;
     setGenerateUsersBusy(true);
     try {
-      const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
-        '/api/users/bulk-generate-siswa',
-        { method: 'POST' }
+      await runBlockingTask(
+        'Meng-generate Akun Siswa & Orang Tua...',
+        async () => {
+          const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
+            '/api/users/bulk-generate-siswa',
+            { method: 'POST' }
+          );
+          setNotice({ type: 'ok', text: res.message });
+          await loadAll();
+        },
+        'Membuat akun Siswa (Users_Siswa) dan Orang Tua (Users_Ortu).'
       );
-      setNotice({ type: 'ok', text: res.message });
-      await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun Siswa & Ortu.' });
     } finally {
@@ -1112,12 +1223,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     if (generateUsersBusy) return;
     setGenerateUsersBusy(true);
     try {
-      const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
-        '/api/users/bulk-generate-guru',
-        { method: 'POST' }
+      await runBlockingTask(
+        'Meng-generate Akun Guru & Wali Kelas...',
+        async () => {
+          const res = await apiFetch<{ message: string; createdCount: number; skippedCount?: number }>(
+            '/api/users/bulk-generate-guru',
+            { method: 'POST' }
+          );
+          setNotice({ type: 'ok', text: res.message });
+          await loadAll();
+        },
+        'Membuat akun Guru Mapel, Wali Kelas, WKS, dan Kepala Sekolah.'
       );
-      setNotice({ type: 'ok', text: res.message });
-      await loadAll();
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal generate massal akun Guru & Walas.' });
     } finally {
@@ -1235,15 +1352,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
   const handleBackupDownload = async () => {
     try {
-      const data = await apiFetch<Record<string, unknown>>('/api/backup');
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `STAR_Backup_13Sheets_${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setNotice({ type: 'ok', text: 'Backup JSON lengkap 13-Sheet berhasil diunduh.' });
+      await runBlockingTask(
+        'Membuat File Backup JSON (13 Sheet)...',
+        async () => {
+          const data = await apiFetch<Record<string, unknown>>('/api/backup');
+          const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `STAR_Backup_13Sheets_${new Date().toISOString().slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+          setNotice({ type: 'ok', text: 'Backup JSON lengkap 13-Sheet berhasil diunduh.' });
+        },
+        'Mengemas seluruh 13 sheet database STAR ke file JSON.'
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat backup JSON.' });
     }
@@ -1253,9 +1376,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     if (backupExcelBusy) return;
     setBackupExcelBusy(true);
     try {
-      const data = await apiFetch<Parameters<typeof exportDatabaseExcelWorkbook>[0]>('/api/backup');
-      const fileName = exportDatabaseExcelWorkbook(data);
-      setNotice({ type: 'ok', text: `Backup Excel 13-Sheet (${fileName}) berhasil diunduh.` });
+      await runBlockingTask(
+        'Membuat File Backup Excel 13-Sheet (.xlsx)...',
+        async () => {
+          const data = await apiFetch<Parameters<typeof exportDatabaseExcelWorkbook>[0]>('/api/backup');
+          const fileName = exportDatabaseExcelWorkbook(data);
+          setNotice({ type: 'ok', text: `Backup Excel 13-Sheet (${fileName}) berhasil diunduh.` });
+        },
+        'Menyusun workbook Excel lengkap 13 sheet STAR.'
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat backup Excel.' });
     } finally {
@@ -1357,34 +1486,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     setRestoreBusy(true);
     setRestoreResult(null);
     try {
-      let payload: Record<string, unknown>;
-      const lower = file.name.toLowerCase();
-      if (lower.endsWith('.json')) {
-        const text = await file.text();
-        payload = JSON.parse(text) as Record<string, unknown>;
-      } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
-        const buf = await file.arrayBuffer();
-        payload = parseDatabaseExcelWorkbook(buf);
-      } else {
-        throw new Error('Gunakan file cadangan berformat .json atau .xlsx (13-Sheet STAR).');
-      }
+      await runBlockingTask(
+        'Memulihkan Database dari File Backup...',
+        async () => {
+          let payload: Record<string, unknown>;
+          const lower = file.name.toLowerCase();
+          if (lower.endsWith('.json')) {
+            const text = await file.text();
+            payload = JSON.parse(text) as Record<string, unknown>;
+          } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+            const buf = await file.arrayBuffer();
+            payload = parseDatabaseExcelWorkbook(buf);
+          } else {
+            throw new Error('Gunakan file cadangan berformat .json atau .xlsx (13-Sheet STAR).');
+          }
 
-      if (restoreDefaultPass.trim().length >= 6) {
-        payload.defaultNewUserPassword = restoreDefaultPass.trim();
-      }
+          if (restoreDefaultPass.trim().length >= 6) {
+            payload.defaultNewUserPassword = restoreDefaultPass.trim();
+          }
 
-      const res = await apiFetch<{
-        message: string;
-        restoredCounts: Record<string, number>;
-      }>('/api/restore', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+          const res = await apiFetch<{
+            message: string;
+            restoredCounts: Record<string, number>;
+          }>('/api/restore', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
 
-      setRestoreResult(res.restoredCounts);
-      setNotice({ type: 'ok', text: res.message });
-      await loadAll();
-      await refreshMe();
+          setRestoreResult(res.restoredCounts);
+          setNotice({ type: 'ok', text: res.message });
+          await loadAll();
+          await refreshMe();
+        },
+        `Memulihkan isi database dari "${file.name}".`
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal merestore database.' });
     } finally {
@@ -1654,6 +1789,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       return guruUserSort.dir === 'asc' ? cmp : -cmp;
     });
   }, [userList, guruUserQuery, guruUserRoleFilter, guruUserSort]);
+
+  useEffect(() => {
+    setPresensiPage(1);
+  }, [presensiQuery, presensiKelasFilter, presensiStatusFilter, presensiDateFilter]);
+
+  useEffect(() => {
+    setSiswaPage(1);
+  }, [siswaQuery]);
+
+  useEffect(() => {
+    setSiswaUsersPage(1);
+  }, [siswaUserQuery, siswaUserRoleFilter]);
+
+  useEffect(() => {
+    setGuruPage(1);
+  }, [guruQuery]);
+
+  useEffect(() => {
+    setGuruUsersPage(1);
+  }, [guruUserQuery, guruUserRoleFilter]);
+
+  useEffect(() => {
+    setKelasPage(1);
+  }, [kelasQuery]);
+
+  useEffect(() => {
+    setActivityPage(1);
+  }, [activityQuery, activityCategoryFilter]);
+
+  const presensiTotalPages = Math.max(1, Math.ceil(sortedDashboardPresensi.length / presensiPageSize));
+  const safePresensiPage = Math.min(presensiPage, presensiTotalPages);
+
+  const siswaTotalPages = Math.max(1, Math.ceil(sortedFilteredSiswa.length / siswaPageSize));
+  const safeSiswaPage = Math.min(siswaPage, siswaTotalPages);
+
+  const siswaUsersTotalPages = Math.max(1, Math.ceil(sortedFilteredSiswaUsers.length / siswaUsersPageSize));
+  const safeSiswaUsersPage = Math.min(siswaUsersPage, siswaUsersTotalPages);
+
+  const guruTotalPages = Math.max(1, Math.ceil(sortedFilteredGuru.length / guruPageSize));
+  const safeGuruPage = Math.min(guruPage, guruTotalPages);
+  const paginatedGuru = useMemo(
+    () => sortedFilteredGuru.slice((safeGuruPage - 1) * guruPageSize, safeGuruPage * guruPageSize),
+    [sortedFilteredGuru, safeGuruPage, guruPageSize]
+  );
+
+  const guruUsersTotalPages = Math.max(1, Math.ceil(sortedFilteredGuruUsers.length / guruUsersPageSize));
+  const safeGuruUsersPage = Math.min(guruUsersPage, guruUsersTotalPages);
+  const paginatedGuruUsers = useMemo(
+    () => sortedFilteredGuruUsers.slice((safeGuruUsersPage - 1) * guruUsersPageSize, safeGuruUsersPage * guruUsersPageSize),
+    [sortedFilteredGuruUsers, safeGuruUsersPage, guruUsersPageSize]
+  );
+
+  const kelasTotalPages = Math.max(1, Math.ceil(sortedFilteredKelas.length / kelasPageSize));
+  const safeKelasPage = Math.min(kelasPage, kelasTotalPages);
+  const paginatedKelas = useMemo(
+    () => sortedFilteredKelas.slice((safeKelasPage - 1) * kelasPageSize, safeKelasPage * kelasPageSize),
+    [sortedFilteredKelas, safeKelasPage, kelasPageSize]
+  );
+
+  const waLogsTotalPages = Math.max(1, Math.ceil(waLogs.length / syncLogPageSize));
+  const safeWaLogsPage = Math.min(syncLogPage, waLogsTotalPages);
+  const paginatedWaLogs = useMemo(
+    () => waLogs.slice((safeWaLogsPage - 1) * syncLogPageSize, safeWaLogsPage * syncLogPageSize),
+    [waLogs, safeWaLogsPage, syncLogPageSize]
+  );
 
   const cardCls =
     'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5';
@@ -1993,7 +2193,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </tr>
                   ) : (
                     sortedDashboardPresensi
-                      .slice((presensiPage - 1) * presensiPageSize, presensiPage * presensiPageSize)
+                      .slice((safePresensiPage - 1) * presensiPageSize, safePresensiPage * presensiPageSize)
                       .map((p, idx) => {
                         const statusBadge =
                           p.Status === 'Hadir'
@@ -2057,8 +2257,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </table>
             </div>
             <TablePagination
-              currentPage={presensiPage}
-              totalPages={Math.ceil(sortedDashboardPresensi.length / presensiPageSize)}
+              currentPage={safePresensiPage}
+              totalPages={presensiTotalPages}
               pageSize={presensiPageSize}
               totalItems={sortedDashboardPresensi.length}
               onPageChange={setPresensiPage}
@@ -2099,7 +2299,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   type="button"
                   onClick={async () => {
                     try {
-                      await exportKartuSiswaMassalPDF(setting, siswaList);
+                      await runBlockingTask(
+                        'Membuat PDF Kartu QR Siswa Massal...',
+                        async () => {
+                          await exportKartuSiswaMassalPDF(setting, siswaList);
+                        },
+                        `Menyiapkan kartu QR untuk ${siswaList.length} siswa.`
+                      );
                       setNotice({ type: 'ok', text: `Kartu QR massal untuk ${siswaList.length} siswa berhasil diunduh.` });
                     } catch (err) {
                       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat PDF kartu QR massal.' });
@@ -2436,7 +2642,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {sortedFilteredSiswa
-                  .slice((siswaPage - 1) * siswaPageSize, siswaPage * siswaPageSize)
+                  .slice((safeSiswaPage - 1) * siswaPageSize, safeSiswaPage * siswaPageSize)
                   .map((s, idx) => {
                     const checked = selectedSiswaIds.includes(s.NISN);
                     return (
@@ -2545,8 +2751,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             </table>
           </div>
           <TablePagination
-            currentPage={siswaPage}
-            totalPages={Math.ceil(sortedFilteredSiswa.length / siswaPageSize)}
+            currentPage={safeSiswaPage}
+            totalPages={siswaTotalPages}
             pageSize={siswaPageSize}
             totalItems={sortedFilteredSiswa.length}
             onPageChange={setSiswaPage}
@@ -2728,7 +2934,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {sortedFilteredSiswaUsers
-                    .slice((siswaUsersPage - 1) * siswaUsersPageSize, siswaUsersPage * siswaUsersPageSize)
+                    .slice((safeSiswaUsersPage - 1) * siswaUsersPageSize, safeSiswaUsersPage * siswaUsersPageSize)
                     .map((u) => {
                       const checked = selectedSiswaUserIds.includes(u.Username);
                       return (
@@ -2826,8 +3032,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </table>
             </div>
             <TablePagination
-              currentPage={siswaUsersPage}
-              totalPages={Math.ceil(sortedFilteredSiswaUsers.length / siswaUsersPageSize)}
+              currentPage={safeSiswaUsersPage}
+              totalPages={siswaUsersTotalPages}
               pageSize={siswaUsersPageSize}
               totalItems={sortedFilteredSiswaUsers.length}
               onPageChange={setSiswaUsersPage}
@@ -2852,7 +3058,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={exportGuruTemplateExcel}
+                onClick={() =>
+                  void runBlockingTask(
+                    'Membuat Template Excel Guru...',
+                    () => exportGuruTemplateExcel(),
+                    'Menyiapkan file Template_Import_Guru_STAR.xlsx.'
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
@@ -2861,8 +3073,60 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
                 <Upload className="h-4 w-4" />
                 Import Excel (.xlsx)
-                <input type="file" accept=".xlsx,.xls" onChange={handleImportGuruExcel} className="hidden" />
+                <input type="file" accept=".xlsx,.xls,.csv" onChange={handleImportGuruExcel} className="hidden" />
               </label>
+            </div>
+          </div>
+
+          {/* Tabel Referensi Kategori Jabatan & Aturan NIP Import Guru */}
+          <div className={`${cardCls} space-y-3`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Tabel Referensi Kategori Jabatan (<code className="font-mono text-xs">Role_Guru</code>) &amp; Aturan Import
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Kolom <strong className="text-slate-700 dark:text-slate-200">NIP bersifat opsional (boleh dikosongkan)</strong>. Guru tanpa NIP dicocokkan berdasarkan nama dan akun loginnya otomatis dibuat dari nama guru.
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold whitespace-nowrap">Kode Kategori</th>
+                    <th className="px-3 py-2 font-semibold whitespace-nowrap">Jabatan</th>
+                    <th className="px-3 py-2 font-semibold">Penulisan yang Diterima di Excel</th>
+                    <th className="px-3 py-2 font-semibold">Keterangan &amp; Kolom Terkait</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
+                  <tr>
+                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Kepsek</td>
+                    <td className="px-3 py-2 font-medium whitespace-nowrap">Kepala Sekolah</td>
+                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">Kepsek</code>, <code className="font-mono">Kepala Sekolah</code></td>
+                    <td className="px-3 py-2 text-[11px]">Monitoring sekolah, approve izin guru, TTD barcode laporan. <span className="text-slate-500">Kelas_Wali kosong.</span></td>
+                  </tr>
+                  <tr>
+                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">WKS</td>
+                    <td className="px-3 py-2 font-medium whitespace-nowrap">WKS Kesiswaan</td>
+                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">WKS</code>, <code className="font-mono">WKS Kesiswaan</code>, <code className="font-mono">Wakasek</code></td>
+                    <td className="px-3 py-2 text-[11px]">Approval izin &gt;3 hari, pelanggaran, surat panggilan, TTD barcode. <span className="text-slate-500">Kelas_Wali kosong.</span></td>
+                  </tr>
+                  <tr>
+                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Walas</td>
+                    <td className="px-3 py-2 font-medium whitespace-nowrap">Wali Kelas</td>
+                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">Walas</code>, <code className="font-mono">Wali Kelas</code>, <code className="font-mono">Guru Wali</code></td>
+                    <td className="px-3 py-2 text-[11px]">Wajib isi kolom <code className="font-mono">Kelas_Wali</code> (contoh: <code className="font-mono">X.A</code>, <code className="font-mono">XI.B</code>).</td>
+                  </tr>
+                  <tr>
+                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Mapel</td>
+                    <td className="px-3 py-2 font-medium whitespace-nowrap">Guru Mapel (Default)</td>
+                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">Mapel</code>, <code className="font-mono">Guru Mapel</code>, <code className="font-mono">Guru</code></td>
+                    <td className="px-3 py-2 text-[11px]">Scan QR cepat saat jam pelajaran. Dipakai otomatis jika kategori kosong.</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -3075,7 +3339,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredGuru.map((g, idx) => {
+                {paginatedGuru.map((g, idx) => {
                   const guruId = getGuruId(g);
                   const checked = selectedGuruIds.includes(guruId);
                   return (
@@ -3155,6 +3419,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={safeGuruPage}
+            totalPages={guruTotalPages}
+            pageSize={guruPageSize}
+            totalItems={sortedFilteredGuru.length}
+            onPageChange={setGuruPage}
+            onPageSizeChange={setGuruPageSize}
+          />
 
           {/* TABEL KHUSUS AKUN PENGGUNA GURU, WALI KELAS & PIMPINAN (BISA DIEDIT MASSAL) */}
           <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-800">
@@ -3363,7 +3635,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {sortedFilteredGuruUsers.map((u) => {
+                  {paginatedGuruUsers.map((u) => {
                     const checked = selectedGuruUserIds.includes(u.Username);
                     return (
                       <tr
@@ -3469,6 +3741,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={safeGuruUsersPage}
+              totalPages={guruUsersTotalPages}
+              pageSize={guruUsersPageSize}
+              totalItems={sortedFilteredGuruUsers.length}
+              onPageChange={setGuruUsersPage}
+              onPageSizeChange={setGuruUsersPageSize}
+            />
           </div>
         </div>
       )}
@@ -3488,7 +3768,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={exportKelasTemplateExcel}
+                onClick={() =>
+                  void runBlockingTask(
+                    'Membuat Template Excel Kelas...',
+                    () => exportKelasTemplateExcel(),
+                    'Menyiapkan file Template_Import_Kelas_STAR.xlsx.'
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
@@ -3719,7 +4005,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sortedFilteredKelas.map((k, idx) => {
+                {paginatedKelas.map((k, idx) => {
                   const checked = selectedKelasIds.includes(k.Nama_Kelas);
                   return (
                     <tr
@@ -3804,6 +4090,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={safeKelasPage}
+            totalPages={kelasTotalPages}
+            pageSize={kelasPageSize}
+            totalItems={sortedFilteredKelas.length}
+            onPageChange={setKelasPage}
+            onPageSizeChange={setKelasPageSize}
+          />
         </div>
       )}
 
@@ -4500,8 +4794,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
                 <TablePagination
                   totalItems={filteredActivityLogs.length}
-                  totalPages={Math.max(1, Math.ceil(filteredActivityLogs.length / activityPageSize))}
-                  currentPage={activityPage}
+                  totalPages={activityTotalPages}
+                  currentPage={safeActivityPage}
                   pageSize={activityPageSize}
                   onPageChange={setActivityPage}
                   onPageSizeChange={(size) => {
@@ -4615,7 +4909,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {waLogs.map((l, idx) => (
+                      {paginatedWaLogs.map((l, idx) => (
                         <tr key={`${l.ID}-${idx}`}>
                           <td className="px-4 py-2.5 font-mono tabular-nums text-slate-500 dark:text-slate-400">
                             {l.Timestamp.slice(0, 16).replace('T', ' ')}
@@ -4638,6 +4932,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  currentPage={safeWaLogsPage}
+                  totalPages={waLogsTotalPages}
+                  pageSize={syncLogPageSize}
+                  totalItems={waLogs.length}
+                  onPageChange={setSyncLogPage}
+                  onPageSizeChange={(size) => {
+                    setSyncLogPageSize(size);
+                    setSyncLogPage(1);
+                  }}
+                />
               </div>
             </div>
           )}

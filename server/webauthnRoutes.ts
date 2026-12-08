@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
-import { signJwt, setSessionCookie, hashPassword, verifyPassword, type AuthenticatedRequest } from './auth';
-import { getDb, saveDb, toPublicUser, recordActivity } from './store';
-import { loadWebAuthnCredentials, storeWebAuthnCredential, type WebAuthnCredentialRecord } from './webauthnStore';
+import { authenticateJWT, signJwt, setSessionCookie, type AuthenticatedRequest } from './auth.ts';
+import { getDb, toPublicUser, recordActivity } from './store.ts';
+import { loadWebAuthnCredentials, storeWebAuthnCredential, type WebAuthnCredentialRecord } from './webauthnStore.ts';
 
 const CHALLENGE_TTL_MS = 3 * 60 * 1000;
 const authChallenges = new Map<string, { challenge: string; username?: string; expiresAt: number }>();
@@ -41,7 +41,7 @@ export function registerWebAuthnRoutes(app: any) {
   });
 
   // 2. Register WebAuthn Biometric credential for authenticated user
-  app.post('/api/auth/webauthn/register', (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/auth/webauthn/register', authenticateJWT, (req: AuthenticatedRequest, res: Response) => {
     const authUser = req.authUser;
     if (!authUser) {
       res.status(401).json({ error: 'Sesi pengguna diperlukan.' });

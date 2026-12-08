@@ -29,6 +29,7 @@ import type {
 } from '../../types/star';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
+import { TablePagination } from '../ui/TablePagination';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
 interface LeadershipDashboardProps {
@@ -42,7 +43,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   roleMode,
   onNavigate,
 }) => {
-  const { apiFetch, token, user, hasPermission } = useAuth();
+  const { apiFetch, token, user, hasPermission, runBlockingTask } = useAuth();
   const [summary, setSummary] = useState<{
     totalSiswa: number;
     hadirHariIni: number;
@@ -94,6 +95,8 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   const [lateQuery, setLateQuery] = useState('');
   const [lateKelasFilter, setLateKelasFilter] = useState('ALL');
   const [lateDateFilter, setLateDateFilter] = useState(todayISO);
+  const [latePage, setLatePage] = useState(1);
+  const [latePageSize, setLatePageSize] = useState(10);
 
   // Filters: Izin Guru & Staf / Rekap Izin Panjang
   const [izinQuery, setIzinQuery] = useState('');
@@ -103,6 +106,8 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
 
   // Form Pelanggaran Kedisiplinan (WKS)
   const [plgQuery, setPlgQuery] = useState('');
+  const [plgPage, setPlgPage] = useState(1);
+  const [plgPageSize, setPlgPageSize] = useState(10);
   const [newPlg, setNewPlg] = useState({
     NISN: '',
     Jenis_Pelanggaran: 'Terlambat Berulang',
@@ -201,6 +206,17 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
     });
   }, [lateDateFilter, todayISO, summary?.terlambatLive, presensiList, lateQuery, lateKelasFilter]);
 
+  useEffect(() => {
+    setLatePage(1);
+  }, [lateQuery, lateKelasFilter, lateDateFilter]);
+
+  const lateTotalPages = Math.max(1, Math.ceil(filteredTerlambatRows.length / latePageSize));
+  const safeLatePage = Math.min(latePage, lateTotalPages);
+  const paginatedTerlambatRows = filteredTerlambatRows.slice(
+    (safeLatePage - 1) * latePageSize,
+    safeLatePage * latePageSize
+  );
+
   const filteredIzinScope = useMemo(() => {
     const q = izinQuery.trim().toLowerCase();
     return izinList
@@ -286,13 +302,19 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
       return;
     }
     try {
-      await exportSuratPanggilanPDF({
-        setting,
-        siswa,
-        alasan,
-        jadwalHadir: 'Besok pukul 09:00 WIB',
-      });
-      setNotice(`Surat panggilan PDF untuk ${siswa.Nama} berhasil diunduh.`);
+      await runBlockingTask(
+        'Membuat Surat Panggilan Orang Tua (PDF)...',
+        async () => {
+          await exportSuratPanggilanPDF({
+            setting,
+            siswa,
+            alasan,
+            jadwalHadir: 'Besok pukul 09:00 WIB',
+          });
+          setNotice(`Surat panggilan PDF untuk ${siswa.Nama} berhasil diunduh.`);
+        },
+        `Menyiapkan surat panggilan resmi untuk ${siswa.Nama} (${siswa.Kelas}).`
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Gagal membuat surat panggilan PDF.');
     }
@@ -347,6 +369,17 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
       return hay.includes(q);
     });
   }, [pelanggaranList, plgQuery]);
+
+  useEffect(() => {
+    setPlgPage(1);
+  }, [plgQuery]);
+
+  const plgTotalPages = Math.max(1, Math.ceil(filteredPelanggaran.length / plgPageSize));
+  const safePlgPage = Math.min(plgPage, plgTotalPages);
+  const paginatedPelanggaran = filteredPelanggaran.slice(
+    (safePlgPage - 1) * plgPageSize,
+    safePlgPage * plgPageSize
+  );
 
   const inputCls =
     'rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-slate-100';
@@ -508,13 +541,19 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                     type="button"
                     onClick={() => {
                       if (setting) {
-                        void exportRekapPDF({
-                          setting,
-                          kelas: 'Seluruh Sekolah',
-                          bulanLabel: selectedMonth,
-                          waliKelasNama: 'Wakil Kepala Sekolah',
-                          rows: rekapRows,
-                        });
+                        void runBlockingTask(
+                          'Membuat Laporan Bulanan PDF (TTD Kepsek)...',
+                          async () => {
+                            await exportRekapPDF({
+                              setting,
+                              kelas: 'Seluruh Sekolah',
+                              bulanLabel: selectedMonth,
+                              waliKelasNama: 'Wakil Kepala Sekolah',
+                              rows: rekapRows,
+                            });
+                          },
+                          `Menyiapkan laporan bulanan sekolah periode ${selectedMonth}.`
+                        );
                       }
                     }}
                     className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e]"
@@ -715,7 +754,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredTerlambatRows.map((p, idx) => (
+                  {paginatedTerlambatRows.map((p, idx) => (
                     <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-2.5 font-mono tabular-nums">{p.NISN}</td>
                       <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">{p.Nama}</td>
@@ -765,6 +804,14 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={safeLatePage}
+              totalPages={lateTotalPages}
+              pageSize={latePageSize}
+              totalItems={filteredTerlambatRows.length}
+              onPageChange={setLatePage}
+              onPageSizeChange={setLatePageSize}
+            />
           </div>
 
           <div className={`${cardCls} space-y-3`}>
@@ -965,7 +1012,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredPelanggaran.map((p, idx) => (
+                  {paginatedPelanggaran.map((p, idx) => (
                     <tr key={`${p.ID}-${idx}`}>
                       <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                       <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
@@ -1035,6 +1082,14 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              currentPage={safePlgPage}
+              totalPages={plgTotalPages}
+              pageSize={plgPageSize}
+              totalItems={filteredPelanggaran.length}
+              onPageChange={setPlgPage}
+              onPageSizeChange={setPlgPageSize}
+            />
           </div>
         </div>
       )}

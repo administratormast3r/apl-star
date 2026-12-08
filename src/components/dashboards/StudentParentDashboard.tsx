@@ -16,6 +16,7 @@ import { ThreeStepAttendanceFlow } from '../attendance/ThreeStepAttendanceFlow';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
 import { StudentMonthlyAttendanceChart } from '../ui/StudentMonthlyAttendanceChart';
+import { TablePagination } from '../ui/TablePagination';
 
 interface StudentParentDashboardProps {
   activeTab: string;
@@ -28,7 +29,7 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   roleMode,
   onNavigate,
 }) => {
-  const { apiFetch, siswa, user, settings, hasPermission } = useAuth();
+  const { apiFetch, siswa, user, settings, hasPermission, runBlockingTask } = useAuth();
   const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
   const [izinList, setIzinList] = useState<SheetIzin[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppLog[]>([]);
@@ -98,6 +99,8 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   const [riwayatQuery, setRiwayatQuery] = useState('');
   const [riwayatStatus, setRiwayatStatus] = useState<string>('ALL');
   const [riwayatDate, setRiwayatDate] = useState('');
+  const [riwayatPage, setRiwayatPage] = useState(1);
+  const [riwayatPageSize, setRiwayatPageSize] = useState(10);
 
   useEffect(() => {
     if (!siswa) return;
@@ -146,6 +149,17 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
     });
   }, [presensiList, riwayatQuery, riwayatStatus, riwayatDate]);
 
+  useEffect(() => {
+    setRiwayatPage(1);
+  }, [riwayatQuery, riwayatStatus, riwayatDate]);
+
+  const riwayatTotalPages = Math.max(1, Math.ceil(filteredRiwayat.length / riwayatPageSize));
+  const safeRiwayatPage = Math.min(riwayatPage, riwayatTotalPages);
+  const paginatedRiwayat = filteredRiwayat.slice(
+    (safeRiwayatPage - 1) * riwayatPageSize,
+    safeRiwayatPage * riwayatPageSize
+  );
+
   const handleBuktiUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -176,7 +190,7 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
       });
       setNotice(
         roleMode === 'Ortu'
-          ? `Pengajuan ${jenisIzin} untuk ananda ${siswa.Nama} (${durasi} hari) berhasil dikirim ke Wali Kelas.`
+          ? `Pengajuan ${jenisIzin} untuk ananda ${siswa?.Nama || 'siswa'} (${durasi} hari) berhasil dikirim ke Wali Kelas.`
           : `Pengajuan ${jenisIzin} (${durasi} hari) berhasil dikirim ke Wali Kelas.`
       );
       setAlasan('');
@@ -196,15 +210,21 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
 
   const handleDownloadAnakPdf = async () => {
     if (!siswa || !settings) return;
-    const month = new Date().toISOString().slice(0, 7);
-    const rows = buildRekapRows([siswa], presensiList.filter((p) => p.Tanggal.startsWith(month)));
-    await exportRekapPDF({
-      setting: settings,
-      kelas: siswa.Kelas,
-      bulanLabel: month,
-      waliKelasNama: 'Wali Kelas',
-      rows,
-    });
+    await runBlockingTask(
+      'Membuat Laporan Kehadiran PDF...',
+      async () => {
+        const month = new Date().toISOString().slice(0, 7);
+        const rows = buildRekapRows([siswa], presensiList.filter((p) => p.Tanggal.startsWith(month)));
+        await exportRekapPDF({
+          setting: settings,
+          kelas: siswa.Kelas,
+          bulanLabel: month,
+          waliKelasNama: 'Wali Kelas',
+          rows,
+        });
+      },
+      `Menyiapkan rekap PDF resmi untuk ${siswa.Nama}.`
+    );
   };
 
   const cardCls =
@@ -500,7 +520,7 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredRiwayat.map((p, idx) => (
+                  paginatedRiwayat.map((p, idx) => (
                     <tr key={`${p.ID}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="px-4 py-3 font-mono tabular-nums">{p.Tanggal}</td>
                       <td className="px-4 py-3 font-mono tabular-nums">{p.Jam_Masuk}</td>
@@ -523,6 +543,14 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
               </tbody>
             </table>
           </div>
+          <TablePagination
+            currentPage={safeRiwayatPage}
+            totalPages={riwayatTotalPages}
+            pageSize={riwayatPageSize}
+            totalItems={filteredRiwayat.length}
+            onPageChange={setRiwayatPage}
+            onPageSizeChange={setRiwayatPageSize}
+          />
         </div>
       )}
 

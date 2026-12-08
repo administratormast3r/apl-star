@@ -28,6 +28,7 @@ import { useAuth } from '../../context/AuthContext';
 import { FULL_GOOGLE_APPS_SCRIPT } from '../../lib/apps-script-source';
 import { exportBukuPanduanPDF } from '../../lib/export-utils';
 import { GuideScreenshotCard } from './GuideScreenshots';
+import { TablePagination } from '../ui/TablePagination';
 import type { UserRole } from '../../types/star';
 
 interface BukuPanduanViewProps {
@@ -372,7 +373,7 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
 // GuideScreenshotCard diimpor dari ./GuideScreenshots agar seluruh tangkapan layar selalu sinkron dengan fitur STAR terbaru.
 
 export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) => {
-  const { settings, user } = useAuth();
+  const { settings, user, runBlockingTask } = useAuth();
   const role: UserRole = user?.Role || 'Siswa';
   const roleLabel = ROLE_LABELS[role] || role;
   const visibleChapters = useMemo(() => ROLE_CHAPTERS[role] || ROLE_CHAPTERS.Siswa, [role]);
@@ -406,6 +407,8 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
     authScheme: string;
     endpoints: Array<{ method: string; path: string; auth: string; desc: string }>;
   } | null>(null);
+  const [apiPage, setApiPage] = useState(1);
+  const [apiPageSize, setApiPageSize] = useState(10);
 
   useEffect(() => {
     try {
@@ -433,15 +436,21 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
     setPdfBusy(true);
     setPdfNotice('');
     try {
-      const sections = PDF_SECTIONS_BY_ROLE[role] || PDF_SECTIONS_BY_ROLE.Siswa;
-      const fileName = await exportBukuPanduanPDF({
-        setting: settings,
-        sections,
-        sheetHeaders: role === 'Admin' ? SHEET_HEADERS : [],
-        roleLabel,
-      });
-      setPdfNotice(`Buku Panduan PDF (${roleLabel}) berhasil diunduh: ${fileName}`);
-      setTimeout(() => setPdfNotice(''), 4000);
+      await runBlockingTask(
+        'Membuat Buku Panduan PDF...',
+        async () => {
+          const sections = PDF_SECTIONS_BY_ROLE[role] || PDF_SECTIONS_BY_ROLE.Siswa;
+          const fileName = await exportBukuPanduanPDF({
+            setting: settings,
+            sections,
+            sheetHeaders: role === 'Admin' ? SHEET_HEADERS : [],
+            roleLabel,
+          });
+          setPdfNotice(`Buku Panduan PDF (${roleLabel}) berhasil diunduh: ${fileName}`);
+          setTimeout(() => setPdfNotice(''), 4000);
+        },
+        `Menyiapkan dokumen Buku Panduan resmi untuk peran ${roleLabel}.`
+      );
     } catch {
       setPdfNotice('Gagal membuat file PDF Buku Panduan.');
     } finally {
@@ -1032,7 +1041,12 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {apiDocs.endpoints.map((ep) => (
+                    {apiDocs.endpoints
+                      .slice(
+                        (Math.min(apiPage, Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize))) - 1) * apiPageSize,
+                        Math.min(apiPage, Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize))) * apiPageSize
+                      )
+                      .map((ep) => (
                       <tr key={`${ep.method}-${ep.path}`}>
                         <td className="px-4 py-2.5 font-mono font-bold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">
                           {ep.method}
@@ -1047,6 +1061,14 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                   </tbody>
                 </table>
               </div>
+              <TablePagination
+                currentPage={Math.min(apiPage, Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize)))}
+                totalPages={Math.max(1, Math.ceil(apiDocs.endpoints.length / apiPageSize))}
+                pageSize={apiPageSize}
+                totalItems={apiDocs.endpoints.length}
+                onPageChange={setApiPage}
+                onPageSizeChange={setApiPageSize}
+              />
             </div>
           )}
         </div>
