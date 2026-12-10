@@ -77,6 +77,9 @@ import {
   type WhatsAppLog,
 } from './src/types/star.ts';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 dotenv.config();
 configureJwtSecretGetter(getJwtSecret);
 // Ensure persistent default JWT secret, VAPID keys & default emergency Admin Passcode (123456) are initialized on boot
@@ -102,7 +105,7 @@ function resolveServerPort(): number {
     if (!Number.isNaN(p) && p > 0) return p;
   }
   // If running in AI Studio cloud preview environment, maintain port 3000
-  if (process.env.DEFAULT_APP_PORT || process.env.CONTROL_PLANE_PORT) {
+  if (process.env.DEFAULT_APP_PORT || process.env.CONTROL_PLANE_PORT || process.env.K_SERVICE) {
     return 3000;
   }
   // Default port for on-premise / local server computer
