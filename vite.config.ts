@@ -7,6 +7,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
@@ -22,7 +23,7 @@ export default defineConfig(() => {
           'assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg',
         ],
         manifest: {
-          id: '/',
+          id: './',
           name: 'STAR - School of Tarakanita Attendance Record',
           short_name: 'STAR',
           description: 'Kedisiplinan yang Terdata dengan Presisi — Sistem Presensi Siswa PWA.',
@@ -30,24 +31,24 @@ export default defineConfig(() => {
           background_color: '#1E3A8A',
           display: 'standalone',
           orientation: 'portrait-primary',
-          start_url: '/',
-          scope: '/',
+          start_url: './',
+          scope: './',
           lang: 'id',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: 'pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -55,7 +56,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          importScripts: ['/sw-notifications.js'],
+          importScripts: ['sw-notifications.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2,json}'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           runtimeCaching: [

@@ -90,9 +90,9 @@ jobs:
           mkdir -p release-apk
           APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
           if [ -f "$APK_SRC" ]; then
-            cp "$APK_SRC" release-apk/STAR-Attendance-v1.2.6.apk
+            cp "$APK_SRC" release-apk/STAR-Attendance-v1.2.7.apk
             cp "$APK_SRC" release-apk/STAR-Attendance-latest.apk
-            echo "APK generated successfully at release-apk/STAR-Attendance-v1.2.6.apk"
+            echo "APK generated successfully at release-apk/STAR-Attendance-v1.2.7.apk"
           else
             echo "Error: APK file not found at $APK_SRC"
             exit 1
@@ -119,7 +119,7 @@ jobs:
             - Presensi GPS Geofencing (Radius 100m)
             - Sensor Hardware Fingerprint Biometrik & WebAuthn
             - Barcode Scanner Kamera & Petugas Gerbang
-            - Sinkronisasi 13-Sheet Google Spreadsheet (v1.2.6)
+            - Sinkronisasi 13-Sheet Google Spreadsheet (v1.2.7)
             - Dukungan Server Lokal (Port 7410) & Cloud
           draft: false
           prerelease: false

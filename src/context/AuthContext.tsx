@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { withBasePath } from '../lib/base-path';
 import { clearOfflineQueue, getOfflineQueue } from '../lib/offline-queue';
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -73,7 +74,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshAuthStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/status', { credentials: 'include' });
+      const res = await fetch(withBasePath('/api/auth/status'), { credentials: 'include' });
       if (res.ok) {
         const data = (await res.json()) as AuthStatusResponse;
         setAuthStatus(data);
@@ -89,7 +90,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void (async () => {
       try {
         await refreshAuthStatus();
-        const res = await fetch('/api/auth/restore', {
+        const res = await fetch(withBasePath('/api/auth/restore'), {
           method: 'GET',
           credentials: 'include',
           headers: { 'X-Requested-With': 'STAR-PWA' },
@@ -120,7 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (token) {
         headers.set('Authorization', `Bearer ${token}`);
       }
-      const res = await fetch(url, { ...options, headers, credentials: 'include' });
+      const res = await fetch(withBasePath(url), { ...options, headers, credentials: 'include' });
       const text = await res.text();
       let json: unknown = {};
       try {
@@ -195,7 +196,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [isOnline, token, apiFetch, refreshMe]);
 
   const login = async (username: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
+    const res = await fetch(withBasePath('/api/auth/login'), {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -218,7 +219,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     namaLengkap: string;
     noHp: string;
   }) => {
-    const res = await fetch('/api/auth/bootstrap', {
+    const res = await fetch(withBasePath('/api/auth/bootstrap'), {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -246,7 +247,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     const currentUsername = user?.Username;
     try {
-      await fetch('/api/auth/logout', {
+      await fetch(withBasePath('/api/auth/logout'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'X-Requested-With': 'STAR-PWA' },

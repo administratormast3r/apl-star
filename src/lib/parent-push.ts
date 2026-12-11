@@ -1,3 +1,4 @@
+import { withBasePath } from './base-path';
 import type { ParentNotification } from '../types/star';
 
 type ApiFetchFn = <T>(url: string, init?: RequestInit) => Promise<T>;
@@ -40,7 +41,7 @@ export async function ensureNotificationServiceWorker(): Promise<ServiceWorkerRe
   try {
     let reg = await navigator.serviceWorker.getRegistration();
     if (!reg) {
-      reg = await navigator.serviceWorker.register('/sw-notifications.js');
+      reg = await navigator.serviceWorker.register(withBasePath('/sw-notifications.js'));
     }
     const readyReg = await Promise.race([
       navigator.serviceWorker.ready,
@@ -164,10 +165,10 @@ export async function showSystemNotification(notif: ParentNotification): Promise
     if (reg && 'showNotification' in reg) {
       await reg.showNotification(notif.Title, {
         body: notif.Message,
-        icon: '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
+        icon: withBasePath('/pwa-192x192.png'),
+        badge: withBasePath('/pwa-192x192.png'),
         tag: notif.ID,
-        data: { url: '/', tab: 'notifikasi' },
+        data: { url: withBasePath('/'), tab: 'notifikasi' },
       });
       return;
     }
@@ -178,7 +179,7 @@ export async function showSystemNotification(notif: ParentNotification): Promise
   try {
     const n = new Notification(notif.Title, {
       body: notif.Message,
-      icon: '/pwa-192x192.png',
+      icon: withBasePath('/pwa-192x192.png'),
       tag: notif.ID,
     });
     n.onclick = () => {

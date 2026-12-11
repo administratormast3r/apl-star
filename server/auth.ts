@@ -78,18 +78,34 @@ export function parseCookieHeader(cookieHeader?: string): Record<string, string>
   return result;
 }
 
-export function setSessionCookie(res: Response, token: string): void {
+function isHttpsRequest(req?: Request): boolean {
+  if (!req) return true;
+  if (req.secure) return true;
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (xfProto === 'https') return true;
+  const origin = String(req.headers.origin || '').trim().toLowerCase();
+  if (origin.startsWith('https://')) return true;
+  return false;
+}
+
+export function setSessionCookie(res: Response, token: string, req?: Request): void {
   const maxAge = 7 * 24 * 60 * 60;
+  const attrs = isHttpsRequest(req)
+    ? `Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`;
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; ${attrs}`
   );
 }
 
-export function clearSessionCookie(res: Response): void {
+export function clearSessionCookie(res: Response, req?: Request): void {
+  const attrs = isHttpsRequest(req)
+    ? 'Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'Path=/; Max-Age=0; HttpOnly; SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
+    `${SESSION_COOKIE_NAME}=; ${attrs}`
   );
 }
 

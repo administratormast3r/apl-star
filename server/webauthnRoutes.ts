@@ -128,7 +128,7 @@ export function registerWebAuthnRoutes(app: any) {
 
     const pub = toPublicUser(user);
     const token = signJwt(pub);
-    setSessionCookie(res, token);
+    setSessionCookie(res, token, req);
     res.json({ token, user: pub, message: 'Login biometrik berhasil.' });
   });
 

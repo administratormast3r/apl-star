@@ -274,7 +274,7 @@ async function emitParentNotification(
       title: notif.Title,
       body: notif.Message,
       tag: notif.ID,
-      url: '/',
+      url: './',
       tab: 'notifikasi',
       nisn: notif.NISN,
       tipe: notif.Tipe,
@@ -455,7 +455,27 @@ function consumeBiometricChallenge(challengeId: string, username: string): boole
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '10mb' }));
+
+  // Support both root (`/`) and subpath (`/star/`, e.g. http://tarakanita.ddns.net/star/)
+  const configuredBase = (process.env.APP_BASE_PATH || '/star').trim().replace(/\/+$/, '');
+  const basePrefixes = Array.from(new Set(['/star', configuredBase].filter((p) => p && p !== '/')));
+  app.use((req, res, next) => {
+    for (const prefix of basePrefixes) {
+      if (req.path === prefix && (req.method === 'GET' || req.method === 'HEAD')) {
+        const qIdx = req.url.indexOf('?');
+        const query = qIdx >= 0 ? req.url.slice(qIdx) : '';
+        res.redirect(301, `${prefix}/${query}`);
+        return;
+      }
+      if (req.url === `${prefix}/` || req.url.startsWith(`${prefix}/`) || req.url.startsWith(`${prefix}?`)) {
+        req.url = req.url.slice(prefix.length) || '/';
+        break;
+      }
+    }
+    next();
+  });
 
   // Register public/auth WebAuthn biometric login & registration routes
   registerWebAuthnRoutes(app);
@@ -478,7 +498,7 @@ async function startServer() {
   app.get('/api/docs', (_req, res) => {
     res.json({
       title: 'STAR Attendance REST API (JWT Protected)',
-      version: '1.2.6',
+      version: '1.2.7',
       authScheme: 'Authorization: Bearer <JWT_TOKEN>',
       endpoints: [
         { method: 'GET', path: '/api/auth/status', auth: 'Public', desc: 'Cek status inisialisasi admin pertama kali & koneksi database.' },
@@ -501,7 +521,7 @@ async function startServer() {
         { method: 'POST', path: '/api/notifications/whatsapp', auth: 'Bearer JWT', desc: 'Proxy aman pengiriman pesan WhatsApp melalui Fonnte API & sinkron sheet Log_WA.' },
         { method: 'GET', path: '/api/activity-logs', auth: 'Bearer JWT (Admin/Kepsek/WKS)', desc: 'Riwayat log audit seluruh aktivitas aplikasi (tersinkron ke sheet Log_Aktivitas).' },
         { method: 'POST', path: '/api/cron/check-alpa', auth: 'Bearer JWT (Admin/WKS)', desc: 'Pengecekan otomatis jam 08:00 untuk siswa yang belum hadir + kirim WA Alpa.' },
-        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.6 (13 Sheet).' },
+        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.7 (13 Sheet).' },
         { method: 'GET/POST', path: '/api/backup & /api/restore', auth: 'Bearer JWT (Admin)', desc: 'Cadangkan & pulihkan 13-Sheet database (.json/.xlsx).' },
         { method: 'POST', path: '/api/admin/seed-sample', auth: 'Bearer JWT (Admin)', desc: 'Muat data percobaan Siswa, Guru, Kelas, Presensi, Izin & Pelanggaran tanpa membuat akun login.' },
         { method: 'POST', path: '/api/admin/reset-data', auth: 'Bearer JWT (Admin)', desc: 'Reset seluruh data ke 0/default dan hapus semua akun selain Admin.' },
@@ -643,7 +663,7 @@ async function startServer() {
 
     const publicUser = toPublicUser(adminUser);
     const token = signJwt(publicUser);
-    setSessionCookie(res, token);
+    setSessionCookie(res, token, req);
     res.status(201).json({ token, user: publicUser });
   });
 
@@ -691,7 +711,7 @@ async function startServer() {
       );
       const pub = toPublicUser(adminUser);
       const token = signJwt(pub);
-      setSessionCookie(res, token);
+      setSessionCookie(res, token, req);
       res.json({ token, user: pub });
       return;
     }
@@ -723,7 +743,7 @@ async function startServer() {
     );
     const pub = toPublicUser(user);
     const token = signJwt(pub);
-    setSessionCookie(res, token);
+    setSessionCookie(res, token, req);
     res.json({ token, user: pub });
   });
 
@@ -739,16 +759,16 @@ async function startServer() {
       const cleanPayloadUser = String(payload.username || '').trim().toLowerCase();
       const user = db.Users.find((u) => u.Username.toLowerCase() === cleanPayloadUser);
       if (!user) {
-        clearSessionCookie(res);
+        clearSessionCookie(res, req);
         res.status(401).json({ error: 'Akun tidak ditemukan.' });
         return;
       }
       const pub = toPublicUser(user);
       const refreshedToken = signJwt(pub);
-      setSessionCookie(res, refreshedToken);
+      setSessionCookie(res, refreshedToken, req);
       res.json({ token: refreshedToken, user: pub });
     } catch {
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       res.status(401).json({ error: 'Sesi kedaluwarsa.' });
     }
   });
@@ -770,7 +790,7 @@ async function startServer() {
         // ignore expired token during logout
       }
     }
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
     res.json({ ok: true });
   });
 
@@ -4487,13 +4507,17 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+        return;
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`STAR Attendance server listening on http://localhost:${PORT}`);
+    console.log(`STAR Attendance server listening on http://localhost:${PORT} (supports / and /star/)`);
     triggerBootPullIfNeeded();
   });
 }

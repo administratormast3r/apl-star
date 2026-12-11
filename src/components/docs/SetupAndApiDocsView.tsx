@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Code2, Copy, FileSpreadsheet, KeyRound, Rocket } from 'lucide-react';
+import { withBasePath } from '../../lib/base-path';
 import { TablePagination } from '../ui/TablePagination';
 
-const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs (v1.2.6)
+const APPS_SCRIPT_SNIPPET = `// Salin kode lengkap dari file /docs/google-apps-script/Code.gs (v1.2.7)
 // 1. Buat Google Spreadsheet dengan 13 Sheet:
 //    Users | Users_Siswa | Users_Ortu | Users_Guru | Siswa | Guru | Kelas | Presensi | Izin | Setting_Sekolah | Pelanggaran | Log_WA | Log_Aktivitas
 // 2. Buka Extensions -> Apps Script -> Tempel kode Code.gs
@@ -38,7 +39,7 @@ export const SetupAndApiDocsView: React.FC = () => {
   const [apiPageSize, setApiPageSize] = useState(10);
 
   useEffect(() => {
-    fetch('/api/docs')
+    fetch(withBasePath('/api/docs'))
       .then((r) => r.json())
       .then(setApiDocs)
       .catch(() => {});
@@ -58,7 +59,7 @@ export const SetupAndApiDocsView: React.FC = () => {
             Panduan Integrasi Google Sheets, Fonnte, &amp; Dokumentasi REST API (JWT)
           </h3>
           <p className="text-xs text-slate-500">
-            Referensi setup produksi, struktur 13 Sheet, Apps Script v1.2.6 trigger 08:00, dan endpoint pihak ketiga.
+            Referensi setup produksi, struktur 13 Sheet, Apps Script v1.2.7 trigger 08:00, subpath <code>/star/</code>, dan endpoint pihak ketiga.
           </p>
         </div>
 
@@ -137,18 +138,19 @@ export const SetupAndApiDocsView: React.FC = () => {
             </ol>
           </div>
           <div className="pt-3 border-t border-slate-100">
-            <h4 className="text-sm font-bold text-slate-900">2. Panduan Deployment Server Lokal (Port 7410) &amp; Cloud</h4>
+            <h4 className="text-sm font-bold text-slate-900">2. Panduan Deployment Server Lokal (Port 7410) &amp; Subpath /star/</h4>
             <ol className="mt-2 list-decimal pl-5 space-y-1">
               <li>Pastikan variabel lingkungan berikut terpasang aman di server/hosting: <code>APPS_SCRIPT_URL</code>, <code>FONNTE_TOKEN</code>, dan opsional <code>ADMIN_PASSCODE</code> serta <code>PORT=7410</code>.</li>
               <li>Untuk server komputer lokal sekolah (on-premise / LAN): jalankan <code>npm run server:local</code> (development) atau <code>npm run build &amp;&amp; npm run start:local</code> (production) pada port <strong>7410</strong>.</li>
-              <li>Jika dijalankan tanpa port di lingkungan cloud/hosting: server berjalan pada port standar <code>3000</code>.</li>
+              <li>Untuk akses publik di <code>http://tarakanita.ddns.net/star/</code>, arahkan Reverse Proxy (Nginx/Apache) path <code>/star/</code> ke <code>http://127.0.0.1:7410/star/</code> (atau <code>http://127.0.0.1:7410/</code>). Server STAR otomatis melayani kedua mode.</li>
+              <li>Di lingkungan preview cloud, server berjalan otomatis pada port standar <code>3000</code>.</li>
             </ol>
           </div>
           <div className="pt-3 border-t border-slate-100">
             <h4 className="text-sm font-bold text-slate-900">3. Pembuatan APK Android Otomatis di GitHub</h4>
             <ol className="mt-2 list-decimal pl-5 space-y-1">
-              <li>Workflow GitHub Actions <code>.github/workflows/build-apk.yml</code> sudah terkonfigurasi.</li>
-              <li>Setiap kali Anda melakukan <code>git push</code> ke repository GitHub, GitHub Actions langsung mengompilasi dan memaketkan Android APK resmi (<strong>STAR-Attendance-v1.2.6.apk</strong>).</li>
+              <li>Workflow GitHub Actions <code>.github/workflows/build-apk.yml</code> menggunakan Node.js 24 &amp; Java 21 (Temurin) untuk Capacitor Android.</li>
+              <li>Setiap kali Anda melakukan <code>git push</code> ke repository GitHub, GitHub Actions langsung mengompilasi dan memaketkan Android APK resmi (<strong>STAR-Attendance-v1.2.7.apk</strong>).</li>
               <li>Unduh file APK langsung dari tab <strong>Actions &rarr; Artifacts: STAR-Attendance-APK</strong> di repository GitHub Anda untuk langsung dipasang di HP Android.</li>
             </ol>
           </div>

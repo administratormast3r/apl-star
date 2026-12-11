@@ -1,3 +1,4 @@
+import { withBasePath } from './base-path';
 import type { WhatsAppLog } from '../types/star';
 
 export async function sendWhatsAppViaServer(
@@ -11,7 +12,7 @@ export async function sendWhatsAppViaServer(
     mode?: 'teguran_terlambat' | 'custom';
   }
 ): Promise<WhatsAppLog> {
-  const res = await fetch('/api/notifications/whatsapp', {
+  const res = await fetch(withBasePath('/api/notifications/whatsapp'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

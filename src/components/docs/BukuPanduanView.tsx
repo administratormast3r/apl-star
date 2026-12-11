@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { FULL_GOOGLE_APPS_SCRIPT } from '../../lib/apps-script-source';
+import { withBasePath } from '../../lib/base-path';
 import { exportBukuPanduanPDF } from '../../lib/export-utils';
 import { GuideScreenshotCard } from './GuideScreenshots';
 import { TablePagination } from '../ui/TablePagination';
@@ -83,8 +84,8 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
     { id: 'laporan', label: '4. Laporan & 3 TTD Barcode', icon: FileBarChart2 },
     { id: 'roles', label: '5. 7 Peran & Backup/Restore', icon: ShieldCheck },
     { id: 'database', label: '6. Pengaturan & Database Sync', icon: Database },
-    { id: 'script', label: '7. Script Google (v1.2.6)', icon: Code2 },
-    { id: 'api', label: '8. Server Lokal 7410, APK & API', icon: KeyRound },
+    { id: 'script', label: '7. Script Google (v1.2.7)', icon: Code2 },
+    { id: 'api', label: '8. Server 7410, /star/, APK & API', icon: KeyRound },
   ],
   Kepsek: [
     { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
@@ -165,9 +166,9 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
 const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: string[] }>> = {
   Admin: [
     {
-      title: 'Koneksi Database Otomatis, Indikator Sync Header & Navigasi',
+      title: 'Koneksi Database Otomatis, Indikator Sync Header & Portal /star/',
       points: [
-        'Begitu aplikasi dibuka, sistem langsung terhubung ke database Google Spreadsheet (13 Sheet) dan Google Apps Script v1.2.6 bawaan SMA Tarakanita Citra Raya.',
+        'Begitu aplikasi dibuka di http://tarakanita.ddns.net/star/ maupun server lokal port 7410, sistem langsung terhubung ke database Google Spreadsheet (13 Sheet) dan Google Apps Script v1.2.7 bawaan SMA Tarakanita Citra Raya.',
         'Header atas menampilkan indikator sinkronisasi Google Sheets secara real-time: "Online" (data fingerprint & presensi tersinkron) atau "Pending Sync" (offline / ada antrean tertunda yang dapat diklik untuk sinkronisasi).',
         'Top Bar berisi pintasan utama, menu Scan Barcode & Fingerprint tersedia di Side Menu, dan akun baru hasil generate massal memakai Password awal = Username.',
       ],
@@ -191,26 +192,26 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
     {
       title: 'Sinkronisasi Database 13-Sheet, Log Aktivitas & WhatsApp Fonnte',
       points: [
-        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet (termasuk Users_Ortu & Auto_WA_Presensi_Ortu), dan salin Code.gs v1.2.6.',
+        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan banner Google Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet (termasuk Users_Ortu & Auto_WA_Presensi_Ortu), dan salin Code.gs v1.2.7.',
         'Tab Log Aktivitas Aplikasi mencatat seluruh aktivitas penting termasuk registrasi/reset Fingerprint dan alasan keterlambatan ke sheet Log_Aktivitas.',
         'Tab Fonnte WhatsApp API mengatur token device Fonnte serta log notifikasi masuk/terlambat/alpa 08:00 yang tersimpan ke sheet Log_WA.',
       ],
     },
     {
-      title: 'Server Lokal Komputer (Port 7410) & Pembuatan APK Otomatis di GitHub',
+      title: 'Server Lokal Port 7410, Subpath /star/ & Build APK Otomatis (Node 24 + Java 21)',
       points: [
-        'Aplikasi dapat dijalankan di komputer server lokal sekolah pada port 7410 via "npm run server:local" atau "npm run start:local", dengan fallback otomatis ke port 7410 jika dijalankan on-premise.',
-        'Setiap upload / push ke GitHub langsung memicu workflow GitHub Actions (.github/workflows/build-apk.yml) untuk mengompilasi dan menghasilkan file Android APK (STAR-Attendance-v1.2.6.apk).',
+        'Server lokal sekolah tetap berjalan pada default port 7410 via "npm run server:local" atau "npm run start:local", dan mendukung akses subpath http://tarakanita.ddns.net/star/ (reverse proxy Nginx/Apache) sekaligus akses langsung LAN http://<IP-Server>:7410.',
+        'Workflow GitHub Actions (.github/workflows/build-apk.yml) berjalan di Node.js 24 & Java 21 untuk mengompilasi Android APK (STAR-Attendance-v1.2.7.apk) otomatis setiap kali ada git push.',
         'File APK Android siap diunduh dari tab Actions -> Artifacts di GitHub untuk langsung dipasang di HP Android tanpa Google Play Store.',
       ],
     },
   ],
   Kepsek: [
     {
-      title: 'Navigasi Kepala Sekolah, Indikator Sync Header & Reset Password',
+      title: 'Akses Portal /star/, Navigasi Kepala Sekolah & Reset Password',
       points: [
+        'Akses STAR melalui portal resmi http://tarakanita.ddns.net/star/ (atau IP LAN sekolah port 7410) dari desktop, tablet, maupun HP.',
         'Header atas menampilkan indikator status sinkronisasi Google Sheets ("Online" atau "Pending Sync") serta tombol ikon cepat Kepala Sekolah (Tarik Data Sheet, Izin Guru & Staf, Laporan, Tema, dan Profil).',
-        'Side menu di kiri menampilkan identitas sekolah dan dapat dilipat/dibuka pada layar desktop maupun handphone.',
         'Klik ikon Profil Pengguna di kanan atas untuk melakukan Reset Password langsung tanpa memasukkan password lama, dilengkapi tombol ikon Mata.',
       ],
     },
@@ -238,8 +239,9 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
   ],
   WKS: [
     {
-      title: 'Navigasi WKS Kesiswaan, Indikator Sync & Reset Password',
+      title: 'Akses Portal /star/, Navigasi WKS Kesiswaan & Reset Password',
       points: [
+        'Buka portal http://tarakanita.ddns.net/star/ atau aplikasi PWA/APK Android untuk memantau kedisiplinan siswa secara real-time.',
         'Header menampilkan indikator Google Sheets ("Online" vs "Pending Sync") untuk memastikan data fingerprint & presensi tersinkron, serta pintasan Scan Barcode & Fingerprint, Monitoring Terlambat, Pelanggaran, dan Laporan.',
         'Klik ikon Profil di pojok kanan atas untuk Reset Password tanpa password lama dengan fitur tampil/sembunyikan password.',
       ],
@@ -269,9 +271,9 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
   ],
   Walas: [
     {
-      title: 'Navigasi Wali Kelas, Indikator Sync Header & Reset Password',
+      title: 'Akses Portal /star/, Navigasi Wali Kelas & Reset Password',
       points: [
-        'Seluruh data di menu Wali Kelas otomatis difilter khusus ke kelas perwalian Anda, dengan indikator status sinkronisasi Google Sheets ("Online" / "Pending Sync") di header atas.',
+        'Akses STAR di http://tarakanita.ddns.net/star/ (maupun PWA/APK Android). Seluruh data di menu Wali Kelas otomatis difilter ke kelas perwalian Anda dengan status sinkronisasi Google Sheets di header atas.',
         'Gunakan Top Bar ikon cepat untuk Scan Barcode & Fingerprint, Absensi Kelas, Izin Kelas, Kirim WA, atau Laporan, serta klik Profil untuk Reset Password.',
       ],
     },
@@ -291,18 +293,18 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Rekap Bulanan, Kirim WA Orang Tua & Laporan Kelas',
+      title: 'Rekap Bulanan, Broadcast WA Massal & Antrean WA Pribadi',
       points: [
-        'Tekan tombol Kirim Rekap WA Kelas di halaman Absensi Kelas untuk mengirimkan ringkasan kehadiran ke orang tua melalui WhatsApp Fonnte.',
+        'Gunakan fitur Kirim Rekap WA Kelas (via Fonnte Gateway) atau tombol Antrean WA Pribadi (wa.me langsung dari HP/WhatsApp Web Wali Kelas) pada halaman Absensi Kelas Saya.',
         'Buka menu Laporan untuk mencetak rekap bulanan atau log harian kelas dalam format Excel/PDF dengan TTD Barcode.',
       ],
     },
   ],
   Guru_Mapel: [
     {
-      title: 'Navigasi Guru Mapel, Indikator Sync Header & Reset Password',
+      title: 'Akses Portal /star/, Navigasi Guru Mapel & Reset Password',
       points: [
-        'Header menampilkan indikator sinkronisasi Google Sheets ("Online" vs "Pending Sync") serta pintasan ke Scan Barcode & Fingerprint, Mode Scan Mapel, Rekap Mapel, Laporan, Tema, dan Profil.',
+        'Login di http://tarakanita.ddns.net/star/ (atau jaringan lokal port 7410 / APK Android). Header menampilkan indikator sinkronisasi Google Sheets ("Online" vs "Pending Sync") serta pintasan ke Scan Barcode & Fingerprint, Mode Scan Mapel, Rekap Mapel, Laporan, Tema, dan Profil.',
         'Klik ikon Profil di kanan atas untuk Reset Password tanpa password lama, lengkap dengan ikon Mata untuk melihat sandi.',
       ],
     },
@@ -323,9 +325,9 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
   ],
   Siswa: [
     {
-      title: 'Login Langsung, Indikator Sync Header & Reset Password',
+      title: 'Login Portal /star/, Indikator Sync Header & Reset Password',
       points: [
-        'Siswa langsung masuk menggunakan Username/NISN dan Password yang diberikan sekolah tanpa perlu mengatur database spreadsheet.',
+        'Buka http://tarakanita.ddns.net/star/ (atau pasang PWA / APK Android), lalu masuk menggunakan Username/NISN dan Password yang diberikan sekolah tanpa perlu mengatur database spreadsheet.',
         'Header atas menampilkan status sinkronisasi data fingerprint & presensi ke Google Sheets: "Online" (tersinkron) atau "Pending Sync" (offline / menunggu koneksi).',
         'Klik Profil di pojok kanan atas untuk Reset Password kapan saja tanpa password lama.',
       ],
@@ -355,17 +357,18 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
   ],
   Ortu: [
     {
-      title: 'Login Orang Tua, Indikator Sync Header & Pantau Real-Time',
+      title: 'Login Portal /star/, Notifikasi Real-Time & Pantau Kehadiran',
       points: [
-        'Orang Tua langsung masuk memakai akun terdaftar tanpa harus mengatur link spreadsheet sekolah.',
-        'Header atas menampilkan status sinkronisasi Google Sheets ("Online" atau "Pending Sync") dan Dashboard menampilkan status validasi kehadiran harian ananda serta grafik kehadiran bulanan.',
+        'Buka http://tarakanita.ddns.net/star/ (atau pasang PWA / APK Android) dan masuk memakai akun Orang Tua (ortu_<NISN>) tanpa harus mengatur link spreadsheet sekolah.',
+        'Aktifkan Notifikasi Push Perangkat di Dashboard Orang Tua agar langsung menerima pemberitahuan real-time saat ananda absen masuk/pulang atau terlambat (terintegrasi dengan WhatsApp Fonnte dan SSE live stream).',
+        'Header atas menampilkan status sinkronisasi Google Sheets ("Online" atau "Pending Sync") dan Dashboard menampilkan status validasi harian serta grafik kehadiran bulanan.',
       ],
     },
     {
       title: 'Riwayat Ananda (Metode Fingerprint/Barcode, Alasan) & Log WA',
       points: [
         'Pada halaman Riwayat Kehadiran Anak, saring data menggunakan kotak Pencarian, filter Status, dan filter Tanggal untuk melihat metode kehadiran (Fingerprint atau Barcode) serta alasan keterlambatan bila ada.',
-        'Pantau Log Notifikasi WhatsApp Fonnte untuk melihat riwayat pesan kehadiran, keterlambatan, izin, atau rekap bulanan dari sekolah.',
+        'Pantau Log Notifikasi WhatsApp Fonnte dan kotak masuk notifikasi untuk melihat riwayat pesan kehadiran, keterlambatan, izin, atau rekap bulanan dari sekolah.',
       ],
     },
     {
@@ -428,7 +431,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
   useEffect(() => {
     if (role !== 'Admin') return;
-    fetch('/api/docs')
+    fetch(withBasePath('/api/docs'))
       .then((r) => r.json())
       .then(setApiDocs)
       .catch(() => {});
@@ -542,8 +545,8 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               roleLabel={roleLabel}
               caption={
                 role === 'Admin'
-                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.6) terhubung otomatis untuk SMA Tarakanita Citra Raya.'
-                  : `Tampilan Login ${roleLabel}: Langsung masuk menggunakan akun sekolah Anda tanpa perlu mengatur link database.`
+                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.7) terhubung otomatis untuk SMA Tarakanita Citra Raya.'
+                  : `Tampilan Login ${roleLabel}: Langsung masuk via portal http://tarakanita.ddns.net/star/ menggunakan akun sekolah Anda.`
               }
             />
             <GuideScreenshotCard
@@ -561,11 +564,12 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             {role === 'Admin' ? (
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  1. Akses Database Otomatis &amp; Rekomendasi Ganti Sandi Awal
+                  1. Akses Portal /star/, Database Otomatis &amp; Sandi Awal
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
                   <li>
-                    Aplikasi STAR langsung terhubung ke database Google Spreadsheet 13-Sheet bawaan{' '}
+                    Portal resmi dapat dibuka melalui <code>http://tarakanita.ddns.net/star/</code> (reverse proxy dari server lokal port{' '}
+                    <code>7410</code>) dan langsung terhubung ke database Google Spreadsheet 13-Sheet bawaan{' '}
                     <strong>SMA Tarakanita Citra Raya</strong> tanpa perlu setup manual dari halaman Login.
                   </li>
                   <li>
@@ -578,9 +582,13 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             ) : (
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  1. Login Cepat Menggunakan Akun {roleLabel}
+                  1. Akses Portal Sekolah &amp; Login Cepat ({roleLabel})
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
+                  <li>
+                    Buka aplikasi melalui alamat resmi <code>http://tarakanita.ddns.net/star/</code> (atau melalui PWA / APK Android / jaringan Wi-Fi sekolah port{' '}
+                    <code>7410</code>).
+                  </li>
                   <li>
                     Masuk memakai <strong>Username</strong> dan <strong>Password</strong> yang diberikan oleh Admin /
                     Operator TU sekolah (password awal standar sama dengan username).
@@ -859,7 +867,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 variant="database_sync"
                 role={role}
                 roleLabel={roleLabel}
-                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet, Log Aktivitas, dan Code.gs v1.2.6."
+                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan Spreadsheet, Kirim/Tarik Data, Auto-Sync, struktur 13-Sheet, Log Aktivitas, dan Code.gs v1.2.7."
               />
             </div>
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -868,7 +876,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </h3>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.6)
+                  A. Menu Database &amp; Fonnte &rarr; Tab Database &amp; Auto-Sync (v1.2.7)
                 </p>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>
@@ -878,7 +886,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     dan daftar struktur 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>).
                   </li>
                   <li>
-                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.6)</strong> juga berada langsung di tab{' '}
+                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.7)</strong> juga berada langsung di tab{' '}
                     <strong>Database &amp; Auto-Sync</strong> dengan format kolom Teks Polos (<code>@</code>) agar angka{' '}
                     <code>0</code> di depan NISN serta <code>Fingerprint_ID</code> selalu terjaga, sinkronisasi <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>.
                   </li>
@@ -906,7 +914,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <div className="px-5 py-3.5 flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.6)
+                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.7)
               </h4>
             </div>
             {SHEET_HEADERS.map((s) => (
@@ -934,11 +942,10 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.6</code>) — Siap Copy-Paste
+                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.7</code>) — Siap Copy-Paste
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mendukung 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>), format Teks Polos (<code>@</code>) agar angka <code>0</code> di depan NISN terjaga,
-                sinkronisasi reset bersih non-Admin, kirim/tarik data massal, dan cek Alpa jam 08:00.
+                Mendukung 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>), format Teks Polos (<code>@</code>), URL portal <code>http://tarakanita.ddns.net/star/</code> (port <code>7410</code>), serta cek Alpa jam 08:00.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1015,16 +1022,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 </p>
               </div>
 
-              {/* PANDUAN SERVER KOMPUTER LOKAL PORT 7410 */}
+              {/* PANDUAN SERVER KOMPUTER LOKAL PORT 7410 & SUBPATH /star/ */}
               <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 p-5 space-y-3 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                 <div className="flex items-center gap-2">
                   <Rocket className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Server Komputer Lokal Sekolah (Port 7410)
+                    Server Komputer Lokal (Port 7410) &amp; Akses Subpath /star/
                   </h3>
                 </div>
                 <p>
-                  Aplikasi telah dikonfigurasi untuk dapat berjalan di server komputer lokal sekolah (on-premise / LAN) pada port <strong>7410</strong>:
+                  Server lokal sekolah tetap berjalan pada default port <strong>7410</strong> dan sudah siap diakses melalui reverse proxy subpath{' '}
+                  <code>http://tarakanita.ddns.net/star/</code> maupun akses langsung LAN:
                 </p>
                 <ol className="list-decimal pl-5 space-y-1.5 font-mono text-[11px]">
                   <li>
@@ -1033,19 +1041,19 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     <code>npm run dev:local</code> atau <code>npm run server:local</code>
                   </li>
                   <li>
-                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Mode Production Server Lokal:</span>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Mode Production Server Lokal (Rekomendasi DDNS /star/):</span>
                     <br />
-                    <code>npm run build && npm run start:local</code>
+                    <code>npm run build &amp;&amp; npm run start:local</code>
                   </li>
                   <li>
-                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Variabel Lingkungan (.env):</span>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Reverse Proxy Nginx / Apache ke /star/:</span>
                     <br />
-                    Isi <code>PORT=7410</code> pada file <code>.env</code>. Saat dijalankan di komputer lokal tanpa cloud, server secara cerdas otomatis default ke port <strong>7410</strong>.
+                    <code>location /star/ &#123; proxy_pass http://127.0.0.1:7410/star/; ... &#125;</code> (cookie HTTP &amp; SSE/Push otomatis menyesuaikan).
                   </li>
                   <li>
-                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Akses Client Jaringan Sekolah:</span>
+                    <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">Akses Client Jaringan Sekolah &amp; Publik:</span>
                     <br />
-                    Perangkat di jaringan Wi-Fi sekolah dapat mengakses: <code>http://&lt;IP-Komputer-Server&gt;:7410</code>
+                    Publik/DDNS: <code>http://tarakanita.ddns.net/star/</code> &middot; LAN: <code>http://&lt;IP-Server&gt;:7410/star/</code>
                   </li>
                 </ol>
               </div>
@@ -1055,24 +1063,24 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 <div className="flex items-center gap-2">
                   <Smartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Otomatisasi Build APK Android di GitHub Actions
+                    Otomatisasi Build APK Android di GitHub Actions (Node 24 + Java 21)
                   </h3>
                 </div>
                 <p>
-                  Setiap kali Anda mengunggah atau melakukan <code>git push</code> ke repository GitHub (branch apa pun atau tag versi), GitHub Actions secara otomatis langsung menjalankan alur pembuatan aplikasi APK Android (<strong>Capacitor Native Android Build</strong>):
+                  Setiap kali Anda mengunggah atau melakukan <code>git push</code> ke repository GitHub (branch apa pun atau tag versi), GitHub Actions secara otomatis menjalankan alur pembuatan aplikasi APK Android (<strong>Capacitor 9 Native Android Build</strong>):
                 </p>
                 <ol className="list-decimal pl-5 space-y-1.5 text-xs">
                   <li>
-                    <strong>Alur Kerja Otomatis:</strong> File workflow <code>.github/workflows/build-apk.yml</code> otomatis terpicu saat push, mengompilasi kode web ke <code>dist</code>, menyinkronkan proyek Capacitor Android, dan memaketkan file <strong>APK Debug</strong>.
+                    <strong>Alur Kerja Otomatis:</strong> File workflow <code>.github/workflows/build-apk.yml</code> memakai Node.js 24 &amp; Java 21, mengompilasi kode web ke <code>dist</code> (dengan base path relatif), menyinkronkan proyek Capacitor Android, dan memaketkan file <strong>APK Debug</strong>.
                   </li>
                   <li>
-                    <strong>Unduh APK Instan:</strong> Buka tab <strong>Actions</strong> pada repository GitHub Anda &rarr; klik run workflow terbaru &rarr; unduh file di bagian <strong>Artifacts: STAR-Attendance-APK</strong>.
+                    <strong>Unduh APK Instan:</strong> Buka tab <strong>Actions</strong> pada repository GitHub Anda &rarr; klik run workflow terbaru &rarr; unduh file di bagian <strong>Artifacts: STAR-Attendance-APK</strong> (<code>STAR-Attendance-v1.2.7.apk</code>).
                   </li>
                   <li>
-                    <strong>Izin Perangkat Terpadu:</strong> APK otomatis dilengkapi izin Kamera, GPS Geofencing, Sensor Fingerprint / Biometrik WebAuthn, serta koneksi HTTP lancar ke server lokal port 7410.
+                    <strong>Izin Perangkat Terpadu:</strong> APK otomatis dilengkapi izin Kamera, GPS Geofencing, Sensor Fingerprint / Biometrik WebAuthn, serta koneksi HTTP lancar ke <code>http://tarakanita.ddns.net/star/</code> maupun server lokal port 7410.
                   </li>
                   <li>
-                    <strong>Rilis Otomatis (Opsional):</strong> Jika Anda push dengan tag git (contoh <code>git tag v1.2.6 &amp;&amp; git push origin v1.2.6</code>), GitHub Actions langsung menerbitkan GitHub Release resmi berlampirkan file <code>.apk</code> siap unduh.
+                    <strong>Rilis Otomatis (Opsional):</strong> Jika Anda push dengan tag git (contoh <code>git tag v1.2.7 &amp;&amp; git push origin v1.2.7</code>), GitHub Actions langsung menerbitkan GitHub Release resmi berlampirkan file <code>.apk</code> siap unduh.
                   </li>
                 </ol>
               </div>
@@ -1335,13 +1343,13 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
       {chapter === 'walas_rekap' && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
           <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            Kirim Rekap WhatsApp Kelas &amp; Laporan PDF 3 TTD Barcode
+            Broadcast WA Massal, Antrean WA Pribadi &amp; Laporan PDF 3 TTD Barcode
           </h3>
           <ul className="list-disc pl-5 space-y-2">
             <li>
               Pada bagian atas halaman <strong>Absensi Kelas Saya</strong>, klik tombol{' '}
-              <strong>Kirim Rekap WA Kelas</strong> untuk mengirimkan ringkasan kehadiran ke nomor WhatsApp orang tua
-              siswa melalui Fonnte.
+              <strong>Broadcast WA Kelas</strong> untuk mengirim ringkasan kehadiran ke orang tua secara massal via Fonnte API, atau gunakan{' '}
+              <strong>Antrean WA Pribadi (wa.me)</strong> agar Wali Kelas bisa mengirim pesan satu per satu langsung dari nomor WhatsApp pribadi.
             </li>
             <li>
               Buka menu <strong>Laporan</strong> untuk menyaring rekap bulanan khusus kelas Anda dan mengekspor laporan PDF
@@ -1498,8 +1506,9 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 <strong>Fingerprint</strong> &amp; <strong>Barcode</strong>) serta alasan keterlambatan bila ananda terlambat.
               </li>
               <li>
-                <strong>Notifikasi WA Sekolah:</strong> Tinjau riwayat pesan WhatsApp otomatis (jam tiba, keterlambatan,
-                izin/alpa, maupun rekap bulanan) yang dikirim sekolah via Fonnte.
+                <strong>Notifikasi Push PWA, Live SSE &amp; WA Sekolah:</strong> Aktifkan tombol{' '}
+                <strong>Aktifkan Notifikasi Perangkat</strong> di Dashboard Orang Tua agar langsung menerima peringatan
+                instan saat ananda absen masuk/pulang atau terlambat (terintegrasi dengan pesan WhatsApp Fonnte dan kotak masuk notifikasi).
               </li>
             </ol>
           </div>

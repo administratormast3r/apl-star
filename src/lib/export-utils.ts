@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
+import { withBasePath } from './base-path';
 import type {
   ActivityLog,
   PublicUser,
@@ -117,7 +118,7 @@ async function loadLogoBase64(customUrl?: string): Promise<{ dataUrl: string; fo
       return { dataUrl: src, format };
     }
     try {
-      const res = await fetch(src);
+      const res = await fetch(withBasePath(src));
       if (!res.ok) continue;
       const blob = await res.blob();
       const dataUrl = await new Promise<string>((resolve) => {
@@ -901,7 +902,7 @@ export async function exportBukuPanduanPDF(params: {
   const safeRole = params.roleLabel
     ? `_${params.roleLabel.replace(/[^a-zA-Z0-9]+/g, '_')}`
     : '';
-  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.6_${new Date().toISOString().slice(0, 10)}.pdf`;
+  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.7_${new Date().toISOString().slice(0, 10)}.pdf`;
   doc.save(fileName);
   return fileName;
 }

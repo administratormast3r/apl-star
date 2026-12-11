@@ -1,5 +1,6 @@
 import React from 'react';
 import { Calendar, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
+import { withBasePath } from '../../lib/base-path';
 import type { SheetSettingSekolah, UserRole } from '../../types/star';
 
 const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
@@ -28,8 +29,8 @@ export const SchoolBanner: React.FC<SchoolBannerProps> = ({
   userName,
   quickStatText,
 }) => {
-  const logoSrc = settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO;
-  const bannerSrc = settings?.Banner_Sekolah_URL?.trim() || DEFAULT_BANNER;
+  const logoSrc = withBasePath(settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO);
+  const bannerSrc = withBasePath(settings?.Banner_Sekolah_URL?.trim() || DEFAULT_BANNER);
   const todayLabel = new Intl.DateTimeFormat('id-ID', {
     weekday: 'long',
     day: 'numeric',

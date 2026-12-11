@@ -46,6 +46,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { getOfflineQueue } from '../lib/offline-queue';
+import { withBasePath } from '../lib/base-path';
 import { showSystemNotification } from '../lib/parent-push';
 import type { ParentNotification, PermissionKey, UserRole } from '../types/star';
 import { AboutView } from './AboutView';
@@ -319,7 +320,7 @@ export const AppShell: React.FC = () => {
       })
       .catch(() => {});
 
-    const es = new EventSource('/api/parent-notifications/stream', { withCredentials: true });
+    const es = new EventSource(withBasePath('/api/parent-notifications/stream'), { withCredentials: true });
     const handleIncoming = (ev: MessageEvent) => {
       try {
         const notif = JSON.parse(ev.data) as ParentNotification;
@@ -386,7 +387,7 @@ export const AppShell: React.FC = () => {
     Ortu: 'Orang Tua',
   };
 
-  const logoSrc = settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO;
+  const logoSrc = withBasePath(settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO);
 
   const handleTransferData = async (direction: 'push' | 'pull') => {
     try {

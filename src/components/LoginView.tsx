@@ -15,6 +15,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { isWebAuthnSupported, checkPlatformFingerprintAvailability } from '../lib/fingerprint-biometric';
+import { withBasePath } from '../lib/base-path';
 
 const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
 
@@ -44,7 +45,7 @@ export const LoginView: React.FC = () => {
   const { authStatus, login, bootstrapAdmin, refreshAuthStatus, setTokenAndUserDirect } = useAuth() as any;
   const { theme, toggleTheme } = useTheme();
   const needsBootstrap = Boolean(authStatus?.needsBootstrap);
-  const logoSrc = authStatus?.logoUrl?.trim() || DEFAULT_LOGO;
+  const logoSrc = withBasePath(authStatus?.logoUrl?.trim() || DEFAULT_LOGO);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -87,7 +88,7 @@ export const LoginView: React.FC = () => {
       }
 
       // 1. Fetch challenge from server
-      const chalRes = await fetch('/api/auth/webauthn/challenge', {
+      const chalRes = await fetch(withBasePath('/api/auth/webauthn/challenge'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'STAR-PWA' },
         body: JSON.stringify({ username: cleanUser }),
@@ -112,7 +113,7 @@ export const LoginView: React.FC = () => {
       const credentialId = arrayBufferToBase64Url(assertion.rawId);
 
       // 3. Verify on server and obtain token
-      const loginRes = await fetch('/api/auth/webauthn/login', {
+      const loginRes = await fetch(withBasePath('/api/auth/webauthn/login'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'STAR-PWA' },
@@ -389,7 +390,7 @@ export const LoginView: React.FC = () => {
       </main>
 
       <footer className="px-6 py-4 text-center text-xs text-slate-300 border-t border-white/10">
-        STAR — School of Tarakanita Attendance Record &middot; v1.2.6 - 2026 &middot; Antonius Seno Pratomo
+        STAR — School of Tarakanita Attendance Record &middot; v1.2.7 - 2026 &middot; Antonius Seno Pratomo
       </footer>
     </div>
   );

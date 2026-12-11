@@ -1,9 +1,13 @@
 self.addEventListener('push', (event) => {
+  const scopeUrl = (self.registration && self.registration.scope) || self.location.origin + '/';
+  const defaultIcon = new URL('pwa-192x192.png', scopeUrl).href;
+  const defaultOpenUrl = new URL('./', scopeUrl).href;
+
   let payload = {
     title: 'STAR - Notifikasi Kehadiran',
     body: 'Ada pembaruan status kehadiran ananda.',
     tag: `star-${Date.now()}`,
-    url: '/',
+    url: defaultOpenUrl,
     tab: 'notifikasi',
   };
 
@@ -19,16 +23,20 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const resolvedUrl = payload.url && payload.url !== '/'
+    ? new URL(payload.url, scopeUrl).href
+    : defaultOpenUrl;
+
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
+      icon: defaultIcon,
+      badge: defaultIcon,
       tag: payload.tag,
       renotify: true,
       vibrate: [200, 100, 200],
       data: {
-        url: payload.url || '/',
+        url: resolvedUrl,
         tab: payload.tab || 'notifikasi',
       },
     })
@@ -37,9 +45,10 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const scopeUrl = (self.registration && self.registration.scope) || self.location.origin + '/';
   const data = event.notification.data || {};
   const targetTab = data.tab || 'notifikasi';
-  const targetUrl = data.url || '/';
+  const targetUrl = data.url ? new URL(data.url, scopeUrl).href : new URL('./', scopeUrl).href;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

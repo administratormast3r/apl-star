@@ -1,11 +1,16 @@
 /**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.2.6 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.2.7 - 2026 | Developer: Antonius Seno Pratomo
  *
  * =========================================================================
  * CATATAN PERUBAHAN (VERSION HISTORY)
  * =========================================================================
+ * [Versi 1.2.7 - 2026] (Dukungan Subpath /star/ & Server Lokal Port 7410)
+ * - Menambahkan konstanta APP_PUBLIC_URL ('http://tarakanita.ddns.net/star/') dan LOCAL_SERVER_PORT (7410).
+ * - Mengembalikan metadata appUrl dan localPort pada respons doGet() (ping/version/getAll).
+ * - Menyelaraskan pesan notifikasi Alpa 08:00 serta catatan log dengan portal resmi http://tarakanita.ddns.net/star/.
+ *
  * [Versi 1.2.6 - 2026] (Integrasi Notifikasi Ortu: Auto-WA Setting, Bulk Blast & Push PWA)
  * - Menambahkan kolom 'Auto_WA_Presensi_Ortu' pada sheet 'Setting_Sekolah' untuk sinkronisasi
  *   toggle pengiriman WA otomatis ke orang tua saat siswa presensi.
@@ -73,7 +78,9 @@
  * =========================================================================
  */
 
-const SCRIPT_VERSION = '1.2.6';
+const SCRIPT_VERSION = '1.2.7';
+const APP_PUBLIC_URL = 'http://tarakanita.ddns.net/star/';
+const LOCAL_SERVER_PORT = 7410;
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
 const SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
 
@@ -329,15 +336,24 @@ function doGet(e) {
         payload[name] = sheetToObjects(ss, name);
       });
       return ContentService
-        .createTextOutput(JSON.stringify({ status: 'ok', version: SCRIPT_VERSION, spreadsheetUrl: ss.getUrl(), data: payload }))
+        .createTextOutput(JSON.stringify({
+          status: 'ok',
+          version: SCRIPT_VERSION,
+          appUrl: APP_PUBLIC_URL,
+          localPort: LOCAL_SERVER_PORT,
+          spreadsheetUrl: ss.getUrl(),
+          data: payload
+        }))
         .setMimeType(ContentService.MimeType.JSON);
     }
     return ContentService
       .createTextOutput(JSON.stringify({
         status: 'ok',
         version: SCRIPT_VERSION,
+        appUrl: APP_PUBLIC_URL,
+        localPort: LOCAL_SERVER_PORT,
         spreadsheetUrl: ss.getUrl(),
-        message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ')'
+        message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ') - ' + APP_PUBLIC_URL
       }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -483,7 +499,7 @@ function cekAlpaOtomatis() {
         Tindak_Lanjut: autoWaEnabled ? 'WA Otomatis ke Orang Tua' : 'Tercatat Alpa Sistem'
       });
       if (s.No_HP_Ortu && autoWaEnabled) {
-        const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas. Terima kasih - STAR';
+        const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas atau pantau di ' + APP_PUBLIC_URL + ' . Terima kasih - STAR';
         const waRes = kirimFonnteWA(token, s.No_HP_Ortu, msg);
         waSentCount += 1;
         upsertRow(ss, 'Log_WA', 'ID', {
