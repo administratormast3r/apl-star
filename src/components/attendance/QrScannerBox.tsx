@@ -18,6 +18,7 @@ export const QrScannerBox: React.FC<QrScannerBoxProps> = ({
   const rawId = useId().replace(/:/g, '');
   const elementId = `star-qr-reader-${rawId}`;
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const transitionBusyRef = useRef(false);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
   const lastDecodedRef = useRef<{ text: string; time: number }>({ text: '', time: 0 });
@@ -26,6 +27,12 @@ export const QrScannerBox: React.FC<QrScannerBoxProps> = ({
   useEffect(() => {
     onDecodedRef.current = onDecoded;
   }, [onDecoded]);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => setError(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
 
   const stopScanner = async () => {
     if (scannerRef.current) {
@@ -61,29 +68,55 @@ export const QrScannerBox: React.FC<QrScannerBoxProps> = ({
   };
 
   const startCameraScan = async () => {
+    if (transitionBusyRef.current) return;
+    transitionBusyRef.current = true;
     setError('');
     try {
       await stopScanner();
       const html5Qr = new Html5Qrcode(elementId);
       scannerRef.current = html5Qr;
-      setScanning(true);
-      await html5Qr.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 220, height: 220 } },
-        (decodedText) => {
-          handleDecoded(decodedText);
+
+      const scanConfig = {
+        fps: 12,
+        qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+          const edge = Math.max(150, Math.min(240, Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72)));
+          return { width: edge, height: edge };
         },
-        () => {
-          // Per-frame decode miss is normal
+      };
+
+      const onSuccess = (decodedText: string) => handleDecoded(decodedText);
+      const onMiss = () => {};
+
+      let started = false;
+      try {
+        const cameras = await Html5Qrcode.getCameras();
+        if (cameras && cameras.length > 0) {
+          const backCam = cameras.find((c) => /back|rear|belakang|environment/i.test(c.label));
+          const preferredId = (backCam || cameras[0]).id;
+          await html5Qr.start(preferredId, scanConfig, onSuccess, onMiss);
+          started = true;
         }
-      );
+      } catch {
+        // Fallback to constraint-based camera selection below
+      }
+
+      if (!started) {
+        try {
+          await html5Qr.start({ facingMode: 'environment' }, scanConfig, onSuccess, onMiss);
+        } catch {
+          await html5Qr.start({ facingMode: 'user' }, scanConfig, onSuccess, onMiss);
+        }
+      }
+      setScanning(true);
     } catch (err) {
-      setScanning(false);
+      await stopScanner();
       setError(
         err instanceof Error
           ? `Kamera tidak dapat diakses (${err.message}). Anda dapat mengunggah foto QR Code di bawah.`
           : 'Gagal membuka kamera QR scanner.'
       );
+    } finally {
+      transitionBusyRef.current = false;
     }
   };
 

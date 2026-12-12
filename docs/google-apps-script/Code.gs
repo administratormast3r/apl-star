@@ -1,11 +1,20 @@
 /**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.2.7 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.2.8 - 2026 | Developer: Antonius Seno Pratomo
  *
  * =========================================================================
  * CATATAN PERUBAHAN (VERSION HISTORY)
  * =========================================================================
+ * [Versi 1.2.8 - 2026] (Optimasi Kecepatan Sync, Status Online 1 Menit & Clear Log)
+ * - Fast-path doGet() untuk action 'ping' & 'version': langsung verifikasi Spreadsheet
+ *   tanpa mengulang pengecekan format 13 sheet (respon cek konektivitas jauh lebih cepat).
+ * - Fast-path doGet('getAll') & doPost('upsert'/'bulkUpsert'/'clearSheet'): hanya memvalidasi
+ *   sheet target yang disentuh sehingga mutasi real-time & penarikan data saat login lebih gesit.
+ * - Menambahkan aksi 'clearSheet' di doPost() untuk membersihkan seluruh baris data pada sheet
+ *   tertentu (misal: tombol Bersihkan Log Aktivitas pada sheet Log_Aktivitas) sambil menjaga header.
+ * - Menambahkan metadata onlineCheckAt pada respons ping/version untuk pemantauan status Online/Offline 1 menit.
+ *
  * [Versi 1.2.7 - 2026] (Dukungan Subpath /star/ & Server Lokal Port 7410)
  * - Menambahkan konstanta APP_PUBLIC_URL ('http://tarakanita.ddns.net/star/') dan LOCAL_SERVER_PORT (7410).
  * - Mengembalikan metadata appUrl dan localPort pada respons doGet() (ping/version/getAll).
@@ -78,7 +87,7 @@
  * =========================================================================
  */
 
-const SCRIPT_VERSION = '1.2.7';
+const SCRIPT_VERSION = '1.2.8';
 const APP_PUBLIC_URL = 'http://tarakanita.ddns.net/star/';
 const LOCAL_SERVER_PORT = 7410;
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
@@ -215,6 +224,35 @@ function getTargetSpreadsheet(spreadsheetUrlOrId) {
   return created;
 }
 
+function ensureSingleSheet(ss, name, forceFormatAll) {
+  if (!SHEET_SCHEMA[name]) return null;
+  let sheet = ss.getSheetByName(name);
+  let createdOrUpdated = false;
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    createdOrUpdated = true;
+  }
+  const headers = SHEET_SCHEMA[name];
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    createdOrUpdated = true;
+  } else if (forceFormatAll) {
+    const firstRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), headers.length)).getValues()[0];
+    const needsHeaderUpdate = headers.some(function (col, idx) {
+      return String(firstRow[idx] || '') !== col;
+    });
+    if (needsHeaderUpdate) {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      createdOrUpdated = true;
+    }
+  }
+  if (forceFormatAll || createdOrUpdated) {
+    const maxRows = Math.max(sheet.getMaxRows() - 1, 1);
+    applyTextColumnFormats(sheet, headers, 2, maxRows);
+  }
+  return sheet;
+}
+
 function setupSheets(spreadsheetUrlOrId, forceFormatAll) {
   const ss = getTargetSpreadsheet(spreadsheetUrlOrId);
   if (!ss) {
@@ -222,31 +260,7 @@ function setupSheets(spreadsheetUrlOrId, forceFormatAll) {
   }
   const shouldFormatAll = forceFormatAll !== false;
   Object.keys(SHEET_SCHEMA).forEach(function (name) {
-    let sheet = ss.getSheetByName(name);
-    let createdOrUpdated = false;
-    if (!sheet) {
-      sheet = ss.insertSheet(name);
-      createdOrUpdated = true;
-    }
-    const headers = SHEET_SCHEMA[name];
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(headers);
-      createdOrUpdated = true;
-    } else {
-      const firstRow = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), headers.length)).getValues()[0];
-      const needsHeaderUpdate = headers.some(function (col, idx) {
-        return String(firstRow[idx] || '') !== col;
-      });
-      if (needsHeaderUpdate) {
-        sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-        createdOrUpdated = true;
-      }
-    }
-    // Format kolom teks '@' hanya saat sheet baru/berubah, setup manual, atau ensureAndSyncAll
-    if (shouldFormatAll || createdOrUpdated) {
-      const maxRows = Math.max(sheet.getMaxRows() - 1, 1);
-      applyTextColumnFormats(sheet, headers, 2, maxRows);
-    }
+    ensureSingleSheet(ss, name, shouldFormatAll);
   });
   return ss;
 }
@@ -274,15 +288,8 @@ function sheetToObjects(ss, sheetName) {
 
 function upsertRow(ss, sheetName, keyField, dataObj) {
   if (!SHEET_SCHEMA[sheetName]) return;
-  let sheet = ss.getSheetByName(sheetName);
-  if (!sheet) {
-    sheet = ss.insertSheet(sheetName);
-    sheet.appendRow(SHEET_SCHEMA[sheetName]);
-  }
+  const sheet = ensureSingleSheet(ss, sheetName, false);
   const headers = SHEET_SCHEMA[sheetName];
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(headers);
-  }
   const range = sheet.getDataRange();
   const values = range.getValues();
   const displayValues = range.getDisplayValues();
@@ -329,10 +336,36 @@ function doGet(e) {
   try {
     const spreadsheetUrl = (e && e.parameter && e.parameter.spreadsheetUrl) || '';
     const action = (e && e.parameter && e.parameter.action) || 'getAll';
-    const ss = setupSheets(spreadsheetUrl, action === 'setup');
+
+    // Fast-path ping / version: langsung cek spreadsheet target tanpa loop 13 sheet
+    if (action === 'ping' || action === 'version') {
+      const ssFast = getTargetSpreadsheet(spreadsheetUrl);
+      if (!ssFast) {
+        throw new Error('Tidak dapat mengakses Google Spreadsheet.');
+      }
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          status: 'ok',
+          version: SCRIPT_VERSION,
+          appUrl: APP_PUBLIC_URL,
+          localPort: LOCAL_SERVER_PORT,
+          spreadsheetUrl: ssFast.getUrl(),
+          onlineCheckAt: new Date().toISOString(),
+          message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ') - ' + APP_PUBLIC_URL
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const ss = action === 'setup'
+      ? setupSheets(spreadsheetUrl, true)
+      : getTargetSpreadsheet(spreadsheetUrl);
+
     if (action === 'getAll') {
       const payload = {};
       Object.keys(SHEET_SCHEMA).forEach(function (name) {
+        if (!ss.getSheetByName(name)) {
+          ensureSingleSheet(ss, name, false);
+        }
         payload[name] = sheetToObjects(ss, name);
       });
       return ContentService
@@ -342,10 +375,12 @@ function doGet(e) {
           appUrl: APP_PUBLIC_URL,
           localPort: LOCAL_SERVER_PORT,
           spreadsheetUrl: ss.getUrl(),
+          onlineCheckAt: new Date().toISOString(),
           data: payload
         }))
         .setMimeType(ContentService.MimeType.JSON);
     }
+
     return ContentService
       .createTextOutput(JSON.stringify({
         status: 'ok',
@@ -353,6 +388,7 @@ function doGet(e) {
         appUrl: APP_PUBLIC_URL,
         localPort: LOCAL_SERVER_PORT,
         spreadsheetUrl: ss.getUrl(),
+        onlineCheckAt: new Date().toISOString(),
         message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ') - ' + APP_PUBLIC_URL
       }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -375,7 +411,10 @@ function doPost(e) {
       (data && data.Spreadsheet_URL) ||
       '';
 
-    const ss = setupSheets(spreadsheetUrl, action === 'ensureAndSyncAll');
+    const ss = action === 'ensureAndSyncAll'
+      ? setupSheets(spreadsheetUrl, true)
+      : getTargetSpreadsheet(spreadsheetUrl);
+
     const keyMap = {
       Users: 'Username',
       Users_Siswa: 'Username',
@@ -398,13 +437,17 @@ function doPost(e) {
           replaceSheetRows(ss, name, data[name]);
         }
       });
+    } else if (action === 'clearSheet' && sheet && SHEET_SCHEMA[sheet]) {
+      replaceSheetRows(ss, sheet, []);
     } else if (action === 'bulkUpsert' && sheet && data) {
+      ensureSingleSheet(ss, sheet, false);
       const list = Array.isArray(data) ? data : [data];
       list.forEach(function (item) {
         const keyCol = sheet === 'Guru' && (!item || !item.NIP) ? 'Nama_Guru' : (keyMap[sheet] || 'ID');
         upsertRow(ss, sheet, keyCol, item);
       });
     } else if (action === 'upsert' && sheet && data) {
+      ensureSingleSheet(ss, sheet, false);
       const keyCol = sheet === 'Guru' && (!data || !data.NIP) ? 'Nama_Guru' : (keyMap[sheet] || 'ID');
       upsertRow(ss, sheet, keyCol, data);
     }
@@ -421,6 +464,7 @@ function doPost(e) {
     return ContentService
       .createTextOutput(JSON.stringify({
         status: 'error',
+        version: SCRIPT_VERSION,
         message: String(err && err.message ? err.message : err)
       }))
       .setMimeType(ContentService.MimeType.JSON);

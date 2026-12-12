@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { buildRekapRows, exportRekapExcel, exportRekapPDF } from '../lib/export-utils';
+import { wibMonthISO, wibTodayISO } from '../lib/wib-date';
 import type { AttendanceStatus, SheetGuru, SheetPresensi, SheetSiswa, UserRole } from '../types/star';
 import { TablePagination } from './ui/TablePagination';
 
@@ -35,7 +36,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(new Date().toISOString().slice(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => wibMonthISO());
   const [selectedKelas, setSelectedKelas] = useState<string>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -94,6 +95,12 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const t = setTimeout(() => setFeedback(null), 5000);
+    return () => clearTimeout(t);
+  }, [feedback]);
 
   const classOptions = useMemo(() => {
     const set = new Set<string>(siswaList.map((s) => s.Kelas).filter(Boolean));
@@ -192,7 +199,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
   useEffect(() => {
     if (!settings) return;
     let active = true;
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = wibTodayISO();
     const kepsekName = settings.Nama_Kepsek || 'Kepala Sekolah';
     const kepsekNip = settings.NIP_Kepsek || '';
     const wksName = settings.Nama_WKS || 'Wakil Kepala Sekolah';
@@ -824,48 +831,30 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
           </span>
         </div>
 
-        <div className={`grid grid-cols-1 ${selectedKelas === 'ALL' ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-4`}>
-          {(selectedKelas === 'ALL'
-            ? [
-                {
-                  jabatan: 'Kepala Sekolah',
-                  nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
-                  nip: settings?.NIP_Kepsek || '',
-                  qr: qrSignatures.kepsek,
-                  accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
-                },
-                {
-                  jabatan: 'Wakil Kepala Sekolah',
-                  nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
-                  nip: settings?.NIP_WKS || '',
-                  qr: qrSignatures.wks,
-                  accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
-                },
-              ]
-            : [
-                {
-                  jabatan: 'Kepala Sekolah',
-                  nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
-                  nip: settings?.NIP_Kepsek || '',
-                  qr: qrSignatures.kepsek,
-                  accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
-                },
-                {
-                  jabatan: 'Wakil Kepala Sekolah',
-                  nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
-                  nip: settings?.NIP_WKS || '',
-                  qr: qrSignatures.wks,
-                  accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
-                },
-                {
-                  jabatan: `Wali Kelas (${resolvedWalas.kelasLabel})`,
-                  nama: resolvedWalas.nama,
-                  nip: resolvedWalas.nip,
-                  qr: qrSignatures.walas,
-                  accent: 'from-emerald-50 to-slate-50 dark:from-emerald-950/30 dark:to-slate-800/60 border-emerald-200 dark:border-emerald-900',
-                },
-              ]
-          ).map((sig) => (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[
+            {
+              jabatan: 'Kepala Sekolah',
+              nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
+              nip: settings?.NIP_Kepsek || '',
+              qr: qrSignatures.kepsek,
+              accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
+            },
+            {
+              jabatan: 'Wakil Kepala Sekolah',
+              nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
+              nip: settings?.NIP_WKS || '',
+              qr: qrSignatures.wks,
+              accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
+            },
+            {
+              jabatan: `Wali Kelas (${resolvedWalas.kelasLabel})`,
+              nama: resolvedWalas.nama,
+              nip: resolvedWalas.nip,
+              qr: qrSignatures.walas,
+              accent: 'from-emerald-50 to-slate-50 dark:from-emerald-950/30 dark:to-slate-800/60 border-emerald-200 dark:border-emerald-900',
+            },
+          ].map((sig) => (
             <div
               key={sig.jabatan}
               className={`rounded-2xl border bg-gradient-to-b p-4 text-center flex flex-col items-center justify-between gap-2 ${sig.accent}`}

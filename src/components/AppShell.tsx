@@ -46,7 +46,7 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { getOfflineQueue } from '../lib/offline-queue';
-import { withBasePath } from '../lib/base-path';
+import { DEFAULT_LOGO_PATH, resolveAssetImageUrl, withBasePath } from '../lib/base-path';
 import { showSystemNotification } from '../lib/parent-push';
 import type { ParentNotification, PermissionKey, UserRole } from '../types/star';
 import { AboutView } from './AboutView';
@@ -58,8 +58,6 @@ import { BukuPanduanView } from './docs/BukuPanduanView';
 import { GateOfficerScanner } from './attendance/GateOfficerScanner';
 import { LaporanView } from './LaporanView';
 import { RoleGuard } from './RoleGuard';
-
-const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
 
 function base64UrlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
   const padded = base64url.replace(/-/g, '+').replace(/_/g, '/');
@@ -200,7 +198,20 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC = () => {
-  const { user, siswa, guru, settings, logout, apiFetch, offlineSyncCount, hasPermission, triggerSync, syncBusy, refreshMe } = useAuth();
+  const {
+    user,
+    siswa,
+    guru,
+    settings,
+    logout,
+    apiFetch,
+    offlineSyncCount,
+    hasPermission,
+    triggerSync,
+    syncBusy,
+    refreshMe,
+    refreshConnectivity,
+  } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const isOnline = useOnlineStatus();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -301,6 +312,19 @@ export const AppShell: React.FC = () => {
     };
   }, []);
 
+  // Auto-dismiss all notification banners after 5 seconds
+  useEffect(() => {
+    if (!topSyncNotice) return;
+    const t = setTimeout(() => setTopSyncNotice(''), 5000);
+    return () => clearTimeout(t);
+  }, [topSyncNotice]);
+
+  useEffect(() => {
+    if (!pwFeedback) return;
+    const t = setTimeout(() => setPwFeedback(null), 5000);
+    return () => clearTimeout(t);
+  }, [pwFeedback]);
+
   // Real-time Parent / Student attendance notifications (SSE + Service Worker click handler)
   useEffect(() => {
     if (!user || (user.Role !== 'Ortu' && user.Role !== 'Siswa')) {
@@ -387,16 +411,14 @@ export const AppShell: React.FC = () => {
     Ortu: 'Orang Tua',
   };
 
-  const logoSrc = withBasePath(settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO);
+  const logoSrc = resolveAssetImageUrl(settings?.Logo_Sekolah_URL, DEFAULT_LOGO_PATH);
 
   const handleTransferData = async (direction: 'push' | 'pull') => {
     try {
       const res = await triggerSync(direction);
       setTopSyncNotice(res.message);
-      setTimeout(() => setTopSyncNotice(''), 4500);
     } catch (err) {
       setTopSyncNotice(err instanceof Error ? err.message : 'Koneksi Spreadsheet belum terhubung.');
-      setTimeout(() => setTopSyncNotice(''), 4500);
     }
   };
 
@@ -443,8 +465,17 @@ export const AppShell: React.FC = () => {
   const serverPendingSync = settings?.Pending_Sheets_Sync ?? 0;
   const totalPendingSync = localPendingCount + serverPendingSync;
   const sheetsConnected = settings?.Sheets_Connected ?? true;
+  const spreadsheetOnline =
+    isOnline && sheetsConnected && (settings?.Spreadsheet_Online ?? true);
+  const lastConnectivityTime = settings?.Last_Connectivity_Check_At
+    ? new Date(settings.Last_Connectivity_Check_At).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Jakarta',
+      })
+    : '-';
   const isSheetsPendingSync =
-    !isOnline || !sheetsConnected || totalPendingSync > 0 || syncStatus === 'Gagal';
+    !spreadsheetOnline || totalPendingSync > 0 || syncStatus === 'Gagal';
   const canManualPushSync = ['Admin', 'Kepsek', 'Walas'].includes(user.Role);
 
   const initials = (user.Nama_Lengkap || user.Username)
@@ -512,7 +543,14 @@ export const AppShell: React.FC = () => {
               <img
                 src={logoSrc}
                 alt="Logo Sekolah"
-                className="h-full w-full rounded-full object-cover"
+                className="h-full w-full rounded-full object-contain bg-white"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.dataset.fallbackApplied) {
+                    img.dataset.fallbackApplied = '1';
+                    img.src = withBasePath(DEFAULT_LOGO_PATH);
+                  }
+                }}
                 referrerPolicy="no-referrer"
               />
             </div>
@@ -549,27 +587,51 @@ export const AppShell: React.FC = () => {
           </button>
         </div>
 
-        {/* Status Sinkron Database Khusus Admin (Tanpa Tombol Buka Spreadsheet / Kirim / Tarik) */}
+        {/* Status Sinkron & Konektivitas Database Real-Time Khusus Admin */}
         {!sidebarCollapsed && user.Role === 'Admin' && (
           <div className="px-3 pt-3">
             <div className="rounded-xl border border-white/15 bg-white/5 p-3 text-[11px] space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-200">Status Database Sheet</span>
+                <span className="font-semibold text-slate-200">Database Spreadsheet</span>
                 <span
-                  className={`font-bold ${
-                    syncStatus === 'Sukses'
-                      ? 'text-emerald-400'
-                      : syncStatus === 'Gagal'
-                        ? 'text-rose-400'
-                        : 'text-amber-300'
+                  className={`inline-flex items-center gap-1 font-bold ${
+                    spreadsheetOnline ? 'text-emerald-400' : 'text-rose-400'
                   }`}
                 >
-                  {syncStatus}
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      spreadsheetOnline ? 'bg-emerald-400' : 'bg-rose-400'
+                    }`}
+                  />
+                  {spreadsheetOnline ? 'Online' : 'Offline'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="text-slate-300">Status Sinkronisasi</span>
+                <span
+                  className={`font-bold ${
+                    totalPendingSync > 0
+                      ? 'text-amber-300'
+                      : syncStatus === 'Sukses'
+                        ? 'text-emerald-300'
+                        : syncStatus === 'Gagal'
+                          ? 'text-rose-300'
+                          : 'text-amber-300'
+                  }`}
+                >
+                  {totalPendingSync > 0 ? `Antrean (${totalPendingSync})` : syncStatus}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
                 <span className="font-mono tabular-nums truncate">{formattedSyncTime}</span>
-                <span className="shrink-0">{syncInterval > 0 ? `Auto: ${syncInterval}m` : 'Manual'}</span>
+                <span className="shrink-0">
+                  {lastConnectivityTime !== '-'
+                    ? `Cek ${lastConnectivityTime}`
+                    : syncInterval > 0
+                      ? `Auto: ${syncInterval}m`
+                      : 'Manual'}
+                </span>
               </div>
             </div>
           </div>
@@ -719,48 +781,53 @@ export const AppShell: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {/* Google Sheets Synchronization Indicator (Fingerprint & Attendance Data) */}
+            {/* Google Sheets Real-time Connectivity Indicator (Auto-check every 1 minute) */}
             <button
               type="button"
               disabled={syncBusy}
               onClick={() => {
-                if (isOnline && canManualPushSync) {
-                  void handleTransferData('push');
-                } else if (isOnline) {
-                  void refreshMe().then(() => {
-                    setTopSyncNotice(
-                      isSheetsPendingSync
-                        ? 'Memeriksa antrean sinkronisasi data fingerprint & presensi Google Sheets...'
-                        : 'Data fingerprint & presensi terhubung Online dengan Google Sheets.'
-                    );
-                    setTimeout(() => setTopSyncNotice(''), 3500);
-                  });
-                } else {
+                if (!isOnline) {
                   setTopSyncNotice(
-                    'Perangkat sedang Offline. Data fingerprint & presensi berstatus Pending Sync dan akan otomatis terkirim saat Online.'
+                    'Perangkat Offline. Data presensi & fingerprint tersimpan lokal dan akan otomatis terkirim saat online.'
                   );
-                  setTimeout(() => setTopSyncNotice(''), 4000);
+                  return;
                 }
+                void refreshConnectivity().then((latest) => {
+                  const onlineNow = latest ? latest.Spreadsheet_Online !== false : spreadsheetOnline;
+                  if (onlineNow && totalPendingSync > 0 && canManualPushSync) {
+                    void handleTransferData('push');
+                  } else {
+                    setTopSyncNotice(
+                      onlineNow
+                        ? `Database Spreadsheet: Online (dicek otomatis tiap 1 menit${
+                            totalPendingSync > 0 ? ` · ${totalPendingSync} antrean sinkron` : ''
+                          }).`
+                        : 'Database Spreadsheet: Offline / belum terjangkau. Sistem memeriksa koneksi setiap 1 menit.'
+                    );
+                  }
+                });
               }}
               title={
-                isSheetsPendingSync
-                  ? `Google Sheets: Pending Sync${!isOnline ? ' (Offline)' : totalPendingSync > 0 ? ` (${totalPendingSync} antrean)` : ''}`
-                  : `Google Sheets: Online · Data Fingerprint & Presensi tersinkron (${formattedSyncTime})`
+                spreadsheetOnline
+                  ? `Database Spreadsheet: Online · Cek terakhir ${lastConnectivityTime} WIB (${formattedSyncTime})`
+                  : `Database Spreadsheet: Offline${!isOnline ? ' (Perangkat Offline)' : ''}${totalPendingSync > 0 ? ` · ${totalPendingSync} antrean` : ''}`
               }
               aria-label={
-                isSheetsPendingSync
-                  ? 'Status Sinkronisasi Google Sheets: Pending Sync'
-                  : 'Status Sinkronisasi Google Sheets: Online'
+                spreadsheetOnline
+                  ? 'Status Koneksi Database Spreadsheet: Online'
+                  : 'Status Koneksi Database Spreadsheet: Offline'
               }
               className={`inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold transition whitespace-nowrap shrink-0 ${
-                isSheetsPendingSync
-                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
-                  : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
+                !spreadsheetOnline
+                  ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50'
+                  : isSheetsPendingSync
+                    ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                    : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40'
               }`}
             >
               {syncBusy ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin shrink-0" />
-              ) : isSheetsPendingSync ? (
+              ) : !spreadsheetOnline ? (
                 <CloudOff className="h-3.5 w-3.5 shrink-0" />
               ) : (
                 <Cloud className="h-3.5 w-3.5 shrink-0" />
@@ -768,16 +835,22 @@ export const AppShell: React.FC = () => {
               <span
                 aria-hidden="true"
                 className={`h-2 w-2 rounded-full shrink-0 ${
-                  isSheetsPendingSync ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+                  !spreadsheetOnline
+                    ? 'bg-rose-500 animate-pulse'
+                    : totalPendingSync > 0
+                      ? 'bg-amber-500 animate-pulse'
+                      : 'bg-emerald-500'
                 }`}
               />
               <span className="hidden sm:inline">
-                {isSheetsPendingSync
-                  ? `Pending Sync${totalPendingSync > 0 ? ` (${totalPendingSync})` : ''}`
-                  : 'Online'}
+                {!spreadsheetOnline
+                  ? `Offline${totalPendingSync > 0 ? ` (${totalPendingSync})` : ''}`
+                  : totalPendingSync > 0
+                    ? `Online · Sync (${totalPendingSync})`
+                    : 'Online'}
               </span>
               <span className="sm:hidden">
-                {isSheetsPendingSync ? 'Pending' : 'Online'}
+                {!spreadsheetOnline ? 'Offline' : 'Online'}
               </span>
             </button>
 
@@ -1662,8 +1735,18 @@ export const AppShell: React.FC = () => {
                   type="button"
                   onClick={async () => {
                     try {
+                      if (!window.isSecureContext) {
+                        setPwFeedback({
+                          type: 'err',
+                          text: 'Biometrik WebAuthn memerlukan HTTPS atau localhost. Buka lewat HTTPS/localhost untuk mendaftarkan FaceID/TouchID.',
+                        });
+                        return;
+                      }
                       if (!window.PublicKeyCredential) {
-                        alert('Peramban ini tidak mendukung WebAuthn biometrik.');
+                        setPwFeedback({
+                          type: 'err',
+                          text: 'Peramban ini tidak mendukung WebAuthn biometrik.',
+                        });
                         return;
                       }
                       const chalRes = await apiFetch<{ challengeId: string; challenge: string }>(
@@ -1696,7 +1779,7 @@ export const AppShell: React.FC = () => {
                       })) as PublicKeyCredential | null;
 
                       if (!credential || !credential.rawId) {
-                        alert('Pendaftaran biometrik dibatalkan.');
+                        setPwFeedback({ type: 'err', text: 'Pendaftaran biometrik dibatalkan.' });
                         return;
                       }
 
@@ -1715,9 +1798,15 @@ export const AppShell: React.FC = () => {
                         }),
                       });
 
-                      alert('Biometrik FaceID / TouchID berhasil didaftarkan! Anda sekarang dapat masuk menggunakan biometrik.');
+                      setPwFeedback({
+                        type: 'ok',
+                        text: 'Biometrik FaceID / TouchID berhasil didaftarkan! Anda sekarang dapat masuk menggunakan biometrik.',
+                      });
                     } catch (err) {
-                      alert(err instanceof Error ? err.message : 'Gagal mendaftarkan biometrik.');
+                      setPwFeedback({
+                        type: 'err',
+                        text: err instanceof Error ? err.message : 'Gagal mendaftarkan biometrik.',
+                      });
                     }
                   }}
                   className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 font-bold text-white hover:bg-emerald-700 transition"

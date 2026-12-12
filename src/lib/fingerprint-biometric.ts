@@ -136,12 +136,15 @@ export function classifyWebAuthnError(err: unknown): {
     lower.includes('publickey-credentials') ||
     lower.includes('not enabled in this document') ||
     lower.includes('feature is not enabled') ||
+    lower.includes('insecure') ||
+    lower.includes('secure context') ||
+    lower.includes('https') ||
     lower.includes('origin')
   ) {
     return {
       reason: 'iframe-blocked',
       message:
-        'Sensor biometrik WebAuthn dibatasi oleh dokumen preview/iframe. Gunakan Scanner Fingerprint USB atau Mode Sensor Sekolah.',
+        'Sensor biometrik WebAuthn memerlukan HTTPS/localhost atau dibatasi oleh iframe. Gunakan Scanner Fingerprint USB atau Mode Sensor Sekolah.',
     };
   }
   if (err instanceof DOMException && err.name === 'NotAllowedError') {
@@ -168,6 +171,14 @@ export async function enrollStudentFingerprintWebAuthn(params: {
   nama: string;
   fingerLabel: FingerLabel;
 }): Promise<{ ok: true; data: FingerprintEnrollmentResult } | { ok: false; reason: string; message: string }> {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    return {
+      ok: false,
+      reason: 'unsupported',
+      message:
+        'Sensor biometrik browser (WebAuthn) hanya aktif pada HTTPS/localhost. Gunakan Scanner Fingerprint USB atau Mode Sensor Sekolah.',
+    };
+  }
   if (!isWebAuthnSupported()) {
     return {
       ok: false,
@@ -283,6 +294,14 @@ export async function verifyStudentFingerprintWebAuthn(params: {
   challengeBase64: string;
   allowCredentialIds?: string[];
 }): Promise<FingerprintVerifyOutcome> {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    return {
+      ok: false,
+      reason: 'unsupported',
+      message:
+        'Sensor WebAuthn membutuhkan koneksi HTTPS/localhost. Gunakan Scanner Fingerprint USB atau pilih siswa dari daftar.',
+    };
+  }
   if (!isWebAuthnSupported()) {
     return {
       ok: false,

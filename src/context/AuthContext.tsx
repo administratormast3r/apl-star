@@ -52,6 +52,7 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
   refreshAuthStatus: () => Promise<void>;
+  refreshConnectivity: () => Promise<SheetSettingSekolah | null>;
   triggerSync: (direction: 'push' | 'pull' | 'ensureAndPush') => Promise<{ message: string }>;
   setTokenAndUserDirect: (token: string, user: PublicUser) => void;
 }
@@ -155,21 +156,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSettings(data.settings);
   }, [apiFetch, token]);
 
+  const refreshConnectivity = useCallback(async (): Promise<SheetSettingSekolah | null> => {
+    if (!token) return null;
+    try {
+      const res = await apiFetch<{ online: boolean; settings: SheetSettingSekolah }>(
+        '/api/system/connectivity-check',
+        { method: 'POST' }
+      );
+      if (res.settings) {
+        setSettings(res.settings);
+        return res.settings;
+      }
+    } catch {
+      // Fallback to reading cached settings if check fails
+      try {
+        const latest = await apiFetch<SheetSettingSekolah>('/api/settings');
+        setSettings(latest);
+        return latest;
+      } catch {
+        // ignore offline errors
+      }
+    }
+    return null;
+  }, [apiFetch, token]);
+
   useEffect(() => {
     if (token) {
       void refreshMe();
     }
   }, [token, refreshMe]);
 
-  // Periodically refresh settings so sidebar sync status reflects background auto-sync
+  // Real-time SSE stream for Database / Google Sheets status + 60s fallback poll
   useEffect(() => {
     if (!token || !isOnline) return;
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(withBasePath('/api/system/events'), { withCredentials: true });
+      es.addEventListener('db-status', (ev: Event) => {
+        try {
+          const msgEv = ev as MessageEvent<string>;
+          const next = JSON.parse(msgEv.data) as SheetSettingSekolah;
+          if (next && typeof next === 'object') {
+            setSettings(next);
+          }
+        } catch {
+          // ignore malformed SSE event
+        }
+      });
+    } catch {
+      // ignore if EventSource fails to initialize
+    }
+
     const timer = setInterval(() => {
       void apiFetch<SheetSettingSekolah>('/api/settings')
         .then(setSettings)
         .catch(() => {});
-    }, 30000);
-    return () => clearInterval(timer);
+    }, 60000);
+
+    return () => {
+      es?.close();
+      clearInterval(timer);
+    };
   }, [token, isOnline, apiFetch]);
 
   // Auto-sync offline attendance queue when online and authenticated
@@ -388,6 +435,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         refreshMe,
         refreshAuthStatus,
+        refreshConnectivity,
         triggerSync,
         setTokenAndUserDirect,
       }}

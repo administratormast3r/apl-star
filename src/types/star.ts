@@ -225,7 +225,10 @@ export interface SheetSettingSekolah {
   Last_Sync_Status: 'Belum' | 'Sukses' | 'Gagal';
   Last_Sync_Message: string;
   Sheets_Connected?: boolean;
+  Spreadsheet_Online?: boolean;
+  Last_Connectivity_Check_At?: string;
   Pending_Sheets_Sync?: number;
+  App_Script_Version?: string;
   Role_Permissions: Record<UserRole, PermissionKey[]>;
 }
 

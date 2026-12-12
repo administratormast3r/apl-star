@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { withBasePath } from '../../lib/base-path';
+import {
+  DEFAULT_BANNER_PATH,
+  DEFAULT_LOGO_PATH,
+  resolveAssetImageUrl,
+} from '../../lib/base-path';
+import { wibTodayISO } from '../../lib/wib-date';
 import {
   AlertCircle,
   Archive,
@@ -34,6 +39,7 @@ import {
   MessageSquare,
   Plus,
   QrCode,
+  RefreshCw,
   RotateCcw,
   School,
   Search,
@@ -44,6 +50,8 @@ import {
   Trash2,
   Upload,
   Users,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -103,8 +111,8 @@ type UserTableCategory = 'staff' | 'siswa' | 'ortu';
 const ALL_ROLES: UserRole[] = ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel', 'Siswa', 'Ortu'];
 const STAFF_ROLES: UserRole[] = ['Admin', 'Kepsek', 'WKS', 'Walas', 'Guru_Mapel'];
 
-const DEFAULT_LOGO_PREVIEW = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
-const DEFAULT_BANNER_PREVIEW = '/src/assets/images/school_banner_tarakanita_1796395716030.jpg';
+const DEFAULT_LOGO_PREVIEW = DEFAULT_LOGO_PATH;
+const DEFAULT_BANNER_PREVIEW = DEFAULT_BANNER_PATH;
 
 async function resizeImageToDataUrl(
   file: File,
@@ -136,7 +144,18 @@ async function resizeImageToDataUrl(
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpenDocs: _onOpenDocs, onNavigate }) => {
-  const { apiFetch, token, user, refreshMe, refreshAuthStatus, triggerSync, syncBusy, runBlockingTask } = useAuth();
+  const {
+    apiFetch,
+    token,
+    user,
+    settings: authSettings,
+    refreshMe,
+    refreshAuthStatus,
+    refreshConnectivity,
+    triggerSync,
+    syncBusy,
+    runBlockingTask,
+  } = useAuth();
 
   const sheetSectionKey = `star_sheet_section_${user?.Username || 'admin'}`;
   const [sheetSection, setSheetSection] = useState<SheetSectionTab>(() => {
@@ -203,6 +222,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [rolePermsDraft, setRolePermsDraft] = useState<Record<UserRole, PermissionKey[]>>(DEFAULT_ROLE_PERMISSIONS);
   const [selectedPermRole, setSelectedPermRole] = useState<UserRole>('Walas');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [connectivityChecking, setConnectivityChecking] = useState(false);
+
+  // Auto-dismiss all notification banners after 5 seconds
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  // Keep live DB connectivity & sync status updated in real time via SSE without overwriting unsaved form fields
+  useEffect(() => {
+    if (!authSettings) return;
+    setSetting((prev) =>
+      prev
+        ? {
+            ...prev,
+            Sheets_Connected: authSettings.Sheets_Connected,
+            Spreadsheet_Online: authSettings.Spreadsheet_Online,
+            Last_Connectivity_Check_At: authSettings.Last_Connectivity_Check_At,
+            Last_Sync_At: authSettings.Last_Sync_At,
+            Last_Sync_Status: authSettings.Last_Sync_Status,
+            Last_Sync_Message: authSettings.Last_Sync_Message,
+            Pending_Sheets_Sync: authSettings.Pending_Sheets_Sync,
+            App_Script_Version: authSettings.App_Script_Version,
+          }
+        : prev
+    );
+  }, [authSettings]);
 
   // Forms state
   const [sampleBusy, setSampleBusy] = useState(false);
@@ -342,7 +389,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   );
 
   // Dashboard Attendance Table Filters, Sort & Edit Modal State
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const todayISO = wibTodayISO();
   const [presensiQuery, setPresensiQuery] = useState('');
   const [presensiKelasFilter, setPresensiKelasFilter] = useState('ALL');
   const [presensiStatusFilter, setPresensiStatusFilter] = useState('ALL');
@@ -1363,7 +1410,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `STAR_Backup_13Sheets_${new Date().toISOString().slice(0, 10)}.json`;
+          a.download = `STAR_Backup_13Sheets_${wibTodayISO()}.json`;
           a.click();
           URL.revokeObjectURL(url);
           setNotice({ type: 'ok', text: 'Backup JSON lengkap 13-Sheet berhasil diunduh.' });
@@ -1447,6 +1494,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Sinkronisasi gagal.' });
       await loadAll();
     }
+  };
+
+  const handleCheckConnectivityNow = async () => {
+    if (connectivityChecking) return;
+    setConnectivityChecking(true);
+    try {
+      const latest = await refreshConnectivity();
+      const online = latest ? latest.Spreadsheet_Online !== false : false;
+      setNotice({
+        type: online ? 'ok' : 'err',
+        text: online
+          ? `Koneksi Google Spreadsheet Online (${latest?.Last_Sync_Message || 'Terhubung'}).`
+          : latest?.Last_Sync_Message || 'Koneksi Google Spreadsheet Offline / belum terjangkau.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memeriksa koneksi Google Spreadsheet.',
+      });
+    } finally {
+      setConnectivityChecking(false);
+    }
+  };
+
+  const handleClearActivityLogs = () => {
+    setConfirmDialog({
+      title: 'Bersihkan Semua Log Aktivitas',
+      message:
+        'Yakin ingin menghapus seluruh data Log Aktivitas secara permanen dari aplikasi dan sheet Log_Aktivitas di Google Spreadsheet?',
+      confirmLabel: 'Ya, Bersihkan Semua Log',
+      onConfirm: async () => {
+        const res = await apiFetch<{ cleared: number; message: string; settings?: SheetSettingSekolah }>(
+          '/api/activity-logs',
+          { method: 'DELETE' }
+        );
+        setActivityLogs([]);
+        setActivityPage(1);
+        if (res.settings) {
+          setSetting(res.settings);
+        }
+        setNotice({
+          type: 'ok',
+          text: res.message || 'Seluruh log aktivitas berhasil dibersihkan.',
+        });
+      },
+    });
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1910,7 +2003,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               setting?.Radius_Meter
                 ? presensiList.filter(
                     (p) =>
-                      p.Tanggal === new Date().toISOString().slice(0, 10) &&
+                      p.Tanggal === todayISO &&
                       !p.Mata_Pelajaran &&
                       p.Status === 'Hadir' &&
                       Number.isFinite(p.Jarak_Meter) &&
@@ -4299,19 +4392,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </div>
 
               <div className="flex items-center gap-4">
-                <div className="h-20 w-20 shrink-0 rounded-full bg-white p-[2px] shadow-xs overflow-hidden">
+                <div className="h-20 w-20 shrink-0 rounded-full bg-white p-1.5 shadow-xs overflow-hidden border border-slate-200 dark:border-slate-700">
                   <img
-                    src={withBasePath(setting.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO_PREVIEW)}
+                    src={resolveAssetImageUrl(setting.Logo_Sekolah_URL, DEFAULT_LOGO_PREVIEW)}
                     alt="Preview Logo Sekolah"
-                    className="h-full w-full rounded-full object-cover"
+                    className="h-full w-full rounded-full object-contain bg-white"
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallback = resolveAssetImageUrl(undefined, DEFAULT_LOGO_PREVIEW);
+                      if (e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
                   />
                 </div>
                 <div className="space-y-2 flex-1 min-w-0">
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     {setting.Logo_Sekolah_URL?.trim()
-                      ? 'Logo kustom aktif dan otomatis tampil di Kop Surat Laporan PDF.'
-                      : 'Menggunakan Logo bawaan STAR.'}
+                      ? 'Logo kustom aktif dan otomatis tampil di Dashboard & Kop Surat Laporan PDF.'
+                      : 'Menggunakan Logo Tarakanita bawaan STAR.'}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#172e6e]">
@@ -4337,10 +4436,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </p>
                 <div className="h-28 w-full overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
                   <img
-                    src={withBasePath(setting.Banner_Sekolah_URL?.trim() || DEFAULT_BANNER_PREVIEW)}
+                    src={resolveAssetImageUrl(setting.Banner_Sekolah_URL, DEFAULT_BANNER_PREVIEW)}
                     alt="Preview Banner Sekolah"
                     className="h-full w-full object-cover"
                     referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      const fallback = resolveAssetImageUrl(undefined, DEFAULT_BANNER_PREVIEW);
+                      if (e.currentTarget.src !== fallback) {
+                        e.currentTarget.src = fallback;
+                      }
+                    }}
                   />
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -4503,9 +4608,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className="relative overflow-hidden rounded-2xl border border-emerald-700/40 bg-gradient-to-br from-[#11295B] via-[#1E3A8A] to-emerald-800 p-6 sm:p-7 text-white shadow-lg">
                 <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                   <div className="space-y-2.5 max-w-2xl">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
-                      <FileSpreadsheet className="h-3.5 w-3.5" />
-                      <span>BASIS DATA GOOGLE SPREADSHEET · VERSI 1.2.7</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
+                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                        <span>BASIS DATA GOOGLE SPREADSHEET · VERSI {setting.App_Script_Version || '1.2.8'}</span>
+                      </div>
+                      <div
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold ${
+                          setting.Spreadsheet_Online === false
+                            ? 'border-rose-300/40 bg-rose-500/25 text-rose-100'
+                            : 'border-emerald-300/40 bg-emerald-500/25 text-emerald-100'
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            setting.Spreadsheet_Online === false ? 'bg-rose-400' : 'bg-emerald-400 animate-pulse'
+                          }`}
+                        />
+                        <span>
+                          {setting.Spreadsheet_Online === false ? 'Offline (Tidak Terjangkau)' : 'Online · Terhubung'}
+                        </span>
+                      </div>
                     </div>
                     <h3 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
                       Basis Data Spreadsheet — {setting.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
@@ -4595,16 +4718,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <form onSubmit={handleSaveSettings} className={`${cardCls} space-y-4`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Koneksi Basis Data Otomatis &amp; Sinkronisasi Berkala
+                    Koneksi Basis Data Otomatis &amp; Status Real-Time (Cek Tiap 1 Menit)
                   </h4>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Terhubung Otomatis</span>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        setting.Spreadsheet_Online === false
+                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                          : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {setting.Spreadsheet_Online === false ? (
+                        <WifiOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Wifi className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {setting.Spreadsheet_Online === false
+                          ? 'Offline · Gagal Terhubung'
+                          : 'Online · Terhubung ke Spreadsheet'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={connectivityChecking}
+                      onClick={() => void handleCheckConnectivityNow()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${connectivityChecking ? 'animate-spin' : ''}`} />
+                      <span>{connectivityChecking ? 'Memeriksa...' : 'Cek Koneksi'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Basis data Google Spreadsheet dan layanan sinkronisasi sudah tertanam di server serta aktif otomatis sejak aplikasi dibuka tanpa perlu pengaturan tautan manual.
+                  Basis data Google Spreadsheet tertanam terpusat di server lokal: setiap perangkat/komputer lain yang mengakses aplikasi otomatis memakai basis data yang sama, langsung menarik data saat login, dan langsung mengirim setiap perubahan data secara real-time.
                 </p>
 
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end">
@@ -4639,7 +4787,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </div>
 
                   <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">Konektivitas Spreadsheet</span>
+                      <span
+                        className={`font-bold ${
+                          setting.Spreadsheet_Online === false
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {setting.Spreadsheet_Online === false ? 'Offline' : 'Online'}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Cek Koneksi Terakhir:{' '}
+                      {setting.Last_Connectivity_Check_At
+                        ? setting.Last_Connectivity_Check_At.replace('T', ' ').slice(0, 19)
+                        : 'Dicek otomatis tiap 1 menit'}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
                       <span className="font-semibold text-slate-700 dark:text-slate-200">Status Sinkron Terakhir</span>
                       <span
                         className={`font-bold ${
@@ -4651,10 +4817,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         }`}
                       >
                         {setting.Last_Sync_Status || 'Belum'}
+                        {(setting.Pending_Sheets_Sync ?? 0) > 0 ? ` (${setting.Pending_Sheets_Sync} antrean)` : ''}
                       </span>
                     </div>
                     <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      Waktu: {setting.Last_Sync_At ? setting.Last_Sync_At.replace('T', ' ').slice(0, 19) : 'Belum pernah sinkron'}
+                      Waktu Sinkron: {setting.Last_Sync_At ? setting.Last_Sync_At.replace('T', ' ').slice(0, 19) : 'Belum pernah sinkron'}
                     </p>
                     {setting.Last_Sync_Message && (
                       <p className="text-slate-600 dark:text-slate-300">{setting.Last_Sync_Message}</p>
@@ -4666,7 +4833,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className={`${cardCls} space-y-3`}>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.7)
+                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.8)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>Fingerprint_ID</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
@@ -4708,10 +4875,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Script Google Apps Script (Database Spreadsheet v1.2.7)
+                        Script Google Apps Script (Database Spreadsheet v1.2.8)
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Kode <code>Code.gs</code> lengkap untuk Google Spreadsheet 13-Sheet (termasuk sheet khusus <code>Users_Ortu</code>, kolom biometrik <code>Fingerprint_ID</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, <code>Alasan_Terlambat</code>, format Plain Text, dan cek Alpa 08:00).
+                        Kode <code>Code.gs</code> v1.2.8 (optimasi ping cepat, pembersihan <code>Log_Aktivitas</code>, sinkron cepat satu sheet, 13-Sheet termasuk <code>Users_Ortu</code>, <code>Fingerprint_ID</code>, <code>Log_WA</code>, dan cek Alpa 08:00).
                       </p>
                     </div>
                   </div>
@@ -4770,14 +4937,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       Mencatat seluruh aktivitas penting pengguna (login, data master, presensi, alasan keterlambatan, izin, pelanggaran, WhatsApp, pengaturan, hingga sinkronisasi &amp; backup) dan tersinkronisasi ke sheet <code>Log_Aktivitas</code>.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadAll()}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Muat Ulang Log</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void loadAll()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Muat Ulang Log</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activityLogs.length === 0}
+                      onClick={handleClearActivityLogs}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Bersihkan Log Aktivitas</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">

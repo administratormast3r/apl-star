@@ -22,6 +22,7 @@ import {
   subscribeParentPushNotifications,
   unsubscribeParentPushNotifications,
 } from '../../lib/parent-push';
+import { wibMonthISO, wibTodayISO } from '../../lib/wib-date';
 import type { ParentNotification, SheetIzin, SheetPresensi, WhatsAppLog } from '../../types/star';
 import { FingerprintAttendance } from '../attendance/FingerprintAttendance';
 import { ThreeStepAttendanceFlow } from '../attendance/ThreeStepAttendanceFlow';
@@ -174,7 +175,19 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
     };
   }, [loadData]);
 
-  const today = new Date().toISOString().slice(0, 10);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!pushFeedback) return;
+    const t = setTimeout(() => setPushFeedback(''), 5000);
+    return () => clearTimeout(t);
+  }, [pushFeedback]);
+
+  const today = wibTodayISO();
   const todayRecord = presensiList.find((p) => p.Tanggal === today && !p.Mata_Pelajaran) || null;
   const todayIzin = izinList.find((i) => i.Tanggal === today && i.Tipe_Pemohon !== 'Guru') || null;
   const hadirTotal = presensiList.filter((p) => p.Status === 'Hadir' || p.Status === 'Terlambat').length;
@@ -329,7 +342,7 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
     await runBlockingTask(
       'Membuat Laporan Kehadiran PDF...',
       async () => {
-        const month = new Date().toISOString().slice(0, 7);
+        const month = wibMonthISO();
         const rows = buildRekapRows([siswa], presensiList.filter((p) => p.Tanggal.startsWith(month)));
         await exportRekapPDF({
           setting: settings,

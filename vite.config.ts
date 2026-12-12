@@ -20,7 +20,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'sw-notifications.js',
-          'assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg',
+          'assets/tarakanita-logo.png',
         ],
         manifest: {
           id: './',

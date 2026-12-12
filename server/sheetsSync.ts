@@ -129,10 +129,19 @@ async function assertPublicDnsHost(hostname: string): Promise<void> {
   }
 }
 
+const resolvedUrlCache = new Map<string, { resolvedUrl: string; expiresAt: number }>();
+const RESOLVED_URL_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function resolveSafeRemoteUrl(
   rawUrl: string,
   expectedKind: 'spreadsheet' | 'appsScript'
 ): Promise<{ ok: boolean; resolvedUrl?: string; error?: string }> {
+  const cacheKey = `${expectedKind}:${rawUrl.trim()}`;
+  const cached = resolvedUrlCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ok: true, resolvedUrl: cached.resolvedUrl };
+  }
+
   const syntaxCheck =
     expectedKind === 'spreadsheet' ? validateSpreadsheetUrl(rawUrl) : validateAppsScriptUrl(rawUrl);
   if (!syntaxCheck.valid || !syntaxCheck.url) {
@@ -146,7 +155,9 @@ export async function resolveSafeRemoteUrl(
       : ALLOWED_APPS_SCRIPT_HOSTS.has(u.hostname.toLowerCase());
 
   if (isOfficialGoogle(current)) {
-    return { ok: true, resolvedUrl: current.toString() };
+    const resolvedUrl = current.toString();
+    resolvedUrlCache.set(cacheKey, { resolvedUrl, expiresAt: Date.now() + RESOLVED_URL_CACHE_TTL_MS });
+    return { ok: true, resolvedUrl };
   }
 
   // Shortlink / custom HTTPS redirect chain resolution with SSRF validation on every hop
@@ -158,7 +169,9 @@ export async function resolveSafeRemoteUrl(
     }
 
     if (isOfficialGoogle(current)) {
-      return { ok: true, resolvedUrl: current.toString() };
+      const resolvedUrl = current.toString();
+      resolvedUrlCache.set(cacheKey, { resolvedUrl, expiresAt: Date.now() + RESOLVED_URL_CACHE_TTL_MS });
+      return { ok: true, resolvedUrl };
     }
 
     try {
@@ -240,7 +253,8 @@ export async function pushToAppsScript(
   action: string,
   sheet: string,
   payload: unknown,
-  spreadsheetUrl?: string
+  spreadsheetUrl?: string,
+  timeoutMs?: number
 ): Promise<{ synced: boolean; message: string; spreadsheetUrl?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
@@ -260,8 +274,14 @@ export async function pushToAppsScript(
     }
   }
 
+  const effectiveTimeout =
+    typeof timeoutMs === 'number' && timeoutMs > 0
+      ? timeoutMs
+      : action === 'syncAll' || action === 'ensureAndSyncAll'
+        ? 120000
+        : 35000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 150000);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
   try {
     const res = await fetch(resolvedScript.resolvedUrl, {
       method: 'POST',
@@ -318,7 +338,8 @@ export async function pushToAppsScript(
 
 export async function pullFromAppsScript(
   appsScriptUrl: string,
-  spreadsheetUrl?: string
+  spreadsheetUrl?: string,
+  timeoutMs = 45000
 ): Promise<{ ok: boolean; data?: Record<string, unknown[]>; spreadsheetUrl?: string; error?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
@@ -339,7 +360,7 @@ export async function pullFromAppsScript(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 150000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const target = new URL(resolvedScript.resolvedUrl);
     target.searchParams.set('action', 'getAll');
@@ -384,7 +405,8 @@ export async function pullFromAppsScript(
 
 export async function pingAppsScript(
   appsScriptUrl: string,
-  spreadsheetUrl?: string
+  spreadsheetUrl?: string,
+  timeoutMs = 12000
 ): Promise<{ ok: boolean; spreadsheetUrl?: string; message?: string; error?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
@@ -405,7 +427,7 @@ export async function pingAppsScript(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const target = new URL(resolvedScript.resolvedUrl);
     target.searchParams.set('action', 'ping');

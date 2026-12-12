@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { BarChart3, CalendarCheck2 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
+import { wibMonthISO } from '../../lib/wib-date';
 import type { SheetPresensi } from '../../types/star';
 
 interface StudentMonthlyAttendanceChartProps {
@@ -115,7 +116,7 @@ export const StudentMonthlyAttendanceChart: React.FC<StudentMonthlyAttendanceCha
 
   const { chartData, recordedMonths, totals, avgKehadiran, avgTepatWaktu, bestMonth } = useMemo(() => {
     const grouped = new Map<string, SheetPresensi[]>();
-    let latestMonthKey = new Date().toISOString().slice(0, 7);
+    let latestMonthKey = wibMonthISO();
 
     for (const item of presensiList) {
       const mKey = String(item.Tanggal || '').slice(0, 7);

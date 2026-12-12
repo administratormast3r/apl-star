@@ -15,9 +15,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { isWebAuthnSupported, checkPlatformFingerprintAvailability } from '../lib/fingerprint-biometric';
-import { withBasePath } from '../lib/base-path';
-
-const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
+import { DEFAULT_LOGO_PATH, resolveAssetImageUrl, withBasePath } from '../lib/base-path';
 
 function base64UrlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
   const padded = base64url.replace(/-/g, '+').replace(/_/g, '/');
@@ -45,7 +43,7 @@ export const LoginView: React.FC = () => {
   const { authStatus, login, bootstrapAdmin, refreshAuthStatus, setTokenAndUserDirect } = useAuth() as any;
   const { theme, toggleTheme } = useTheme();
   const needsBootstrap = Boolean(authStatus?.needsBootstrap);
-  const logoSrc = withBasePath(authStatus?.logoUrl?.trim() || DEFAULT_LOGO);
+  const logoSrc = resolveAssetImageUrl(authStatus?.logoUrl, DEFAULT_LOGO_PATH);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -151,11 +149,15 @@ export const LoginView: React.FC = () => {
     <div className="min-h-screen bg-[#11295B] dark:bg-slate-950 text-white flex flex-col justify-between">
       <header className="flex items-center justify-between gap-2 px-4 py-3.5 sm:px-8 border-b border-white/10">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="h-10 w-10 rounded-full bg-white p-[1px] shrink-0 overflow-hidden shadow">
+          <div className="h-10 w-10 rounded-full bg-white p-1 shrink-0 overflow-hidden shadow">
             <img
               src={logoSrc}
               alt="Logo STAR"
-              className="h-full w-full rounded-full object-cover"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = withBasePath(DEFAULT_LOGO_PATH);
+              }}
+              className="h-full w-full object-contain"
               referrerPolicy="no-referrer"
             />
           </div>
@@ -189,11 +191,15 @@ export const LoginView: React.FC = () => {
         <div className="grid w-full grid-cols-1 items-center gap-8 lg:grid-cols-12">
           {/* Left Branding Showcase */}
           <div className="lg:col-span-6 text-center lg:text-left">
-            <div className="mx-auto lg:mx-0 mb-6 inline-flex rounded-full bg-white p-[2px] shadow-lg overflow-hidden">
+            <div className="mx-auto lg:mx-0 mb-6 inline-flex rounded-full bg-white p-2 shadow-lg overflow-hidden">
               <img
                 src={logoSrc}
                 alt="STAR - School of Tarakanita Attendance Record"
-                className="h-28 w-28 sm:h-36 sm:w-36 rounded-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = withBasePath(DEFAULT_LOGO_PATH);
+                }}
+                className="h-28 w-28 sm:h-36 sm:w-36 object-contain"
                 referrerPolicy="no-referrer"
               />
             </div>
@@ -390,7 +396,7 @@ export const LoginView: React.FC = () => {
       </main>
 
       <footer className="px-6 py-4 text-center text-xs text-slate-300 border-t border-white/10">
-        STAR — School of Tarakanita Attendance Record &middot; v1.2.7 - 2026 &middot; Antonius Seno Pratomo
+        STAR — School of Tarakanita Attendance Record &middot; v1.2.8 - 2026 &middot; Antonius Seno Pratomo
       </footer>
     </div>
   );

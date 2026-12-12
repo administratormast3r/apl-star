@@ -1,10 +1,12 @@
 import React from 'react';
 import { Calendar, MapPin, ShieldCheck, Sparkles } from 'lucide-react';
-import { withBasePath } from '../../lib/base-path';
+import {
+  DEFAULT_BANNER_PATH,
+  DEFAULT_LOGO_PATH,
+  resolveAssetImageUrl,
+  withBasePath,
+} from '../../lib/base-path';
 import type { SheetSettingSekolah, UserRole } from '../../types/star';
-
-const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
-const DEFAULT_BANNER = '/src/assets/images/school_banner_tarakanita_1796395716030.jpg';
 
 const ROLE_SUBTITLE: Record<UserRole, string> = {
   Admin: 'Pusat Kendali Operator TU & Infrastruktur Data',
@@ -29,13 +31,14 @@ export const SchoolBanner: React.FC<SchoolBannerProps> = ({
   userName,
   quickStatText,
 }) => {
-  const logoSrc = withBasePath(settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO);
-  const bannerSrc = withBasePath(settings?.Banner_Sekolah_URL?.trim() || DEFAULT_BANNER);
+  const logoSrc = resolveAssetImageUrl(settings?.Logo_Sekolah_URL, DEFAULT_LOGO_PATH);
+  const bannerSrc = resolveAssetImageUrl(settings?.Banner_Sekolah_URL, DEFAULT_BANNER_PATH);
   const todayLabel = new Intl.DateTimeFormat('id-ID', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Jakarta',
   }).format(new Date());
 
   return (
@@ -43,6 +46,10 @@ export const SchoolBanner: React.FC<SchoolBannerProps> = ({
       <img
         src={bannerSrc}
         alt={`Banner ${settings?.Nama_Sekolah || 'School of Tarakanita'}`}
+        onError={(e) => {
+          e.currentTarget.onerror = null;
+          e.currentTarget.src = withBasePath(DEFAULT_BANNER_PATH);
+        }}
         className="absolute inset-0 h-full w-full object-cover opacity-35"
         referrerPolicy="no-referrer"
       />
@@ -50,11 +57,15 @@ export const SchoolBanner: React.FC<SchoolBannerProps> = ({
 
       <div className="relative z-10 flex flex-col gap-5 p-5 sm:p-7 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
-          <div className="flex h-16 w-16 sm:h-20 sm:w-20 shrink-0 items-center justify-center rounded-full bg-white p-[2px] shadow-md overflow-hidden">
+          <div className="flex h-16 w-16 sm:h-20 sm:w-20 shrink-0 items-center justify-center rounded-full bg-white p-1.5 shadow-md overflow-hidden border border-[#D4AF37]/50">
             <img
               src={logoSrc}
               alt="Logo Sekolah"
-              className="h-full w-full rounded-full object-cover"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = withBasePath(DEFAULT_LOGO_PATH);
+              }}
+              className="h-full w-full object-contain"
               referrerPolicy="no-referrer"
             />
           </div>

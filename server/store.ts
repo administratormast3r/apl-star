@@ -115,6 +115,46 @@ function cloneDefaultPermissions(): Record<UserRole, PermissionKey[]> {
   };
 }
 
+export const DEFAULT_LOGO_URL = '/assets/tarakanita-logo.png';
+
+export function resolveSchoolLogoUrl(rawUrl?: string): string {
+  const val = String(rawUrl || '').trim();
+  if (!val || val.includes('Gemini_Generated_Image_grui3grui3grui3g')) {
+    return DEFAULT_LOGO_URL;
+  }
+  return val;
+}
+
+export function wibTodayISO(offsetDays = 0): string {
+  const target = new Date(Date.now() - offsetDays * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(target);
+}
+
+export function wibNowHHMM(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const hour = parts.find((p) => p.type === 'hour')?.value || '00';
+  const minute = parts.find((p) => p.type === 'minute')?.value || '00';
+  return `${hour}:${minute}`;
+}
+
+export function wibWeekdayIndex(isoDate: string): number {
+  const parts = isoDate.split('-').map((n) => Number(n));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return new Date().getDay();
+  }
+  return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay();
+}
+
 const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Nama_Sekolah: 'SMA Tarakanita Citra Raya',
   Latitude_Sekolah: -6.249067,
@@ -129,7 +169,7 @@ const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Jwt_Mode: cleanEnvValue(process.env.JWT_SECRET) ? 'env' : 'default',
   Spreadsheet_URL: cleanEnvValue(process.env.SPREADSHEET_URL) || DEFAULT_SPREADSHEET_URL,
   Apps_Script_URL: cleanEnvValue(process.env.APPS_SCRIPT_URL) || DEFAULT_APPS_SCRIPT_URL,
-  Logo_Sekolah_URL: '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg',
+  Logo_Sekolah_URL: DEFAULT_LOGO_URL,
   Banner_Sekolah_URL: '/src/assets/images/school_banner_tarakanita_1796395716030.jpg',
   Nama_Kepsek: '',
   NIP_Kepsek: '',
@@ -142,6 +182,8 @@ const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Last_Sync_Status: 'Belum',
   Last_Sync_Message: 'Siap sinkron ke Google Spreadsheet default sekolah.',
   Pending_Sheets_Sync: 0,
+  Spreadsheet_Online: Boolean(cleanEnvValue(process.env.APPS_SCRIPT_URL) || DEFAULT_APPS_SCRIPT_URL),
+  Last_Connectivity_Check_At: '',
   Role_Permissions: cloneDefaultPermissions(),
 };
 
@@ -257,6 +299,7 @@ export function getDb(): StarDatabase {
     if (!dbCache.Setting_Sekolah.Apps_Script_URL?.trim()) {
       dbCache.Setting_Sekolah.Apps_Script_URL = DEFAULT_SETTINGS.Apps_Script_URL;
     }
+    dbCache.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(dbCache.Setting_Sekolah.Logo_Sekolah_URL);
     dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
     dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
     dbCache.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
@@ -350,6 +393,10 @@ export function getDb(): StarDatabase {
         typedSettings.Jam_Pulang_Min = DEFAULT_SETTINGS.Jam_Pulang_Min;
         healedOnLoad = true;
       }
+      const nextLogoUrl = resolveSchoolLogoUrl(typedSettings.Logo_Sekolah_URL);
+      if (nextLogoUrl !== typedSettings.Logo_Sekolah_URL) {
+        healedOnLoad = true;
+      }
       dbCache = {
         Users: dedupedUsers,
         Siswa: dedupedSiswa,
@@ -360,6 +407,7 @@ export function getDb(): StarDatabase {
         Setting_Sekolah: {
           ...DEFAULT_SETTINGS,
           ...typedSettings,
+          Logo_Sekolah_URL: nextLogoUrl,
           Spreadsheet_URL: typedSettings.Spreadsheet_URL?.trim() || DEFAULT_SETTINGS.Spreadsheet_URL,
           Apps_Script_URL: typedSettings.Apps_Script_URL?.trim() || DEFAULT_SETTINGS.Apps_Script_URL,
           Role_Permissions: {
@@ -381,6 +429,7 @@ export function getDb(): StarDatabase {
   } else {
     dbCache = createEmptyDb();
   }
+  dbCache.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(dbCache.Setting_Sekolah.Logo_Sekolah_URL);
   dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
   dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
   dbCache.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
@@ -511,6 +560,7 @@ export function saveDb(nextDb?: StarDatabase): void {
   if (!target.Setting_Sekolah.Apps_Script_URL?.trim()) {
     target.Setting_Sekolah.Apps_Script_URL = DEFAULT_SETTINGS.Apps_Script_URL;
   }
+  target.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(target.Setting_Sekolah.Logo_Sekolah_URL);
   target.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
   target.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
   target.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
@@ -518,7 +568,7 @@ export function saveDb(nextDb?: StarDatabase): void {
   target.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
   dbCache = target;
   const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(target, null, 2), 'utf-8');
+  fs.writeFileSync(tmpFile, JSON.stringify(target), 'utf-8');
   fs.renameSync(tmpFile, DB_FILE);
 }
 
@@ -729,10 +779,12 @@ export function appendActivityLog(db: StarDatabase, entry: ActivityLog): Activit
 
 export function toPublicUser(user: SheetUser): PublicUser {
   const { Password_Hash: _removed, ...rest } = user;
-  const sameAsUsername = verifyPassword(user.Username, user.Password_Hash);
+  if (user.Must_Change_Password === undefined) {
+    user.Must_Change_Password = verifyPassword(user.Username, user.Password_Hash);
+  }
   return {
     ...rest,
-    Must_Change_Password: Boolean(user.Must_Change_Password) || sameAsUsername,
+    Must_Change_Password: Boolean(user.Must_Change_Password),
   };
 }
 
@@ -783,8 +835,14 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
       const mustChangeRaw = r.Must_Change_Password;
       const mustChange =
         mustChangeRaw === true ||
-        String(mustChangeRaw || '').trim().toUpperCase() === 'TRUE' ||
-        (mustChangeRaw === undefined && Boolean(prev?.Must_Change_Password));
+        String(mustChangeRaw || '').trim().toUpperCase() === 'TRUE'
+          ? true
+          : mustChangeRaw === false ||
+              String(mustChangeRaw || '').trim().toUpperCase() === 'FALSE'
+            ? false
+            : prev?.Must_Change_Password !== undefined
+              ? Boolean(prev.Must_Change_Password)
+              : verifyPassword(username, passwordHash);
       hydratedUsers.push({
         Username: username,
         Password_Hash: passwordHash,
@@ -1026,7 +1084,7 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
         nextSettings.Auto_Sync_Interval_Min = Number(r.Auto_Sync_Interval_Min);
       }
       if (typeof r.Logo_Sekolah_URL === 'string' && r.Logo_Sekolah_URL.trim()) {
-        nextSettings.Logo_Sekolah_URL = r.Logo_Sekolah_URL.trim();
+        nextSettings.Logo_Sekolah_URL = resolveSchoolLogoUrl(r.Logo_Sekolah_URL.trim());
       }
       if (typeof r.Banner_Sekolah_URL === 'string' && r.Banner_Sekolah_URL.trim()) {
         nextSettings.Banner_Sekolah_URL = r.Banner_Sekolah_URL.trim();
@@ -1226,9 +1284,7 @@ export function restoreDatabaseFromBackup(payload: {
 }
 
 function isoDateDaysAgo(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return d.toISOString().slice(0, 10);
+  return wibTodayISO(daysAgo);
 }
 
 export function seedSampleSchoolDataset(): {
@@ -1676,6 +1732,12 @@ export function resetSchoolDataKeepUsers(): {
   };
 }
 
+let activitySyncHook: ((entry: ActivityLog) => void) | null = null;
+
+export function setActivitySyncHook(hook: (entry: ActivityLog) => void): void {
+  activitySyncHook = hook;
+}
+
 export function recordActivity(
   db: StarDatabase,
   actor: { username: string; nama: string; role: UserRole | 'System' },
@@ -1696,6 +1758,9 @@ export function recordActivity(
   };
   appendActivityLog(db, entry);
   saveDb(db);
+  if (syncToSheets && activitySyncHook) {
+    activitySyncHook(entry);
+  }
   return entry;
 }
 

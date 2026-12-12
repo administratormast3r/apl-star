@@ -15,10 +15,12 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { withBasePath } from '../lib/base-path';
-
-const DEFAULT_LOGO = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
-const DEFAULT_BANNER = '/src/assets/images/school_banner_tarakanita_1796395716030.jpg';
+import {
+  DEFAULT_BANNER_PATH,
+  DEFAULT_LOGO_PATH,
+  resolveAssetImageUrl,
+  withBasePath,
+} from '../lib/base-path';
 
 const ROLE_CAPABILITIES = [
   {
@@ -53,8 +55,8 @@ const ROLE_CAPABILITIES = [
 
 export const AboutView: React.FC = () => {
   const { settings } = useAuth();
-  const logoSrc = withBasePath(settings?.Logo_Sekolah_URL?.trim() || DEFAULT_LOGO);
-  const bannerSrc = withBasePath(settings?.Banner_Sekolah_URL?.trim() || DEFAULT_BANNER);
+  const logoSrc = resolveAssetImageUrl(settings?.Logo_Sekolah_URL, DEFAULT_LOGO_PATH);
+  const bannerSrc = resolveAssetImageUrl(settings?.Banner_Sekolah_URL, DEFAULT_BANNER_PATH);
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -64,23 +66,31 @@ export const AboutView: React.FC = () => {
           <img
             src={bannerSrc}
             alt="Banner Sekolah Tarakanita"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = withBasePath(DEFAULT_BANNER_PATH);
+            }}
             className="absolute inset-0 h-full w-full object-cover opacity-30"
             referrerPolicy="no-referrer"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#0F234E]/95 via-[#173573]/85 to-[#1E3A8A]/75" />
 
           <div className="relative z-10 flex flex-col sm:flex-row items-center gap-6">
-            <div className="h-24 w-24 shrink-0 rounded-full bg-white p-[2px] shadow-md overflow-hidden">
+            <div className="h-24 w-24 shrink-0 rounded-full bg-white p-1.5 shadow-md overflow-hidden border border-[#D4AF37]/50">
               <img
                 src={logoSrc}
                 alt="Logo STAR - School of Tarakanita Attendance Record"
-                className="h-full w-full rounded-full object-cover"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = withBasePath(DEFAULT_LOGO_PATH);
+                }}
+                className="h-full w-full object-contain"
                 referrerPolicy="no-referrer"
               />
             </div>
             <div className="text-center sm:text-left">
               <span className="inline-block rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/50 px-3 py-1 text-xs font-bold text-[#FCD34D]">
-                Versi Aplikasi 1.2.7 - 2026
+                Versi Aplikasi 1.2.8 - 2026
               </span>
               <h2 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
                 STAR — School of Tarakanita Attendance Record
@@ -109,7 +119,7 @@ export const AboutView: React.FC = () => {
               </p>
               <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Perancang arsitektur sistem informasi presensi sekolah terpadu berbasis Progressive Web App (PWA),
-                sinkronisasi database Google Spreadsheet 13-Sheet (Code.gs v1.2.7), generate akun massal idempoten,
+                sinkronisasi database Google Spreadsheet 13-Sheet (Code.gs v1.2.8), generate akun massal idempoten,
                 audit log aktivitas &amp; WhatsApp, validasi biometrik fingerprint, geofencing peta presisi, pelaporan digital 3 TTD Barcode, akses subpath <code>/star/</code> (<code>http://tarakanita.ddns.net/star/</code>), server lokal port 7410, serta otomatisasi build APK via GitHub Actions.
               </p>
             </div>
@@ -122,7 +132,7 @@ export const AboutView: React.FC = () => {
               <dl className="mt-2.5 space-y-2 text-xs">
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Versi Aplikasi</dt>
-                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.7 - 2026</dd>
+                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.8 - 2026</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Perangkat Didukung</dt>
@@ -130,7 +140,7 @@ export const AboutView: React.FC = () => {
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Mesin Database</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet (v1.2.7) + Excel (.xlsx/.json)</dd>
+                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet (v1.2.8) + Excel (.xlsx/.json)</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">URL &amp; Port Server</dt>
@@ -164,8 +174,8 @@ export const AboutView: React.FC = () => {
                 },
                 {
                   icon: Database,
-                  title: 'Database & Auto-Sync Terpadu (v1.2.7)',
-                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet (termasuk Users_Ortu, Fingerprint_ID, Log_WA, Log_Aktivitas, Role_Permissions, Auto_WA_Presensi_Ortu & Alasan_Terlambat) dengan Code.gs v1.2.7 dan preservasi angka 0 di depan NISN.',
+                  title: 'Database & Auto-Sync Terpadu (v1.2.8)',
+                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet (termasuk Users_Ortu, Fingerprint_ID, Log_WA, Log_Aktivitas, Role_Permissions, Auto_WA_Presensi_Ortu & Alasan_Terlambat) dengan Code.gs v1.2.8 dan preservasi angka 0 di depan NISN.',
                 },
                 {
                   icon: FolderArchive,
@@ -254,7 +264,7 @@ export const AboutView: React.FC = () => {
               Dibuat &amp; dikembangkan oleh <strong>Antonius Seno Pratomo</strong>
             </span>
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-              STAR Versi 1.2.7 - 2026
+              STAR Versi 1.2.8 - 2026
             </span>
           </div>
         </div>

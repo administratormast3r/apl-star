@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { calculateHaversineDistance, detectMockLocation } from '../../lib/haversine';
+import { wibNowHHMM } from '../../lib/wib-date';
 import type { SheetPresensi, SheetSettingSekolah, SheetSiswa } from '../../types/star';
 
 interface ThreeStepAttendanceFlowProps {
@@ -162,10 +163,10 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
 
   // Generate QR code: embeds student NISN + live GPS coordinates (when available) + dynamic timestamp
   useEffect(() => {
-    const baseCode = siswa.QR_Code_Data || `STAR:${siswa.NISN}`;
+    const cleanBase = (siswa.QR_Code_Data || '').split('|')[0].trim() || `STAR:${siswa.NISN}`;
     const qrPayload = studentCoords
-      ? `${baseCode}|${studentCoords.lat.toFixed(6)},${studentCoords.lng.toFixed(6)}|${qrTimestamp}`
-      : `${baseCode}||${qrTimestamp}`;
+      ? `${cleanBase}|${studentCoords.lat.toFixed(6)},${studentCoords.lng.toFixed(6)}|${qrTimestamp}`
+      : `${cleanBase}||${qrTimestamp}`;
     void QRCode.toDataURL(qrPayload, {
       width: 320,
       margin: 2,
@@ -173,10 +174,13 @@ export const ThreeStepAttendanceFlow: React.FC<ThreeStepAttendanceFlowProps> = (
     }).then(setStudentQrDataUrl);
   }, [siswa.NISN, siswa.QR_Code_Data, studentCoords, qrTimestamp]);
 
-  const nowHHMM = () => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  };
+  useEffect(() => {
+    if (!lateReasonNotice) return;
+    const timer = window.setTimeout(() => setLateReasonNotice(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [lateReasonNotice]);
+
+  const nowHHMM = () => wibNowHHMM();
 
   const canCheckOut = nowHHMM() >= settings.Jam_Pulang_Min && Boolean(todayRecord);
 

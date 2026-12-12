@@ -25,6 +25,7 @@ import {
 } from '../../lib/fingerprint-biometric';
 import { calculateHaversineDistance, detectMockLocation } from '../../lib/haversine';
 import { enqueueOfflineAttendance } from '../../lib/offline-queue';
+import { wibNowHHMM, wibTodayISO } from '../../lib/wib-date';
 import type { SheetPresensi, SheetSettingSekolah, SheetSiswa } from '../../types/star';
 
 interface FingerprintAttendanceProps {
@@ -166,13 +167,16 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
   }, [settings.Latitude_Sekolah, settings.Longitude_Sekolah]);
 
   useEffect(() => {
+    if (!reasonNotice) return;
+    const timer = window.setTimeout(() => setReasonNotice(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [reasonNotice]);
+
+  useEffect(() => {
     void acquireGps();
   }, [acquireGps]);
 
-  const nowHHMM = () => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  };
+  const nowHHMM = () => wibNowHHMM();
 
   const canCheckOut = nowHHMM() >= settings.Jam_Pulang_Min && Boolean(todayRecord);
 
@@ -333,7 +337,7 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
         localId: `FP-OFF-${Date.now()}`,
         createdAt: new Date().toISOString(),
         type: mode,
-        Tanggal: new Date().toISOString().slice(0, 10),
+        Tanggal: wibTodayISO(),
         Jam: jamNow,
         NISN: siswa.NISN,
         Latitude: gpsResult.lat,

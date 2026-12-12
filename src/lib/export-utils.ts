@@ -2,7 +2,8 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import * as XLSX from 'xlsx';
-import { withBasePath } from './base-path';
+import { DEFAULT_LOGO_PATH, withBasePath } from './base-path';
+import { wibTodayISO } from './wib-date';
 import type {
   ActivityLog,
   PublicUser,
@@ -84,10 +85,20 @@ export function exportRekapExcel(params: {
       `${r.persentase}%`,
     ]),
     [],
-    ['', '', '', '', '', '', 'Wali Kelas,', '', ''],
+    ['Kepala Sekolah,', '', '', 'Wakil Kepala Sekolah,', '', '', 'Wali Kelas,', '', ''],
     [],
     [],
-    ['', '', '', '', '', '', params.waliKelasNama, '', ''],
+    [
+      params.setting.Nama_Kepsek || 'Kepala Sekolah',
+      '',
+      '',
+      params.setting.Nama_WKS || 'Wakil Kepala Sekolah',
+      '',
+      '',
+      params.waliKelasNama || 'Wali Kelas',
+      '',
+      '',
+    ],
   ];
 
   const wb = XLSX.utils.book_new();
@@ -108,10 +119,12 @@ export function exportRekapExcel(params: {
   return fileName;
 }
 
-const DEFAULT_LOGO_PATH = '/assets/aistudio/Gemini_Generated_Image_grui3grui3grui3g_b56b68ad.jpg';
-
 async function loadLogoBase64(customUrl?: string): Promise<{ dataUrl: string; format: 'PNG' | 'JPEG' } | null> {
-  const candidates = [customUrl?.trim(), DEFAULT_LOGO_PATH].filter(Boolean) as string[];
+  const cleanedCustom =
+    customUrl?.trim() && !customUrl.includes('Gemini_Generated_Image_grui3grui3grui3g')
+      ? customUrl.trim()
+      : '';
+  const candidates = [cleanedCustom, DEFAULT_LOGO_PATH].filter(Boolean) as string[];
   for (const src of candidates) {
     if (src.startsWith('data:image/')) {
       const format = src.startsWith('data:image/png') ? 'PNG' : 'JPEG';
@@ -153,7 +166,7 @@ export async function exportRekapPDF(params: {
   const wksNip = params.setting.NIP_WKS || '';
   const kepsekName = params.setting.Nama_Kepsek || 'Kepala Sekolah';
   const kepsekNip = params.setting.NIP_Kepsek || '';
-  const stamp = new Date().toISOString().slice(0, 10);
+  const stamp = wibTodayISO();
   const useBarcode = params.setting.TTD_Barcode_Aktif !== false;
 
   const [qrKepsek, qrWks, qrWalas] = useBarcode
@@ -225,16 +238,12 @@ export async function exportRekapPDF(params: {
   doc.text('Pengesahan Dokumen Resmi Digital (TTD Barcode Verifiable):', 14, sigY);
 
   const isAll = !params.kelas || params.kelas === 'Semua Kelas' || params.kelas === 'ALL';
-  const cols = isAll
-    ? [
-        { x: 34, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
-        { x: 118, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
-      ]
-    : [
-        { x: 14, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
-        { x: 76, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
-        { x: 138, roleTitle: `Wali Kelas (${params.kelas})`, nama: walasName, nip: walasNip, qr: qrWalas },
-      ];
+  const walasTitle = isAll ? 'Wali Kelas (Semua Kelas)' : `Wali Kelas (${params.kelas})`;
+  const cols = [
+    { x: 14, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
+    { x: 76, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
+    { x: 138, roleTitle: walasTitle, nama: walasName, nip: walasNip, qr: qrWalas },
+  ];
 
   cols.forEach((col) => {
     doc.setDrawColor(226, 232, 240);
@@ -278,7 +287,7 @@ export async function exportSuratPanggilanPDF(params: {
   const wksName = params.setting.Nama_WKS || 'Wakil Kepala Sekolah';
   const wksNip = params.setting.NIP_WKS || '';
   const qrDataUrl = await QRCode.toDataURL(
-    `SURAT-PANGGILAN|${params.siswa.NISN}|WKS:${wksName}|${new Date().toISOString().slice(0, 10)}`,
+    `SURAT-PANGGILAN|${params.siswa.NISN}|WKS:${wksName}|${wibTodayISO()}`,
     { width: 120, margin: 1 }
   );
 
@@ -766,7 +775,7 @@ export function exportDatabaseExcelWorkbook(data: {
   ];
   XLSX.utils.book_append_sheet(wb, wsAct, 'Log_Aktivitas');
 
-  const fileName = `STAR_Database_Spreadsheet_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const fileName = `STAR_Database_Spreadsheet_${wibTodayISO()}.xlsx`;
   XLSX.writeFile(wb, fileName);
   return fileName;
 }
@@ -847,7 +856,7 @@ export async function exportBukuPanduanPDF(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.2.3 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
+  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.2.8 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
   doc.setDrawColor(212, 175, 55);
   doc.setLineWidth(0.8);
   doc.line(14, 33, 196, 33);
@@ -902,7 +911,7 @@ export async function exportBukuPanduanPDF(params: {
   const safeRole = params.roleLabel
     ? `_${params.roleLabel.replace(/[^a-zA-Z0-9]+/g, '_')}`
     : '';
-  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.7_${new Date().toISOString().slice(0, 10)}.pdf`;
+  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.8_${wibTodayISO()}.pdf`;
   doc.save(fileName);
   return fileName;
 }

@@ -18,6 +18,7 @@ import {
   exportSuratPanggilanPDF,
 } from '../../lib/export-utils';
 import { sendWhatsAppViaServer } from '../../lib/fonnte';
+import { wibMonthISO, wibTodayISO } from '../../lib/wib-date';
 import type {
   AttendanceStatus,
   SheetIzin,
@@ -74,7 +75,7 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
     } catch {
       // ignore
     }
-    return new Date().toISOString().slice(0, 7);
+    return wibMonthISO();
   });
 
   useEffect(() => {
@@ -86,7 +87,13 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   }, [monthKey, selectedMonth]);
 
   const [notice, setNotice] = useState('');
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const todayISO = wibTodayISO();
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   // Filters: Siswa Bermasalah & Terlambat
   const [problemQuery, setProblemQuery] = useState('');

@@ -27,7 +27,8 @@ import {
   parseFingerprintTemplate,
   verifyStudentFingerprintWebAuthn,
 } from '../../lib/fingerprint-biometric';
-import type { AttendanceStatus, SheetPresensi, SheetSiswa } from '../../types/star';
+import { wibTodayISO } from '../../lib/wib-date';
+import { formatNisn, type AttendanceStatus, type SheetPresensi, type SheetSiswa } from '../../types/star';
 import { TablePagination } from '../ui/TablePagination';
 
 interface GateOfficerScannerProps {
@@ -100,11 +101,30 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
   const [fpStatusInfo, setFpStatusInfo] = useState('');
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const cameraBusyRef = useRef(false);
   const lastScannedCodeRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
   const processingRef = useRef(false);
   const scanModeRef = useRef<'masuk' | 'pulang'>(scanMode);
   const officerCoordsRef = useRef<{ lat: number; lng: number } | null>(officerCoords);
   const preFillAlasanRef = useRef('');
+
+  useEffect(() => {
+    if (!errorMessage) return;
+    const timer = window.setTimeout(() => setErrorMessage(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [errorMessage]);
+
+  useEffect(() => {
+    if (!reasonFeedback) return;
+    const timer = window.setTimeout(() => setReasonFeedback(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [reasonFeedback]);
+
+  useEffect(() => {
+    if (!fpStatusInfo) return;
+    const timer = window.setTimeout(() => setFpStatusInfo(''), 5000);
+    return () => window.clearTimeout(timer);
+  }, [fpStatusInfo]);
 
   useEffect(() => {
     scanModeRef.current = scanMode;
@@ -181,7 +201,7 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
 
   // Load today's scanned school-area records & enrolled student fingerprints
   const loadDirectoryAndTodayLogs = useCallback(async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = wibTodayISO();
     try {
       const [rows, enrolledList] = await Promise.all([
         apiFetch<SheetPresensi[]>(`/api/presensi?tanggal=${today}`),
@@ -382,8 +402,12 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
   // Barcode camera lifecycle
   const stopBarcodeCamera = useCallback(async () => {
     try {
-      if (scannerRef.current && scannerRef.current.isScanning) {
-        await scannerRef.current.stop();
+      if (scannerRef.current) {
+        if (scannerRef.current.isScanning) {
+          await scannerRef.current.stop();
+        }
+        scannerRef.current.clear();
+        scannerRef.current = null;
       }
     } catch {
       // ignore
@@ -393,59 +417,62 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
   }, []);
 
   const startBarcodeCamera = useCallback(async () => {
+    if (cameraBusyRef.current) return;
+    cameraBusyRef.current = true;
     try {
       setErrorMessage('');
       const scannerId = 'gate-officer-qr-reader';
       const el = document.getElementById(scannerId);
       if (!el) return;
 
-      if (!scannerRef.current) {
-        scannerRef.current = new Html5Qrcode(scannerId);
-      }
+      await stopBarcodeCamera();
+      const html5Qr = new Html5Qrcode(scannerId);
+      scannerRef.current = html5Qr;
 
-      if (scannerRef.current.isScanning) {
-        setCameraActive(true);
-        return;
-      }
-
-      const cameras = await Html5Qrcode.getCameras();
-      if (!cameras || cameras.length === 0) {
-        setErrorMessage('Tidak ada kamera yang terdeteksi pada perangkat.');
-        return;
-      }
-
-      const backCam = cameras.find(
-        (c) =>
-          c.label.toLowerCase().includes('back') ||
-          c.label.toLowerCase().includes('rear') ||
-          c.label.toLowerCase().includes('belakang')
-      );
-      const cameraId = backCam ? backCam.id : cameras[0].id;
-
-      await scannerRef.current.start(
-        cameraId,
-        {
-          fps: 15,
-          qrbox: { width: 260, height: 260 },
-          aspectRatio: 1.0,
+      const scanConfig = {
+        fps: 15,
+        qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+          const edge = Math.max(160, Math.min(260, Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72)));
+          return { width: edge, height: edge };
         },
-        (decodedText) => {
-          void submitScanRef.current({ code: decodedText, scanMethod: 'barcode' });
-        },
-        () => {
-          // Frame scan error (normal during camera stream)
+      };
+      const onSuccess = (decodedText: string) => {
+        void submitScanRef.current({ code: decodedText, scanMethod: 'barcode' });
+      };
+      const onMiss = () => {};
+
+      let started = false;
+      try {
+        const cameras = await Html5Qrcode.getCameras();
+        if (cameras && cameras.length > 0) {
+          const backCam = cameras.find((c) => /back|rear|belakang|environment/i.test(c.label));
+          const cameraId = (backCam || cameras[0]).id;
+          await html5Qr.start(cameraId, scanConfig, onSuccess, onMiss);
+          started = true;
         }
-      );
+      } catch {
+        // Fallback to constraint-based camera selection below
+      }
+
+      if (!started) {
+        try {
+          await html5Qr.start({ facingMode: 'environment' }, scanConfig, onSuccess, onMiss);
+        } catch {
+          await html5Qr.start({ facingMode: 'user' }, scanConfig, onSuccess, onMiss);
+        }
+      }
       setCameraActive(true);
     } catch (err) {
-      setCameraActive(false);
+      await stopBarcodeCamera();
       setErrorMessage(
         err instanceof Error
           ? `Gagal mengakses kamera: ${err.message}`
           : 'Gagal membuka kamera perangkat.'
       );
+    } finally {
+      cameraBusyRef.current = false;
     }
-  }, []);
+  }, [stopBarcodeCamera]);
 
   // Switch between Barcode camera and Fingerprint panel
   useEffect(() => {
@@ -563,11 +590,15 @@ export const GateOfficerScanner: React.FC<GateOfficerScannerProps> = () => {
     const raw = usbReaderInput.trim();
     if (!raw || processingRef.current) return;
 
+    const cleanNisnToken = raw.split('|')[0].replace(/^STAR:/i, '').trim();
+    const normNisnToken = formatNisn(cleanNisnToken);
+
     // 1. Direct Fingerprint_ID or NISN match
     const directMatch = parsedFingerprintDirectory.find(
       (s) =>
-        s.Fingerprint_ID.toLowerCase() === raw.toLowerCase() ||
-        s.NISN === raw
+        s.Fingerprint_ID.trim().toLowerCase() === raw.toLowerCase() ||
+        s.NISN === cleanNisnToken ||
+        (normNisnToken && s.NISN === normNisnToken)
     );
     if (directMatch) {
       await submitScanToServer({

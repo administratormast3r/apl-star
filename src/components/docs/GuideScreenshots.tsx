@@ -107,7 +107,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
                 <span className="inline-flex items-center gap-1">
                   <Cloud className="h-3 w-3" />
-                  Database Google Sheets Terhubung (v1.2.7)
+                  Database Terpusat &amp; Sheets (v1.2.8)
                 </span>
                 <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[8px] text-white">Online</span>
               </div>
@@ -167,9 +167,9 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
                       <Cloud className="h-2.5 w-2.5" />
                       Online
                     </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[8px] font-bold text-amber-700">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[8px] font-bold text-rose-700">
                       <CloudOff className="h-2.5 w-2.5" />
-                      Pending Sync
+                      Offline
                     </span>
                     <span className="flex h-5 w-5 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-500">
                       <Moon className="h-2.5 w-2.5" />
@@ -511,18 +511,19 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'database_sync' && (
-          <WindowFrame url="tarakanita.ddns.net/star/database-fonnte" badge="Code.gs v1.2.7">
+          <WindowFrame url="tarakanita.ddns.net/star/database-fonnte" badge="Code.gs v1.2.8 · Ping 1m">
             <div className="space-y-2 text-[9px]">
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
                   <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <span>Google Spreadsheet Terhubung (13 Sheet)</span>
+                  <span>Online (Cek 1m) · 13 Sheet</span>
                 </div>
                 <div className="flex gap-1 text-[8px]">
                   <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 font-bold text-white">
                     <RefreshCw className="h-2.5 w-2.5" /> Kirim
                   </span>
                   <span className="rounded bg-[#1E3A8A] px-1.5 py-0.5 font-bold text-white">Tarik</span>
+                  <span className="rounded bg-rose-600 px-1.5 py-0.5 font-bold text-white">Bersihkan Log</span>
                 </div>
               </div>
 
@@ -552,7 +553,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
               </div>
 
               <div className="flex items-center justify-between rounded-lg bg-slate-900 px-2.5 py-1.5 font-mono text-[8px] text-emerald-300">
-                <span>Code.gs v1.2.7 · Format @ + Users_Ortu + FP</span>
+                <span>Code.gs v1.2.8 · Fast Ping + Shared DB</span>
                 <span className="rounded bg-[#D4AF37] px-1.5 py-0.5 font-sans font-bold text-[#11295B]">
                   Salin Script
                 </span>

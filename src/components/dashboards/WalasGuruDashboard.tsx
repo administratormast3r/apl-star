@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { buildRekapRows, exportRekapExcel, exportRekapPDF } from '../../lib/export-utils';
 import { sendWhatsAppViaServer } from '../../lib/fonnte';
+import { wibMonthISO, wibTodayISO } from '../../lib/wib-date';
 import type {
   AttendanceStatus,
   SheetGuru,
@@ -73,8 +74,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   };
   const saved = loadSavedFilter();
 
-  const todayISO = new Date().toISOString().slice(0, 10);
-  const [selectedMonth, setSelectedMonth] = useState(saved.month || new Date().toISOString().slice(0, 7));
+  const todayISO = wibTodayISO();
+  const [selectedMonth, setSelectedMonth] = useState(saved.month || wibMonthISO());
   const [selectedKelas, setSelectedKelas] = useState(saved.kelas || '');
   const [selectedMapel, setSelectedMapel] = useState(saved.mapel || guru?.Mata_Pelajaran || 'Informatika');
   const [manualNisn, setManualNisn] = useState('');
@@ -184,6 +185,12 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const classOptions = Array.from(new Set(siswaList.map((s) => s.Kelas))).sort();
   const activeKelas = selectedKelas || guru?.Kelas_Wali || classOptions[0] || '';
@@ -485,7 +492,12 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   };
 
   const handleFastQrScan = async (rawText: string, statusOverride: AttendanceStatus = 'Hadir') => {
-    const nisn = rawText.replace(/^STAR:/i, '').trim();
+    const cleanHead = String(rawText || '').trim().split('|')[0] || '';
+    const nisn = cleanHead.replace(/^STAR:/i, '').trim();
+    if (!nisn) {
+      setNotice('Format barcode/QR siswa tidak valid.');
+      return;
+    }
     try {
       const res = await apiFetch<{ message: string }>('/api/presensi', {
         method: 'POST',
