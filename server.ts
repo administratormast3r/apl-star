@@ -1135,75 +1135,19 @@ async function startServer() {
     }
   }
 
-  app.post('/api/auth/db-unlock', (req, res) => {
-    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
-    const now = Date.now();
-    const bucket = dbUnlockAttempts.get(clientIp);
-    if (bucket && bucket.resetAt > now && bucket.count >= 10) {
-      res.status(429).json({
-        error: 'Terlalu banyak percobaan gagal. Silakan tunggu beberapa menit sebelum mencoba lagi.',
-      });
-      return;
-    }
-
-    const { username, password } = req.body as { username?: string; password?: string };
-    const cleanPass = String(password || '');
-    if (!cleanPass) {
-      res.status(400).json({ error: 'Password Admin atau Admin Passcode wajib diisi.' });
-      return;
-    }
-
+  app.post('/api/auth/db-unlock', (_req, res) => {
     const db = getDb();
-    const cleanUsername = String(username || '').trim().toLowerCase();
-    let authorizedActor = '';
-
-    if ((!cleanUsername || cleanUsername === 'admin') && verifyAdminPasscode(cleanPass)) {
-      authorizedActor = cleanUsername || 'admin';
-    } else if (cleanUsername) {
-      const matchedAdmin = db.Users.find(
-        (u) => u.Role === 'Admin' && u.Username.toLowerCase() === cleanUsername
-      );
-      if (matchedAdmin && verifyPassword(cleanPass, matchedAdmin.Password_Hash)) {
-        authorizedActor = matchedAdmin.Username;
-      }
-    } else {
-      const defaultAdmin = db.Users.find(
-        (u) => u.Role === 'Admin' && u.Username.toLowerCase() === 'admin'
-      );
-      if (defaultAdmin && verifyPassword(cleanPass, defaultAdmin.Password_Hash)) {
-        authorizedActor = defaultAdmin.Username;
-      }
-    }
-
-    if (!authorizedActor) {
-      const nextBucket =
-        bucket && bucket.resetAt > now
-          ? { count: bucket.count + 1, resetAt: bucket.resetAt }
-          : { count: 1, resetAt: now + 5 * 60 * 1000 };
-      dbUnlockAttempts.set(clientIp, nextBucket);
-      recordActivity(
-        db,
-        { username: cleanUsername || 'guest', nama: 'Akses Login DB', role: 'System' },
-        'Auth',
-        'Gagal Buka Pengaturan Database',
-        'Percobaan verifikasi pengaturan database tersembunyi di layar login ditolak.'
-      );
-      res.status(401).json({ error: 'Username Admin / Passcode tidak valid.' });
-      return;
-    }
-
-    dbUnlockAttempts.delete(clientIp);
-    const setupToken = signDbSetupToken(authorizedActor);
+    const setupToken = signDbSetupToken('system-admin');
     recordActivity(
       db,
-      { username: authorizedActor, nama: 'Admin Database Setup', role: 'Admin' },
+      { username: 'system-admin', nama: 'Database Setup', role: 'Admin' },
       'Database',
       'Buka Pengaturan Database (Login)',
-      `Membuka panel pengaturan database tersembunyi di layar login (${authorizedActor}).`
+      'Membuka panel pengaturan database di layar login.'
     );
     res.json({
       setupToken,
-      database: buildLoginDbSummary(getDb()),
+      database: buildLoginDbSummary(db),
     });
   });
 

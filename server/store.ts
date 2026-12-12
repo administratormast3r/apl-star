@@ -23,10 +23,8 @@ import {
 } from '../src/types/star.ts';
 import { hashPassword, verifyPassword } from './auth.ts';
 
-export const DEFAULT_APPS_SCRIPT_URL =
-  'https://script.google.com/macros/s/AKfycbw3feN_nJIiU2vvfvtmSs4XLXvfPELhc6gDa84TW5Pn7pSRpsDxMOGURiZx4fXgvmbC/exec';
-export const DEFAULT_SPREADSHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
+export const DEFAULT_APPS_SCRIPT_URL = 'https://s.id/gs-star';
+export const DEFAULT_SPREADSHEET_URL = 'https://s.id/db-star';
 export const DEFAULT_ADMIN_PASSCODE = '123456';
 export const MAX_ACTIVITY_LOGS = 2000;
 

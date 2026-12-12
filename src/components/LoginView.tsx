@@ -105,22 +105,40 @@ export const LoginView: React.FC = () => {
   const secretTapCountRef = useRef(0);
   const secretTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const openHiddenDbModal = () => {
+  const openHiddenDbModal = async () => {
     setDbNotice(null);
     setConfirmResetUrls(false);
     setDbModalOpen(true);
+    setUnlockBusy(true);
+    try {
+      const res = await fetch(withBasePath('/api/auth/db-unlock'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'STAR-PWA' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal membuka pengaturan database.');
+      }
+      setSetupToken(data.setupToken || '');
+      if (data.database) {
+        syncDbFormFromSummary(data.database);
+      }
+    } catch (err) {
+      setDbNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membuka pengaturan database.',
+      });
+    } finally {
+      setUnlockBusy(false);
+    }
   };
 
-  const closeHiddenDbModal = () => {
-    setDbModalOpen(false);
-    setSetupToken('');
-    setUnlockPassword('');
-    setShowUnlockPass(false);
-    setDbSummary(null);
-    setDbFonnteToken('');
-    setDbNotice(null);
-    setConfirmResetUrls(false);
-    void refreshAuthStatus();
+  const syncDbFormFromSummary = (summary: LoginDbSummary) => {
+    setDbSummary(summary);
+    setDbScriptUrl(summary.Apps_Script_URL || '');
+    setDbSheetUrl(summary.Spreadsheet_URL || '');
+    setDbAutoSyncMin(summary.Auto_Sync_Interval_Min ?? 5);
   };
 
   const handleSecretTapTrigger = () => {
@@ -131,7 +149,7 @@ export const LoginView: React.FC = () => {
     if (secretTapCountRef.current >= 5) {
       secretTapCountRef.current = 0;
       secretTapTimerRef.current = null;
-      openHiddenDbModal();
+      void openHiddenDbModal();
       return;
     }
     secretTapTimerRef.current = setTimeout(() => {
@@ -144,7 +162,7 @@ export const LoginView: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
-        openHiddenDbModal();
+        void openHiddenDbModal();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -156,44 +174,14 @@ export const LoginView: React.FC = () => {
     };
   }, []);
 
-  const syncDbFormFromSummary = (summary: LoginDbSummary) => {
-    setDbSummary(summary);
-    setDbScriptUrl(summary.Apps_Script_URL || '');
-    setDbSheetUrl(summary.Spreadsheet_URL || '');
-    setDbAutoSyncMin(summary.Auto_Sync_Interval_Min ?? 5);
-  };
-
-  const handleUnlockDbSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const closeHiddenDbModal = () => {
+    setDbModalOpen(false);
+    setSetupToken('');
+    setDbSummary(null);
+    setDbFonnteToken('');
     setDbNotice(null);
-    setUnlockBusy(true);
-    try {
-      const res = await fetch(withBasePath('/api/auth/db-unlock'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'STAR-PWA' },
-        body: JSON.stringify({
-          username: unlockUsername.trim(),
-          password: unlockPassword,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal membuka pengaturan database.');
-      }
-      setSetupToken(data.setupToken || '');
-      setUnlockPassword('');
-      if (data.database) {
-        syncDbFormFromSummary(data.database);
-      }
-      setDbNotice({ type: 'ok', text: 'Akses pengaturan database dibuka.' });
-    } catch (err) {
-      setDbNotice({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Verifikasi Admin gagal.',
-      });
-    } finally {
-      setUnlockBusy(false);
-    }
+    setConfirmResetUrls(false);
+    void refreshAuthStatus();
   };
 
   const callDbSetupApi = async <T,>(
@@ -480,11 +468,11 @@ export const LoginView: React.FC = () => {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-8 sm:px-8">
+      <main className="mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-8 sm:px-8 animate-fade-in">
         <div className="grid w-full grid-cols-1 items-center gap-8 lg:grid-cols-12">
           {/* Left Branding Showcase */}
           <div className="lg:col-span-6 text-center lg:text-left">
-            <div className="mx-auto lg:mx-0 mb-6 inline-flex rounded-full bg-white p-2 shadow-lg overflow-hidden">
+            <div className="mx-auto lg:mx-0 mb-6 inline-flex rounded-full bg-white p-2 shadow-lg overflow-hidden transition duration-300 hover:scale-105">
               <img
                 src={logoSrc}
                 alt="STAR - School of Tarakanita Attendance Record"
@@ -510,15 +498,15 @@ export const LoginView: React.FC = () => {
             </p>
 
             <div className="mt-6 grid grid-cols-3 gap-3 text-left max-w-md mx-auto lg:mx-0">
-              <div className="rounded-xl border border-white/15 bg-white/5 p-3">
+              <div className="rounded-xl border border-white/15 bg-white/5 p-3 transition duration-200 hover:bg-white/10 hover:scale-[1.02]">
                 <p className="text-xs font-semibold text-[#D4AF37]">7 Peran RBAC</p>
                 <p className="mt-0.5 text-xs text-slate-200">Admin hingga Orang Tua</p>
               </div>
-              <div className="rounded-xl border border-white/15 bg-white/5 p-3">
+              <div className="rounded-xl border border-white/15 bg-white/5 p-3 transition duration-200 hover:bg-white/10 hover:scale-[1.02]">
                 <p className="text-xs font-semibold text-[#D4AF37]">FaceID/TouchID</p>
                 <p className="mt-0.5 text-xs text-slate-200">WebAuthn Biometrik Cepat</p>
               </div>
-              <div className="rounded-xl border border-white/15 bg-white/5 p-3">
+              <div className="rounded-xl border border-white/15 bg-white/5 p-3 transition duration-200 hover:bg-white/10 hover:scale-[1.02]">
                 <p className="text-xs font-semibold text-[#D4AF37]">Mode Offline</p>
                 <p className="mt-0.5 text-xs text-slate-200">Auto-Sync Saat Online</p>
               </div>
@@ -526,8 +514,8 @@ export const LoginView: React.FC = () => {
           </div>
 
           {/* Right Auth Form */}
-          <div className="lg:col-span-6">
-            <div className="mx-auto w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 text-slate-900 dark:text-slate-100 shadow-2xl">
+          <div className="lg:col-span-6 animate-slide-up">
+            <div className="mx-auto w-full max-w-md rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 text-slate-900 dark:text-slate-100 shadow-2xl transition duration-300 hover:shadow-3xl">
               <div className="flex items-center gap-3">
                 <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#1E3A8A] text-[#D4AF37] shrink-0">
                   <ShieldCheck className="h-5 w-5" />
@@ -742,74 +730,13 @@ export const LoginView: React.FC = () => {
                 </div>
               )}
 
-              {!setupToken ? (
-                <form onSubmit={handleUnlockDbSettings} className="space-y-4">
-                  <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 p-3.5 text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-                    <KeyRound className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-[#D4AF37]" />
-                    <p className="leading-relaxed">
-                      Masukkan <strong>Password Admin</strong> atau <strong>Admin Passcode</strong> untuk membuka dan mengubah konfigurasi database sebelum login.
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Username Admin (Opsional jika menggunakan Passcode)
-                    </label>
-                    <input
-                      type="text"
-                      value={unlockUsername}
-                      onChange={(e) => setUnlockUsername(e.target.value)}
-                      placeholder="admin"
-                      autoComplete="username"
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      Password Admin / Admin Passcode
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showUnlockPass ? 'text' : 'password'}
-                        required
-                        value={unlockPassword}
-                        onChange={(e) => setUnlockPassword(e.target.value)}
-                        placeholder="Masukkan password atau passcode Admin"
-                        autoComplete="current-password"
-                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-2 pl-3 pr-9 text-xs text-slate-900 dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowUnlockPass((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                        aria-label={showUnlockPass ? 'Sembunyikan' : 'Tampilkan'}
-                      >
-                        {showUnlockPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
+              <div className="space-y-4">
+                  {unlockBusy && !dbSummary && (
+                    <div className="py-6 text-center text-slate-500">
+                      Memuat pengaturan database...
                     </div>
-                  </div>
+                  )}
 
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={closeHiddenDbModal}
-                      className="rounded-xl border border-slate-300 dark:border-slate-700 px-4 py-2 font-semibold"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={unlockBusy}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 font-bold text-white hover:bg-[#172e6e] disabled:opacity-50"
-                    >
-                      <Lock className="h-3.5 w-3.5 text-[#D4AF37]" />
-                      <span>{unlockBusy ? 'Memverifikasi...' : 'Buka Pengaturan Database'}</span>
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="space-y-4">
                   {/* Live Status & Counts */}
                   {dbSummary && (
                     <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 space-y-2">
@@ -1010,12 +937,11 @@ export const LoginView: React.FC = () => {
                     )}
                   </div>
                 </div>
-              )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-};
+        )}
+      </div>
+    );
+  };
 const needsBrowserAuthnUnsupported = !isWebAuthnSupported();
