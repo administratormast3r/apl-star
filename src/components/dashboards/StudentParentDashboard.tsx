@@ -7,6 +7,8 @@ import {
   Clock,
   FileDown,
   FileText,
+  Fingerprint,
+  MessageSquare,
   Search,
   ShieldAlert,
   Smartphone,
@@ -23,7 +25,7 @@ import {
   unsubscribeParentPushNotifications,
 } from '../../lib/parent-push';
 import { wibMonthISO, wibTodayISO } from '../../lib/wib-date';
-import type { ParentNotification, SheetIzin, SheetPresensi, WhatsAppLog } from '../../types/star';
+import type { ParentNotification, SheetIzin, SheetPresensi, SignatureMode, WhatsAppLog } from '../../types/star';
 import { FingerprintAttendance } from '../attendance/FingerprintAttendance';
 import { ThreeStepAttendanceFlow } from '../attendance/ThreeStepAttendanceFlow';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
@@ -42,10 +44,20 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   roleMode,
   onNavigate,
 }) => {
-  const { apiFetch, siswa, user, settings, hasPermission, runBlockingTask } = useAuth();
+  const { apiFetch, siswa, user, settings, hasPermission, runBlockingTask, refreshMe } = useAuth();
   const [presensiList, setPresensiList] = useState<SheetPresensi[]>([]);
   const [izinList, setIzinList] = useState<SheetIzin[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppLog[]>([]);
+  const [guruSignatures, setGuruSignatures] = useState<
+    Array<{
+      NIP: string;
+      Nama_Guru: string;
+      Role_Guru: string;
+      Kelas_Wali: string;
+      TTD_Mode?: SignatureMode;
+      TTD_Image_URL?: string;
+    }>
+  >([]);
   const [parentNotifs, setParentNotifs] = useState<ParentNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -116,6 +128,9 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [submittingIzin, setSubmittingIzin] = useState(false);
   const [notice, setNotice] = useState('');
+  const [waPhoneInput, setWaPhoneInput] = useState(siswa?.No_HP_Ortu || '');
+  const [waBusy, setWaBusy] = useState(false);
+  const [waNotice, setWaNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Filters for Riwayat Kehadiran
   const [riwayatQuery, setRiwayatQuery] = useState('');
@@ -137,7 +152,7 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
   }, [siswa, izinDraftKey, jenisIzin, kategoriAlasan, alasan, durasi]);
 
   const loadData = useCallback(async () => {
-    const [pres, izn, logs, pNotifs] = await Promise.all([
+    const [pres, izn, logs, pNotifs, sigs] = await Promise.all([
       apiFetch<SheetPresensi[]>('/api/presensi'),
       apiFetch<SheetIzin[]>('/api/izin'),
       apiFetch<WhatsAppLog[]>('/api/notifications/logs'),
@@ -145,10 +160,12 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
         items: [] as ParentNotification[],
         unreadCount: 0,
       })),
+      apiFetch<typeof guruSignatures>('/api/guru/signatures').catch(() => []),
     ]);
     setPresensiList(pres);
     setIzinList(izn);
     setWaLogs(logs);
+    setGuruSignatures(sigs);
     setParentNotifs(pNotifs.items || []);
     setUnreadCount(pNotifs.unreadCount || 0);
     window.dispatchEvent(new CustomEvent('star-parent-notif-unread', { detail: pNotifs.unreadCount || 0 }));
@@ -180,6 +197,16 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
     const t = setTimeout(() => setNotice(''), 5000);
     return () => clearTimeout(t);
   }, [notice]);
+
+  useEffect(() => {
+    setWaPhoneInput(siswa?.No_HP_Ortu || '');
+  }, [siswa?.No_HP_Ortu]);
+
+  useEffect(() => {
+    if (!waNotice) return;
+    const t = setTimeout(() => setWaNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [waNotice]);
 
   useEffect(() => {
     if (!pushFeedback) return;
@@ -344,11 +371,18 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
       async () => {
         const month = wibMonthISO();
         const rows = buildRekapRows([siswa], presensiList.filter((p) => p.Tanggal.startsWith(month)));
+        const cleanKelas = (siswa.Kelas || '').trim().toLowerCase();
+        const walas =
+          guruSignatures.find((g) => g.Role_Guru === 'Walas' && g.Kelas_Wali.trim().toLowerCase() === cleanKelas) ||
+          guruSignatures.find((g) => g.Kelas_Wali.trim().toLowerCase() === cleanKelas);
         await exportRekapPDF({
           setting: settings,
           kelas: siswa.Kelas,
           bulanLabel: month,
-          waliKelasNama: 'Wali Kelas',
+          waliKelasNama: walas?.Nama_Guru || 'Wali Kelas',
+          waliKelasNip: walas?.NIP || '',
+          waliKelasTTDMode: walas?.TTD_Mode === 'image' && walas?.TTD_Image_URL ? 'image' : 'barcode',
+          waliKelasTTDImage: walas?.TTD_Image_URL || '',
           rows,
         });
       },
@@ -1245,33 +1279,128 @@ export const StudentParentDashboard: React.FC<StudentParentDashboardProps> = ({
 
       {/* PROFIL (Siswa & Ortu) */}
       {activeTab === 'profil' && (
-        <div className={`${cardCls} p-6 space-y-4`}>
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1E3A8A] text-[#D4AF37]">
-              <User className="h-6 w-6" />
+        <div className="space-y-5">
+          <div className={`${cardCls} p-6 space-y-5`}>
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1E3A8A] text-[#D4AF37]">
+                <User className="h-6 w-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">{siswa.Nama}</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  NISN {siswa.NISN} · Kelas {siswa.Kelas}
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">{siswa.Nama}</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                NISN {siswa.NISN} · Kelas {siswa.Kelas}
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
-            <div>
-              <span className="text-slate-500 dark:text-slate-400">No. WhatsApp Orang Tua</span>
-              <p className="font-mono font-semibold text-slate-900 dark:text-white mt-0.5">
-                {siswa.No_HP_Ortu || '-'}
-              </p>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400">Status Registrasi Fingerprint</span>
-              <p className="font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 inline-flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {siswa.Fingerprint_ID || siswa.Fingerprint_Template_JSON
-                  ? `Terdaftar di Sheet Siswa${siswa.Fingerprint_ID ? ` (${siswa.Fingerprint_ID})` : ''}`
-                  : 'Belum Terdaftar (Daftarkan via Admin)'}
-              </p>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 text-xs pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
+                    <MessageSquare className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>No. WhatsApp Orang Tua</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    Saat ini: {siswa.No_HP_Ortu || '-'}
+                  </span>
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setWaBusy(true);
+                    setWaNotice(null);
+                    try {
+                      const res = await apiFetch<{ message: string; noHpOrtu: string }>(
+                        '/api/siswa/my-parent-whatsapp',
+                        {
+                          method: 'PUT',
+                          body: JSON.stringify({ No_HP_Ortu: waPhoneInput }),
+                        }
+                      );
+                      setWaPhoneInput(res.noHpOrtu);
+                      await refreshMe();
+                      setWaNotice({ type: 'ok', text: res.message });
+                    } catch (err) {
+                      setWaNotice({
+                        type: 'err',
+                        text: err instanceof Error ? err.message : 'Gagal memperbarui No. WhatsApp orang tua.',
+                      });
+                    } finally {
+                      setWaBusy(false);
+                    }
+                  }}
+                  className="space-y-2"
+                >
+                  <div className="flex gap-2">
+                    <input
+                      type="tel"
+                      value={waPhoneInput}
+                      onChange={(e) => setWaPhoneInput(e.target.value)}
+                      placeholder="Contoh: 081234567890 atau 6281234567890"
+                      className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={waBusy || !waPhoneInput.trim()}
+                      className="shrink-0 rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
+                    >
+                      {waBusy ? 'Menyimpan...' : 'Simpan WA'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Nomor ini digunakan untuk notifikasi kehadiran &amp; keterlambatan ananda, dan langsung disinkronkan ke database sekolah.
+                  </p>
+                  {waNotice && (
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        waNotice.type === 'ok'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {waNotice.text}
+                    </p>
+                  )}
+                </form>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 p-4 space-y-2.5">
+                <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
+                  <Fingerprint className="h-3.5 w-3.5 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                  <span>Status Registrasi Fingerprint Siswa</span>
+                </span>
+                <p
+                  className={`font-semibold flex items-start gap-1.5 ${
+                    siswa.Fingerprint_ID || siswa.Fingerprint_Template_JSON
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    {siswa.Fingerprint_ID || siswa.Fingerprint_Template_JSON
+                      ? `Terdaftar di Sheet Siswa${siswa.Fingerprint_ID ? ` (${siswa.Fingerprint_ID})` : ''}`
+                      : 'Belum Terdaftar — Siswa dapat langsung mendaftarkan sidik jari lewat HP masing-masing di Beranda Absen.'}
+                  </span>
+                </p>
+                {roleMode === 'Siswa' && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate?.('dashboard')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    >
+                      <Fingerprint className="h-3.5 w-3.5" />
+                      <span>
+                        {siswa.Fingerprint_ID || siswa.Fingerprint_Template_JSON
+                          ? 'Ganti / Daftar Ulang Sidik Jari via HP'
+                          : 'Daftarkan Sidik Jari Lewat HP Sekarang'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

@@ -22,6 +22,13 @@ export interface AuthTokenPayload {
   role: UserRole;
   nisnNip: string;
   nama: string;
+  purpose?: string;
+}
+
+export interface DbSetupTokenPayload {
+  purpose: 'login-db-setup';
+  username: string;
+  role: 'Admin';
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -57,7 +64,28 @@ export function signJwt(user: PublicUser): string {
 }
 
 export function verifyJwt(token: string): AuthTokenPayload {
-  return jwt.verify(token, getRuntimeJwtSecret()) as AuthTokenPayload;
+  const decoded = jwt.verify(token, getRuntimeJwtSecret()) as AuthTokenPayload;
+  if (decoded.purpose) {
+    throw new Error('Token tujuan khusus tidak dapat digunakan sebagai sesi utama.');
+  }
+  return decoded;
+}
+
+export function signDbSetupToken(username: string): string {
+  const payload: DbSetupTokenPayload = {
+    purpose: 'login-db-setup',
+    username: username || 'admin',
+    role: 'Admin',
+  };
+  return jwt.sign(payload, getRuntimeJwtSecret(), { expiresIn: '15m' });
+}
+
+export function verifyDbSetupToken(token: string): DbSetupTokenPayload {
+  const decoded = jwt.verify(token, getRuntimeJwtSecret()) as Partial<DbSetupTokenPayload>;
+  if (decoded.purpose !== 'login-db-setup' || decoded.role !== 'Admin') {
+    throw new Error('Token pengaturan database tidak valid atau telah kedaluwarsa.');
+  }
+  return decoded as DbSetupTokenPayload;
 }
 
 export function parseCookieHeader(cookieHeader?: string): Record<string, string> {

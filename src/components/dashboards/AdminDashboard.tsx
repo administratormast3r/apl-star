@@ -36,7 +36,9 @@ import {
   History,
   Image as ImageIcon,
   KeyRound,
+  LogIn,
   MessageSquare,
+  PenTool,
   Plus,
   QrCode,
   RefreshCw,
@@ -89,6 +91,7 @@ import {
   type SheetPresensi,
   type SheetSettingSekolah,
   type SheetSiswa,
+  type SignatureMode,
   type UserRole,
   type WeeklyChartDay,
   type WhatsAppLog,
@@ -96,6 +99,7 @@ import {
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
 import { SchoolGeofenceMap } from '../ui/SchoolGeofenceMap';
+import { SignatureBuilder, SignatureModal } from '../ui/SignatureBuilder';
 import { TablePagination } from '../ui/TablePagination';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
@@ -155,6 +159,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     triggerSync,
     syncBusy,
     runBlockingTask,
+    setTokenAndUserDirect,
   } = useAuth();
 
   const sheetSectionKey = `star_sheet_section_${user?.Username || 'admin'}`;
@@ -268,7 +273,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     Kelas_Wali: '',
     Mata_Pelajaran: '',
     No_HP_Guru: '',
+    TTD_Mode: 'barcode' as SignatureMode,
+    TTD_Image_URL: '',
   });
+  const [showNewGuruTtd, setShowNewGuruTtd] = useState(false);
+  const [guruRefMinimized, setGuruRefMinimized] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('star_admin_guru_ref_min') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [impersonatingUsername, setImpersonatingUsername] = useState<string | null>(null);
+  const [signatureModalTarget, setSignatureModalTarget] = useState<
+    | {
+        kind: 'guru';
+        guruId: string;
+        roleLabel: string;
+        nama: string;
+        nip: string;
+        mode: SignatureMode;
+        imageUrl: string;
+      }
+    | {
+        kind: 'kepsek' | 'wks';
+        roleLabel: string;
+        nama: string;
+        nip: string;
+        mode: SignatureMode;
+        imageUrl: string;
+      }
+    | null
+  >(null);
+  const [signatureSaving, setSignatureSaving] = useState(false);
   const [newKelas, setNewKelas] = useState({
     Nama_Kelas: '',
     Tingkat: 'X',
@@ -429,6 +466,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     Kelas_Wali: string;
     Mata_Pelajaran: string;
     No_HP_Guru: string;
+    TTD_Mode: SignatureMode;
+    TTD_Image_URL: string;
   } | null>(null);
   const [editGuruBusy, setEditGuruBusy] = useState(false);
 
@@ -738,10 +777,103 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     try {
       await apiFetch('/api/guru', { method: 'POST', body: JSON.stringify(newGuru) });
       setNotice({ type: 'ok', text: `Guru ${newGuru.Nama_Guru} berhasil disimpan.` });
-      setNewGuru({ NIP: '', Nama_Guru: '', Role_Guru: 'Walas', Kelas_Wali: '', Mata_Pelajaran: '', No_HP_Guru: '' });
+      setNewGuru({
+        NIP: '',
+        Nama_Guru: '',
+        Role_Guru: 'Walas',
+        Kelas_Wali: '',
+        Mata_Pelajaran: '',
+        No_HP_Guru: '',
+        TTD_Mode: 'barcode',
+        TTD_Image_URL: '',
+      });
+      setShowNewGuruTtd(false);
       await Promise.all([loadAll(), refreshMe()]);
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan guru.' });
+    }
+  };
+
+  const handleToggleGuruRefMinimized = () => {
+    setGuruRefMinimized((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('star_admin_guru_ref_min', next ? '1' : '0');
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const handleImpersonateUser = async (targetUser: PublicUser) => {
+    if (user?.Role !== 'Admin') return;
+    if (targetUser.Username.toLowerCase() === user.Username.toLowerCase()) return;
+    setImpersonatingUsername(targetUser.Username);
+    try {
+      const res = await apiFetch<{ token: string; user: PublicUser }>(
+        `/api/users/${encodeURIComponent(targetUser.Username)}/impersonate`,
+        { method: 'POST' }
+      );
+      try {
+        localStorage.setItem(`star_ui_state_${res.user.Username}`, 'dashboard');
+      } catch {
+        // ignore storage error
+      }
+      setTokenAndUserDirect(res.token, res.user);
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : `Gagal masuk ke akun ${targetUser.Username}.`,
+      });
+    } finally {
+      setImpersonatingUsername(null);
+    }
+  };
+
+  const handleSaveSignatureModal = async (next: { TTD_Mode: SignatureMode; TTD_Image_URL: string }) => {
+    if (!signatureModalTarget) return;
+    setSignatureSaving(true);
+    try {
+      if (signatureModalTarget.kind === 'guru') {
+        await apiFetch(`/api/guru/${encodeURIComponent(signatureModalTarget.guruId)}/signature`, {
+          method: 'PUT',
+          body: JSON.stringify(next),
+        });
+        setNotice({
+          type: 'ok',
+          text: `TTD ${signatureModalTarget.nama} (${next.TTD_Mode === 'image' ? 'Gambar TTD' : 'Barcode QR'}) tersimpan & langsung disinkronkan ke database.`,
+        });
+        setSignatureModalTarget(null);
+        await Promise.all([loadAll(), refreshMe()]);
+      } else if (signatureModalTarget.kind === 'kepsek') {
+        await persistSettingsPatch(
+          {
+            TTD_Kepsek_Mode: next.TTD_Mode,
+            TTD_Kepsek_Image_URL: next.TTD_Image_URL,
+          },
+          `TTD Kepala Sekolah (${next.TTD_Mode === 'image' ? 'Gambar TTD' : 'Barcode QR'}) berhasil disimpan ke database & laporan.`
+        );
+        setSignatureModalTarget(null);
+        await loadAll();
+      } else {
+        await persistSettingsPatch(
+          {
+            TTD_WKS_Mode: next.TTD_Mode,
+            TTD_WKS_Image_URL: next.TTD_Image_URL,
+          },
+          `TTD Wakil Kepala Sekolah (${next.TTD_Mode === 'image' ? 'Gambar TTD' : 'Barcode QR'}) berhasil disimpan ke database & laporan.`
+        );
+        setSignatureModalTarget(null);
+        await loadAll();
+      }
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan digital.',
+      });
+    } finally {
+      setSignatureSaving(false);
     }
   };
 
@@ -1027,6 +1159,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             Kelas_Wali: editGuruTarget.Kelas_Wali,
             Mata_Pelajaran: editGuruTarget.Mata_Pelajaran,
             No_HP_Guru: editGuruTarget.No_HP_Guru,
+            TTD_Mode: editGuruTarget.TTD_Mode,
+            TTD_Image_URL: editGuruTarget.TTD_Image_URL,
           }),
         }
       );
@@ -1115,6 +1249,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memperbarui data kelas.' });
     } finally {
       setEditKelasBusy(false);
+    }
+  };
+
+  const persistSettingsPatch = async (
+    patch: Partial<SheetSettingSekolah>,
+    successMessage: string
+  ) => {
+    if (!setting) return;
+    setSetting((prev) => (prev ? { ...prev, ...patch } : prev));
+    try {
+      const updated = await apiFetch<SheetSettingSekolah>('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+      setSetting((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...patch,
+              Logo_Sekolah_URL: updated.Logo_Sekolah_URL,
+              Banner_Sekolah_URL: updated.Banner_Sekolah_URL,
+              TTD_Barcode_Aktif: updated.TTD_Barcode_Aktif,
+              Auto_Sync_Interval_Min: updated.Auto_Sync_Interval_Min,
+              Latitude_Sekolah: updated.Latitude_Sekolah,
+              Longitude_Sekolah: updated.Longitude_Sekolah,
+              Sheets_Connected: updated.Sheets_Connected,
+              Spreadsheet_Online: updated.Spreadsheet_Online,
+              Last_Connectivity_Check_At: updated.Last_Connectivity_Check_At,
+              Last_Sync_At: updated.Last_Sync_At,
+              Last_Sync_Status: updated.Last_Sync_Status,
+              Last_Sync_Message: updated.Last_Sync_Message,
+              Pending_Sheets_Sync: updated.Pending_Sheets_Sync,
+            }
+          : updated
+      );
+      await Promise.all([refreshMe(), refreshAuthStatus()]);
+      setNotice({ type: 'ok', text: successMessage });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan perubahan pengaturan ke database.',
+      });
     }
   };
 
@@ -1372,32 +1548,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     }
   };
 
+  const persistRolePermissions = async (
+    nextPerms: Record<UserRole, PermissionKey[]>,
+    successMessage: string
+  ) => {
+    setRolePermsDraft(nextPerms);
+    try {
+      const updated = await apiFetch<Record<UserRole, PermissionKey[]>>('/api/role-permissions', {
+        method: 'PUT',
+        body: JSON.stringify({ permissions: nextPerms }),
+      });
+      setRolePermsDraft(updated);
+      await refreshMe();
+      setNotice({ type: 'ok', text: successMessage });
+    } catch (err) {
+      setNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan hak akses role ke database.',
+      });
+    }
+  };
+
   const handleToggleRolePermission = (role: UserRole, perm: PermissionKey) => {
     if (role === 'Admin' && (perm === 'manage_users' || perm === 'manage_settings')) {
       return; // safety lock so Admin cannot lock themselves out
     }
-    setRolePermsDraft((prev) => {
-      const current = prev[role] || [];
-      const exists = current.includes(perm);
-      return {
-        ...prev,
-        [role]: exists ? current.filter((p) => p !== perm) : [...current, perm],
-      };
-    });
+    const current = rolePermsDraft[role] || [];
+    const exists = current.includes(perm);
+    const nextPerms: Record<UserRole, PermissionKey[]> = {
+      ...rolePermsDraft,
+      [role]: exists ? current.filter((p) => p !== perm) : [...current, perm],
+    };
+    void persistRolePermissions(
+      nextPerms,
+      `Hak akses role ${role} langsung disimpan ke database & Google Spreadsheet.`
+    );
+  };
+
+  const handleResetRolePermissionsDefault = () => {
+    void persistRolePermissions(
+      DEFAULT_ROLE_PERMISSIONS,
+      'Hak akses 7 Role direset ke default & langsung disimpan ke database.'
+    );
   };
 
   const handleSaveRolePermissions = async () => {
-    try {
-      const updated = await apiFetch<Record<UserRole, PermissionKey[]>>('/api/role-permissions', {
-        method: 'PUT',
-        body: JSON.stringify({ permissions: rolePermsDraft }),
-      });
-      setRolePermsDraft(updated);
-      await refreshMe();
-      setNotice({ type: 'ok', text: 'Pengaturan hak akses 7 Role berhasil disimpan & diterapkan.' });
-    } catch (err) {
-      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal menyimpan hak akses role.' });
-    }
+    await persistRolePermissions(
+      rolePermsDraft,
+      'Pengaturan hak akses 7 Role berhasil disimpan & diterapkan.'
+    );
   };
 
   const handleBackupDownload = async () => {
@@ -1547,11 +1746,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     if (!file || !setting) return;
     try {
       const dataUrl = await resizeImageToDataUrl(file, 256, 256, 'image/png');
-      setSetting({ ...setting, Logo_Sekolah_URL: dataUrl });
-      setNotice({
-        type: 'ok',
-        text: 'Logo sekolah dimuat. Klik "Simpan Setting Sekolah, Logo & TTD" untuk menerapkan.',
-      });
+      await persistSettingsPatch(
+        { Logo_Sekolah_URL: dataUrl },
+        'Logo sekolah baru langsung disimpan ke database & Google Spreadsheet.'
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat logo.' });
     } finally {
@@ -1564,11 +1762,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
     if (!file || !setting) return;
     try {
       const dataUrl = await resizeImageToDataUrl(file, 1280, 540, 'image/jpeg');
-      setSetting({ ...setting, Banner_Sekolah_URL: dataUrl });
-      setNotice({
-        type: 'ok',
-        text: 'Banner sekolah dimuat. Klik "Simpan Setting Sekolah, Logo & TTD" untuk menerapkan.',
-      });
+      await persistSettingsPatch(
+        { Banner_Sekolah_URL: dataUrl },
+        'Banner sekolah baru langsung disimpan ke database & Google Spreadsheet.'
+      );
     } catch (err) {
       setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal memuat banner.' });
     } finally {
@@ -3138,6 +3335,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                           <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
                           <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
                           <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                            {user?.Role === 'Admin' && (
+                              <button
+                                type="button"
+                                disabled={
+                                  impersonatingUsername === u.Username ||
+                                  u.Username.toLowerCase() === user.Username.toLowerCase()
+                                }
+                                onClick={() => void handleImpersonateUser(u)}
+                                title={`Masuk langsung ke akun ${u.Username}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                <LogIn className="h-3.5 w-3.5" />
+                                <span>{impersonatingUsername === u.Username ? 'Masuk...' : 'Login'}</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -3242,10 +3454,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
             </div>
           </div>
 
-          {/* Tabel Referensi Kategori Jabatan & Aturan NIP Import Guru */}
+          {/* Tabel Referensi Kategori Jabatan & Aturan NIP Import Guru (Dapat Di-minimize) */}
           <div className={`${cardCls} space-y-3`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                   Tabel Referensi Kategori Jabatan (<code className="font-mono text-xs">Role_Guru</code>) &amp; Aturan Import
                 </h4>
@@ -3253,49 +3465,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   Kolom <strong className="text-slate-700 dark:text-slate-200">NIP bersifat opsional (boleh dikosongkan)</strong>. Guru tanpa NIP dicocokkan berdasarkan nama dan akun loginnya otomatis dibuat dari nama guru.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={handleToggleGuruRefMinimized}
+                aria-expanded={!guruRefMinimized}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 transition"
+              >
+                {guruRefMinimized ? (
+                  <>
+                    <ChevronDown className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                    <span>Tampilkan</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronUp className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                    <span>Minimize</span>
+                  </>
+                )}
+              </button>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="px-3 py-2 font-semibold whitespace-nowrap">Kode Kategori</th>
-                    <th className="px-3 py-2 font-semibold whitespace-nowrap">Jabatan</th>
-                    <th className="px-3 py-2 font-semibold">Penulisan yang Diterima di Excel</th>
-                    <th className="px-3 py-2 font-semibold">Keterangan &amp; Kolom Terkait</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
-                  <tr>
-                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Kepsek</td>
-                    <td className="px-3 py-2 font-medium whitespace-nowrap">Kepala Sekolah</td>
-                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">Kepsek</code>, <code className="font-mono">Kepala Sekolah</code></td>
-                    <td className="px-3 py-2 text-[11px]">Monitoring sekolah, approve izin guru, TTD barcode laporan. <span className="text-slate-500">Kelas_Wali kosong.</span></td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">WKS</td>
-                    <td className="px-3 py-2 font-medium whitespace-nowrap">WKS Kesiswaan</td>
-                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">WKS</code>, <code className="font-mono">WKS Kesiswaan</code>, <code className="font-mono">Wakasek</code></td>
-                    <td className="px-3 py-2 text-[11px]">Approval izin &gt;3 hari, pelanggaran, surat panggilan, TTD barcode. <span className="text-slate-500">Kelas_Wali kosong.</span></td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Walas</td>
-                    <td className="px-3 py-2 font-medium whitespace-nowrap">Wali Kelas</td>
-                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">Walas</code>, <code className="font-mono">Wali Kelas</code>, <code className="font-mono">Guru Wali</code></td>
-                    <td className="px-3 py-2 text-[11px]">Wajib isi kolom <code className="font-mono">Kelas_Wali</code> (contoh: <code className="font-mono">X.A</code>, <code className="font-mono">XI.B</code>).</td>
-                  </tr>
-                  <tr>
-                    <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Mapel</td>
-                    <td className="px-3 py-2 font-medium whitespace-nowrap">Guru Mapel (Default)</td>
-                    <td className="px-3 py-2 text-[11px]"><code className="font-mono">Mapel</code>, <code className="font-mono">Guru Mapel</code>, <code className="font-mono">Guru</code></td>
-                    <td className="px-3 py-2 text-[11px]">Scan QR cepat saat jam pelajaran. Dipakai otomatis jika kategori kosong.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            {!guruRefMinimized && (
+              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold whitespace-nowrap">Kode Kategori</th>
+                      <th className="px-3 py-2 font-semibold whitespace-nowrap">Jabatan</th>
+                      <th className="px-3 py-2 font-semibold">Penulisan yang Diterima di Excel</th>
+                      <th className="px-3 py-2 font-semibold">Keterangan &amp; Kolom Terkait</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
+                    <tr>
+                      <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Kepsek</td>
+                      <td className="px-3 py-2 font-medium whitespace-nowrap">Kepala Sekolah</td>
+                      <td className="px-3 py-2 text-[11px]"><code className="font-mono">Kepsek</code>, <code className="font-mono">Kepala Sekolah</code></td>
+                      <td className="px-3 py-2 text-[11px]">Monitoring sekolah, approve izin guru, TTD barcode laporan. <span className="text-slate-500">Kelas_Wali kosong.</span></td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">WKS</td>
+                      <td className="px-3 py-2 font-medium whitespace-nowrap">WKS Kesiswaan</td>
+                      <td className="px-3 py-2 text-[11px]"><code className="font-mono">WKS</code>, <code className="font-mono">WKS Kesiswaan</code>, <code className="font-mono">Wakasek</code></td>
+                      <td className="px-3 py-2 text-[11px]">Approval izin &gt;3 hari, pelanggaran, surat panggilan, TTD barcode. <span className="text-slate-500">Kelas_Wali kosong.</span></td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Walas</td>
+                      <td className="px-3 py-2 font-medium whitespace-nowrap">Wali Kelas</td>
+                      <td className="px-3 py-2 text-[11px]"><code className="font-mono">Walas</code>, <code className="font-mono">Wali Kelas</code>, <code className="font-mono">Guru Wali</code></td>
+                      <td className="px-3 py-2 text-[11px]">Wajib isi kolom <code className="font-mono">Kelas_Wali</code> (contoh: <code className="font-mono">X.A</code>, <code className="font-mono">XI.B</code>).</td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 font-mono font-semibold text-[#1E3A8A] dark:text-[#D4AF37] whitespace-nowrap">Mapel</td>
+                      <td className="px-3 py-2 font-medium whitespace-nowrap">Guru Mapel (Default)</td>
+                      <td className="px-3 py-2 text-[11px]"><code className="font-mono">Mapel</code>, <code className="font-mono">Guru Mapel</code>, <code className="font-mono">Guru</code></td>
+                      <td className="px-3 py-2 text-[11px]">Scan QR cepat saat jam pelajaran. Dipakai otomatis jika kategori kosong.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           <form onSubmit={handleAddGuru} className={`${cardCls} space-y-3`}>
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white">Tambah / Perbarui Data Guru</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">Tambah / Perbarui Data Guru</h4>
+              <button
+                type="button"
+                onClick={() => setShowNewGuruTtd((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-slate-100 dark:hover:bg-slate-700"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                <span>{showNewGuruTtd ? 'Sembunyikan TTD & Pratinjau' : 'Atur TTD Barcode / Gambar & Pratinjau'}</span>
+              </button>
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <input
                 value={newGuru.NIP}
@@ -3347,6 +3589,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 </button>
               </div>
             </div>
+            {showNewGuruTtd && (
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                <SignatureBuilder
+                  compact
+                  roleLabel={
+                    newGuru.Role_Guru === 'Kepsek'
+                      ? 'Kepala Sekolah'
+                      : newGuru.Role_Guru === 'WKS'
+                        ? 'Wakil Kepala Sekolah'
+                        : newGuru.Role_Guru === 'Walas'
+                          ? `Wali Kelas (${newGuru.Kelas_Wali || '-'})`
+                          : 'Guru Mapel'
+                  }
+                  nama={newGuru.Nama_Guru}
+                  nip={newGuru.NIP}
+                  ttdMode={newGuru.TTD_Mode}
+                  ttdImageUrl={newGuru.TTD_Image_URL}
+                  onChange={(next) =>
+                    setNewGuru((prev) => ({
+                      ...prev,
+                      TTD_Mode: next.TTD_Mode,
+                      TTD_Image_URL: next.TTD_Image_URL,
+                    }))
+                  }
+                />
+              </div>
+            )}
           </form>
 
           {/* Guru Search, Sort & Bulk Edit Toolbar */}
@@ -3499,6 +3768,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </th>
                   ))}
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">No. HP</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">TTD Laporan</th>
                   <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
@@ -3506,6 +3776,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 {paginatedGuru.map((g, idx) => {
                   const guruId = getGuruId(g);
                   const checked = selectedGuruIds.includes(guruId);
+                  const hasCustomTtdImage = g.TTD_Mode === 'image' && Boolean(g.TTD_Image_URL);
+                  const guruRoleLabel =
+                    g.Role_Guru === 'Kepsek'
+                      ? 'Kepala Sekolah'
+                      : g.Role_Guru === 'WKS'
+                        ? 'Wakil Kepala Sekolah'
+                        : g.Role_Guru === 'Walas'
+                          ? `Wali Kelas (${g.Kelas_Wali || '-'})`
+                          : 'Guru Mapel';
                   return (
                     <tr
                       key={`${guruId}-${idx}`}
@@ -3531,7 +3810,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       <td className="px-4 py-3 whitespace-nowrap">{g.Kelas_Wali || '-'}</td>
                       <td className="px-4 py-3">{g.Mata_Pelajaran || '-'}</td>
                       <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{g.No_HP_Guru || '-'}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                            hasCustomTtdImage
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                              : 'bg-blue-50 text-[#1E3A8A] border border-blue-200 dark:bg-blue-950/40 dark:text-[#D4AF37] dark:border-blue-800'
+                          }`}
+                        >
+                          {hasCustomTtdImage ? <ImageIcon className="h-3 w-3" /> : <QrCode className="h-3 w-3" />}
+                          <span>{hasCustomTtdImage ? 'Gambar TTD' : 'Barcode QR'}</span>
+                        </span>
+                      </td>
                       <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSignatureModalTarget({
+                              kind: 'guru',
+                              guruId,
+                              roleLabel: guruRoleLabel,
+                              nama: g.Nama_Guru,
+                              nip: g.NIP || '',
+                              mode: g.TTD_Mode === 'image' && g.TTD_Image_URL ? 'image' : 'barcode',
+                              imageUrl: g.TTD_Image_URL || '',
+                            })
+                          }
+                          title={`Buat TTD Barcode / Upload Gambar TTD untuk ${g.Nama_Guru}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 px-2 py-1 text-xs font-semibold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-[#1E3A8A]/10"
+                        >
+                          <PenTool className="h-3.5 w-3.5" /> TTD
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -3543,6 +3852,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                               Kelas_Wali: g.Kelas_Wali || '',
                               Mata_Pelajaran: g.Mata_Pelajaran || '',
                               No_HP_Guru: g.No_HP_Guru || '',
+                              TTD_Mode: g.TTD_Mode === 'image' && g.TTD_Image_URL ? 'image' : 'barcode',
+                              TTD_Image_URL: g.TTD_Image_URL || '',
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
@@ -3575,7 +3886,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 })}
                 {sortedFilteredGuru.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={9} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                       Belum ada data guru yang sesuai. Gunakan Template &amp; Import Excel di atas.
                     </td>
                   </tr>
@@ -3848,6 +4159,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                         <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.NISN_NIP_Terkait || '-'}</td>
                         <td className="px-4 py-3 font-mono tabular-nums whitespace-nowrap">{u.No_HP || '-'}</td>
                         <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                          {user?.Role === 'Admin' && (
+                            <button
+                              type="button"
+                              disabled={
+                                impersonatingUsername === u.Username ||
+                                u.Username.toLowerCase() === user.Username.toLowerCase()
+                              }
+                              onClick={() => void handleImpersonateUser(u)}
+                              title={`Masuk langsung ke akun ${u.Username}`}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <LogIn className="h-3.5 w-3.5" />
+                              <span>{impersonatingUsername === u.Username ? 'Masuk...' : 'Login'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -4374,7 +4700,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 radiusMeters={setting.Radius_Meter}
                 interactiveSelect
                 onSelectSchoolCoords={(lat, lng) =>
-                  setSetting({ ...setting, Latitude_Sekolah: lat, Longitude_Sekolah: lng })
+                  void persistSettingsPatch(
+                    { Latitude_Sekolah: lat, Longitude_Sekolah: lng },
+                    `Koordinat sekolah (${lat.toFixed(5)}, ${lng.toFixed(5)}) langsung disimpan ke database.`
+                  )
                 }
                 heightClass="h-72"
               />
@@ -4420,7 +4749,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </label>
                     <button
                       type="button"
-                      onClick={() => setSetting({ ...setting, Logo_Sekolah_URL: '' })}
+                      onClick={() =>
+                        void persistSettingsPatch(
+                          { Logo_Sekolah_URL: '' },
+                          'Logo dikembalikan ke default & langsung disimpan ke database.'
+                        )
+                      }
                       className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
@@ -4461,7 +4795,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   </label>
                   <button
                     type="button"
-                    onClick={() => setSetting({ ...setting, Banner_Sekolah_URL: '' })}
+                    onClick={() =>
+                      void persistSettingsPatch(
+                        { Banner_Sekolah_URL: '' },
+                        'Banner dikembalikan ke default & langsung disimpan ke database.'
+                      )
+                    }
                     className="inline-flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -4484,7 +4823,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   <input
                     type="checkbox"
                     checked={setting.TTD_Barcode_Aktif !== false}
-                    onChange={(e) => setSetting({ ...setting, TTD_Barcode_Aktif: e.target.checked })}
+                    onChange={(e) =>
+                      void persistSettingsPatch(
+                        { TTD_Barcode_Aktif: e.target.checked },
+                        `TTD Barcode ${e.target.checked ? 'diaktifkan' : 'dinonaktifkan'} & langsung disimpan ke database.`
+                      )
+                    }
                     className="h-4 w-4 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
                   />
                   <span>Aktifkan TTD Barcode</span>
@@ -4496,14 +4840,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               </p>
 
               <div className="space-y-3">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">1. Kepala Sekolah</p>
-                    {guruList.some((g) => g.Role_Guru === 'Kepsek') && (
-                      <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        Otomatis dari Data Guru
+                    <div className="flex items-center gap-1.5">
+                      {guruList.some((g) => g.Role_Guru === 'Kepsek') && (
+                        <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          Otomatis dari Data Guru
+                        </span>
+                      )}
+                      <span className="rounded-md bg-blue-100 dark:bg-blue-950/60 px-2 py-0.5 text-[10px] font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                        {setting.TTD_Kepsek_Mode === 'image' && setting.TTD_Kepsek_Image_URL ? 'Gambar TTD' : 'Barcode QR'}
                       </span>
-                    )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <input
@@ -4519,16 +4868,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       className={`${inputCls} font-mono`}
                     />
                   </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-700/80">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      {setting.TTD_Kepsek_Mode === 'image' && setting.TTD_Kepsek_Image_URL ? (
+                        <img
+                          src={setting.TTD_Kepsek_Image_URL}
+                          alt="Preview TTD Kepsek"
+                          className="h-8 max-w-[110px] rounded border border-slate-200 bg-white object-contain px-1"
+                        />
+                      ) : (
+                        <QrCode className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                      )}
+                      <span>
+                        {setting.TTD_Kepsek_Mode === 'image' && setting.TTD_Kepsek_Image_URL
+                          ? 'Menggunakan Gambar TTD Kepala Sekolah'
+                          : 'Menggunakan TTD Barcode QR Kepala Sekolah'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSignatureModalTarget({
+                          kind: 'kepsek',
+                          roleLabel: 'Kepala Sekolah',
+                          nama: setting.Nama_Kepsek || 'Kepala Sekolah',
+                          nip: setting.NIP_Kepsek || '',
+                          mode:
+                            setting.TTD_Kepsek_Mode === 'image' && setting.TTD_Kepsek_Image_URL ? 'image' : 'barcode',
+                          imageUrl: setting.TTD_Kepsek_Image_URL || '',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#172e6e]"
+                    >
+                      <PenTool className="h-3.5 w-3.5 text-[#D4AF37]" />
+                      <span>Atur TTD Barcode / Gambar &amp; Pratinjau</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">2. Wakil Kepala Sekolah</p>
-                    {guruList.some((g) => g.Role_Guru === 'WKS') && (
-                      <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        Otomatis dari Data Guru
+                    <div className="flex items-center gap-1.5">
+                      {guruList.some((g) => g.Role_Guru === 'WKS') && (
+                        <span className="rounded-md bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          Otomatis dari Data Guru
+                        </span>
+                      )}
+                      <span className="rounded-md bg-blue-100 dark:bg-blue-950/60 px-2 py-0.5 text-[10px] font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                        {setting.TTD_WKS_Mode === 'image' && setting.TTD_WKS_Image_URL ? 'Gambar TTD' : 'Barcode QR'}
                       </span>
-                    )}
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <input
@@ -4543,6 +4933,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       placeholder="NIP Wakil Kepala Sekolah (opsional)"
                       className={`${inputCls} font-mono`}
                     />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/80 dark:border-slate-700/80">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      {setting.TTD_WKS_Mode === 'image' && setting.TTD_WKS_Image_URL ? (
+                        <img
+                          src={setting.TTD_WKS_Image_URL}
+                          alt="Preview TTD WKS"
+                          className="h-8 max-w-[110px] rounded border border-slate-200 bg-white object-contain px-1"
+                        />
+                      ) : (
+                        <QrCode className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                      )}
+                      <span>
+                        {setting.TTD_WKS_Mode === 'image' && setting.TTD_WKS_Image_URL
+                          ? 'Menggunakan Gambar TTD Wakil Kepala Sekolah'
+                          : 'Menggunakan TTD Barcode QR Wakil Kepala Sekolah'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSignatureModalTarget({
+                          kind: 'wks',
+                          roleLabel: 'Wakil Kepala Sekolah',
+                          nama: setting.Nama_WKS || 'Wakil Kepala Sekolah',
+                          nip: setting.NIP_WKS || '',
+                          mode: setting.TTD_WKS_Mode === 'image' && setting.TTD_WKS_Image_URL ? 'image' : 'barcode',
+                          imageUrl: setting.TTD_WKS_Image_URL || '',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#172e6e]"
+                    >
+                      <PenTool className="h-3.5 w-3.5 text-[#D4AF37]" />
+                      <span>Atur TTD Barcode / Gambar &amp; Pratinjau</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -4611,7 +5036,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
                         <FileSpreadsheet className="h-3.5 w-3.5" />
-                        <span>BASIS DATA GOOGLE SPREADSHEET · VERSI {setting.App_Script_Version || '1.2.8'}</span>
+                        <span>BASIS DATA GOOGLE SPREADSHEET · VERSI {setting.App_Script_Version || '1.2.9'}</span>
                       </div>
                       <div
                         className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold ${
@@ -4763,9 +5188,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       </label>
                       <select
                         value={setting.Auto_Sync_Interval_Min ?? 5}
-                        onChange={(e) =>
-                          setSetting({ ...setting, Auto_Sync_Interval_Min: Number(e.target.value) })
-                        }
+                        onChange={(e) => {
+                          const nextInterval = Number(e.target.value);
+                          void persistSettingsPatch(
+                            { Auto_Sync_Interval_Min: nextInterval },
+                            `Interval Auto-Sync (${nextInterval === 0 ? 'Nonaktif' : `${nextInterval} menit`}) langsung disimpan ke database.`
+                          );
+                        }}
                         className={`w-full ${inputCls}`}
                       >
                         <option value={0}>Nonaktif (Kirim &amp; Tarik Manual)</option>
@@ -4833,7 +5262,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className={`${cardCls} space-y-3`}>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.8)
+                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.9)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>Fingerprint_ID</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
@@ -4875,10 +5304,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Script Google Apps Script (Database Spreadsheet v1.2.8)
+                        Script Google Apps Script (Database Spreadsheet v1.2.9)
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Kode <code>Code.gs</code> v1.2.8 (optimasi ping cepat, pembersihan <code>Log_Aktivitas</code>, sinkron cepat satu sheet, 13-Sheet termasuk <code>Users_Ortu</code>, <code>Fingerprint_ID</code>, <code>Log_WA</code>, dan cek Alpa 08:00).
+                        Kode <code>Code.gs</code> v1.2.9 (pelacakan versi &amp; <code>cekVersiUpdate</code>, kolom TTD digital, optimasi ping cepat, pembersihan <code>Log_Aktivitas</code>, sinkron cepat satu sheet, 13-Sheet termasuk <code>Users_Ortu</code>, <code>Fingerprint_ID</code>, <code>Log_WA</code>, dan cek Alpa 08:00).
                       </p>
                     </div>
                   </div>
@@ -5948,6 +6377,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                             )}
                           </td>
                           <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                            {user?.Role === 'Admin' && (
+                              <button
+                                type="button"
+                                disabled={
+                                  impersonatingUsername === u.Username ||
+                                  u.Username.toLowerCase() === user.Username.toLowerCase()
+                                }
+                                onClick={() => void handleImpersonateUser(u)}
+                                title={`Masuk langsung ke akun ${u.Username}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                <LogIn className="h-3.5 w-3.5" />
+                                <span>{impersonatingUsername === u.Username ? 'Masuk...' : 'Login'}</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -6023,7 +6467,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setRolePermsDraft(DEFAULT_ROLE_PERMISSIONS)}
+                  onClick={handleResetRolePermissionsDefault}
                   className="rounded-xl border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   Reset Default
@@ -6392,6 +6836,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                   className={`w-full ${inputCls} font-mono`}
                 />
               </div>
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                <SignatureBuilder
+                  compact
+                  roleLabel={
+                    editGuruTarget.Role_Guru === 'Kepsek'
+                      ? 'Kepala Sekolah'
+                      : editGuruTarget.Role_Guru === 'WKS'
+                        ? 'Wakil Kepala Sekolah'
+                        : editGuruTarget.Role_Guru === 'Walas'
+                          ? `Wali Kelas (${editGuruTarget.Kelas_Wali || '-'})`
+                          : 'Guru Mapel'
+                  }
+                  nama={editGuruTarget.Nama_Guru}
+                  nip={editGuruTarget.NIP}
+                  ttdMode={editGuruTarget.TTD_Mode}
+                  ttdImageUrl={editGuruTarget.TTD_Image_URL}
+                  onChange={(next) =>
+                    setEditGuruTarget({
+                      ...editGuruTarget,
+                      TTD_Mode: next.TTD_Mode,
+                      TTD_Image_URL: next.TTD_Image_URL,
+                    })
+                  }
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -6412,6 +6881,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
           </form>
         </div>
       )}
+
+      {/* MODAL: ATUR TTD BARCODE / GAMBAR TTD & PRATINJAU */}
+      <SignatureModal
+        open={Boolean(signatureModalTarget)}
+        title={`Tanda Tangan Digital: ${signatureModalTarget?.nama || ''}`}
+        subtitle={signatureModalTarget?.roleLabel}
+        roleLabel={signatureModalTarget?.roleLabel || 'Pejabat Sekolah'}
+        nama={signatureModalTarget?.nama || ''}
+        nip={signatureModalTarget?.nip || ''}
+        initialMode={signatureModalTarget?.mode || 'barcode'}
+        initialImageUrl={signatureModalTarget?.imageUrl || ''}
+        saving={signatureSaving}
+        onClose={() => setSignatureModalTarget(null)}
+        onSave={handleSaveSignatureModal}
+      />
 
       {/* MODAL: EDIT KELAS */}
       {editKelasTarget && (

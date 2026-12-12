@@ -27,9 +27,11 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  PenTool,
   QrCode,
   RefreshCw,
   School,
@@ -58,6 +60,8 @@ import { BukuPanduanView } from './docs/BukuPanduanView';
 import { GateOfficerScanner } from './attendance/GateOfficerScanner';
 import { LaporanView } from './LaporanView';
 import { RoleGuard } from './RoleGuard';
+import { SignatureBuilder } from './ui/SignatureBuilder';
+import type { SignatureMode } from '../types/star';
 
 function base64UrlToUint8Array(base64url: string): Uint8Array<ArrayBuffer> {
   const padded = base64url.replace(/-/g, '+').replace(/_/g, '/');
@@ -255,6 +259,13 @@ export const AppShell: React.FC = () => {
     });
   }, [user, hasPermission]);
 
+  const prevUsernameRef = useRef<string>(user?.Username || '');
+  const [selfTtdMode, setSelfTtdMode] = useState<SignatureMode>('barcode');
+  const [selfTtdImageUrl, setSelfTtdImageUrl] = useState<string>('');
+  const [selfTtdBusy, setSelfTtdBusy] = useState(false);
+  const [selfWaPhone, setSelfWaPhone] = useState<string>('');
+  const [selfWaBusy, setSelfWaBusy] = useState(false);
+
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (!uiStateKey) return defaultTab;
     try {
@@ -268,10 +279,47 @@ export const AppShell: React.FC = () => {
 
   useEffect(() => {
     if (!user) return;
+    if (prevUsernameRef.current !== user.Username) {
+      prevUsernameRef.current = user.Username;
+      setProfileMenuOpen(false);
+      setProfileModalOpen(false);
+      setActiveTab(defaultTab);
+      return;
+    }
     if (!allowedNavItems.some((item) => item.id === activeTab)) {
       setActiveTab(defaultTab);
     }
   }, [user, allowedNavItems, activeTab, defaultTab]);
+
+  useEffect(() => {
+    if (!profileModalOpen || !user) return;
+    if (user.Role === 'Kepsek') {
+      const mode =
+        guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL
+          ? 'image'
+          : settings?.TTD_Kepsek_Mode === 'image' && settings?.TTD_Kepsek_Image_URL
+            ? 'image'
+            : 'barcode';
+      const img = guru?.TTD_Image_URL || settings?.TTD_Kepsek_Image_URL || '';
+      setSelfTtdMode(mode);
+      setSelfTtdImageUrl(img);
+    } else if (user.Role === 'WKS') {
+      const mode =
+        guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL
+          ? 'image'
+          : settings?.TTD_WKS_Mode === 'image' && settings?.TTD_WKS_Image_URL
+            ? 'image'
+            : 'barcode';
+      const img = guru?.TTD_Image_URL || settings?.TTD_WKS_Image_URL || '';
+      setSelfTtdMode(mode);
+      setSelfTtdImageUrl(img);
+    } else if (user.Role === 'Walas' || user.Role === 'Guru_Mapel') {
+      setSelfTtdMode(guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL ? 'image' : 'barcode');
+      setSelfTtdImageUrl(guru?.TTD_Image_URL || '');
+    } else if (user.Role === 'Siswa' || user.Role === 'Ortu') {
+      setSelfWaPhone(siswa?.No_HP_Ortu || user.No_HP || '');
+    }
+  }, [profileModalOpen, user, guru, siswa, settings]);
 
   useEffect(() => {
     if (!uiStateKey || !activeTab) return;
@@ -1719,6 +1767,67 @@ export const AppShell: React.FC = () => {
                 )}
               </div>
 
+              {/* Editable Parent WhatsApp for Siswa & Ortu */}
+              {(user.Role === 'Siswa' || user.Role === 'Ortu') && siswa && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setSelfWaBusy(true);
+                    setPwFeedback(null);
+                    try {
+                      const res = await apiFetch<{ message: string; noHpOrtu: string }>(
+                        '/api/siswa/my-parent-whatsapp',
+                        {
+                          method: 'PUT',
+                          body: JSON.stringify({ No_HP_Ortu: selfWaPhone }),
+                        }
+                      );
+                      setSelfWaPhone(res.noHpOrtu);
+                      await refreshMe();
+                      setPwFeedback({ type: 'ok', text: res.message });
+                    } catch (err) {
+                      setPwFeedback({
+                        type: 'err',
+                        text: err instanceof Error ? err.message : 'Gagal memperbarui No. WhatsApp orang tua.',
+                      });
+                    } finally {
+                      setSelfWaBusy(false);
+                    }
+                  }}
+                  className="rounded-2xl border border-blue-200 dark:border-blue-800/70 bg-blue-50/50 dark:bg-blue-950/30 p-4 text-xs space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                      <MessageSquare className="h-4 w-4" />
+                      <span>Ubah No. WhatsApp Orang Tua</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {siswa.No_HP_Ortu || '-'}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="tel"
+                      value={selfWaPhone}
+                      onChange={(e) => setSelfWaPhone(e.target.value)}
+                      placeholder="081234567890 atau 6281234567890"
+                      className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={selfWaBusy || !selfWaPhone.trim()}
+                      className="shrink-0 rounded-xl bg-[#1E3A8A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
+                    >
+                      {selfWaBusy ? 'Menyimpan...' : 'Simpan WA'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Perubahan langsung tersimpan ke data Siswa &amp; akun Orang Tua di database serta Google Sheets.
+                  </p>
+                </form>
+              )}
+
               {/* Biometric FaceID / TouchID Registration Section */}
               <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 text-xs space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1815,6 +1924,80 @@ export const AppShell: React.FC = () => {
                   <span>Daftarkan FaceID / TouchID Perangkat Ini</span>
                 </button>
               </div>
+
+              {/* Digital Signature Section for Kepsek, WKS, Walas & Guru Mapel */}
+              {(user.Role === 'Kepsek' || user.Role === 'WKS' || user.Role === 'Walas' || user.Role === 'Guru_Mapel') && (
+                <div className="rounded-2xl border border-[#1E3A8A]/20 dark:border-[#D4AF37]/30 bg-slate-50/80 dark:bg-slate-800/50 p-4 text-xs space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                      <PenTool className="h-4 w-4" />
+                      <span>Tanda Tangan Digital Cetak Laporan</span>
+                    </span>
+                    <span className="rounded-md bg-[#1E3A8A]/10 dark:bg-[#D4AF37]/15 px-2 py-0.5 text-[10px] font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                      {user.Role === 'Kepsek'
+                        ? 'Kepala Sekolah'
+                        : user.Role === 'WKS'
+                          ? 'WKS Kesiswaan'
+                          : user.Role === 'Walas'
+                            ? `Walas ${guru?.Kelas_Wali || ''}`
+                            : 'Guru Mapel'}
+                    </span>
+                  </div>
+                  <SignatureBuilder
+                    compact
+                    roleLabel={
+                      user.Role === 'Kepsek'
+                        ? 'Kepala Sekolah'
+                        : user.Role === 'WKS'
+                          ? 'Wakil Kepala Sekolah'
+                          : user.Role === 'Walas'
+                            ? `Wali Kelas (${guru?.Kelas_Wali || '-'})`
+                            : 'Guru Mapel'
+                    }
+                    nama={guru?.Nama_Guru || user.Nama_Lengkap}
+                    nip={guru?.NIP || user.NISN_NIP_Terkait || ''}
+                    ttdMode={selfTtdMode}
+                    ttdImageUrl={selfTtdImageUrl}
+                    onChange={(next) => {
+                      setSelfTtdMode(next.TTD_Mode);
+                      setSelfTtdImageUrl(next.TTD_Image_URL);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={selfTtdBusy}
+                    onClick={async () => {
+                      setSelfTtdBusy(true);
+                      setPwFeedback(null);
+                      try {
+                        await apiFetch('/api/guru/my-signature', {
+                          method: 'PUT',
+                          body: JSON.stringify({
+                            TTD_Mode: selfTtdMode,
+                            TTD_Image_URL: selfTtdImageUrl,
+                          }),
+                        });
+                        await refreshMe();
+                        setPwFeedback({
+                          type: 'ok',
+                          text: 'Tanda tangan digital laporan berhasil disimpan & disinkronkan ke database.',
+                        });
+                      } catch (err) {
+                        setPwFeedback({
+                          type: 'err',
+                          text: err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan digital.',
+                        });
+                      } finally {
+                        setSelfTtdBusy(false);
+                      }
+                    }}
+                    className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 transition"
+                  >
+                    <CheckCircle2 className="h-4 w-4 text-[#D4AF37]" />
+                    <span>{selfTtdBusy ? 'Menyimpan TTD...' : 'Simpan Tanda Tangan Laporan Saya'}</span>
+                  </button>
+                </div>
+              )}
 
               {/* Change / Reset Password Form */}
               <form onSubmit={handleSelfChangePassword} className="space-y-3">

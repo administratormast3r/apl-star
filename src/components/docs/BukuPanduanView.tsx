@@ -84,40 +84,40 @@ const ROLE_CHAPTERS: Record<UserRole, ChapterTab[]> = {
     { id: 'laporan', label: '4. Laporan & 3 TTD Barcode', icon: FileBarChart2 },
     { id: 'roles', label: '5. 7 Peran & Backup/Restore', icon: ShieldCheck },
     { id: 'database', label: '6. Pengaturan & Database Sync', icon: Database },
-    { id: 'script', label: '7. Script Google (v1.2.8)', icon: Code2 },
+    { id: 'script', label: '7. Script Google (v1.2.9)', icon: Code2 },
     { id: 'api', label: '8. Server 7410, /star/, APK & API', icon: KeyRound },
   ],
   Kepsek: [
-    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil/TTD', icon: Smartphone },
     { id: 'kepsek_monitor', label: '2. Dashboard & Siswa Bermasalah', icon: ShieldAlert },
     { id: 'kepsek_izin', label: '3. Persetujuan Izin Guru & Staf', icon: UserCheck },
-    { id: 'laporan', label: '4. Laporan, Edit & 3 TTD Barcode', icon: FileBarChart2 },
+    { id: 'laporan', label: '4. Laporan, Edit & TTD Digital', icon: FileBarChart2 },
   ],
   WKS: [
-    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil/TTD', icon: Smartphone },
     { id: 'wks_monitor', label: '2. Scan Gerbang, Terlambat & Edit', icon: ShieldAlert },
     { id: 'wks_pelanggaran', label: '3. Pelanggaran & Surat Panggilan', icon: FileBarChart2 },
     { id: 'wks_izin', label: '4. Rekap Izin > 3 Hari & Laporan', icon: UserCheck },
   ],
   Walas: [
-    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil/TTD', icon: Smartphone },
     { id: 'walas_absensi', label: '2. Absensi Kelas, Scan & Manual', icon: CalendarCheck },
     { id: 'walas_izin', label: '3. Persetujuan Izin Kelas (Filter)', icon: UserCheck },
     { id: 'walas_rekap', label: '4. Rekap Bulanan, WA & Laporan', icon: FileBarChart2 },
   ],
   Guru_Mapel: [
-    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil', icon: Smartphone },
+    { id: 'navigasi', label: '1. Navigasi, Sync Header & Profil/TTD', icon: Smartphone },
     { id: 'guru_scan', label: '2. Scan Fingerprint/QR & Mapel', icon: QrCode },
     { id: 'guru_tabel', label: '3. Tabel Kehadiran Mapel & Laporan', icon: FileBarChart2 },
   ],
   Siswa: [
-    { id: 'navigasi', label: '1. Login, Sync Header & Profil', icon: Smartphone },
-    { id: 'absen', label: '2. Fingerprint Attendance & Barcode', icon: Fingerprint },
+    { id: 'navigasi', label: '1. Login, Sync Header & Profil/WA', icon: Smartphone },
+    { id: 'absen', label: '2. Fingerprint HP & Barcode', icon: Fingerprint },
     { id: 'siswa_riwayat', label: '3. Grafik, Validasi & Riwayat', icon: CalendarCheck },
     { id: 'siswa_izin', label: '4. Ajukan Izin/Sakit & Laporan', icon: FileBarChart2 },
   ],
   Ortu: [
-    { id: 'navigasi', label: '1. Login, Sync Header & Dashboard', icon: Smartphone },
+    { id: 'navigasi', label: '1. Login, Sync Header & Profil/WA', icon: Smartphone },
     { id: 'ortu_riwayat', label: '2. Riwayat Anak, Alasan & Log WA', icon: MessageSquare },
     { id: 'ortu_laporan', label: '3. Unduh Laporan Kehadiran (PDF)', icon: FileBarChart2 },
   ],
@@ -144,7 +144,10 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
     name: 'Siswa',
     cols: 'NISN | Nama | Kelas | No_HP_Ortu | NISN_Ortu_Login | Fingerprint_ID | Fingerprint_Template_JSON | QR_Code_Data',
   },
-  { name: 'Guru', cols: 'NIP | Nama_Guru | Role_Guru | Kelas_Wali | Mata_Pelajaran | No_HP_Guru' },
+  {
+    name: 'Guru',
+    cols: 'NIP | Nama_Guru | Role_Guru | Kelas_Wali | Mata_Pelajaran | No_HP_Guru | TTD_Mode | TTD_Image_URL',
+  },
   { name: 'Kelas', cols: 'Nama_Kelas | Tingkat | Wali_Kelas_NIP | Kapasitas' },
   {
     name: 'Presensi',
@@ -156,7 +159,7 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
   },
   {
     name: 'Setting_Sekolah',
-    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_WA_Presensi_Ortu | Auto_Sync_Interval_Min | Spreadsheet_URL | Logo_Sekolah_URL | Banner_Sekolah_URL | Nama_Kepsek | NIP_Kepsek | Nama_WKS | NIP_WKS | TTD_Barcode_Aktif | Role_Permissions | JWT_Secret',
+    cols: 'Nama_Sekolah | Alamat_Sekolah | Latitude_Sekolah | Longitude_Sekolah | Radius_Meter | Jam_Batas_Terlambat | Jam_Pulang_Min | Auto_WA_Presensi_Ortu | Auto_Sync_Interval_Min | Spreadsheet_URL | Logo_Sekolah_URL | Banner_Sekolah_URL | Nama_Kepsek | NIP_Kepsek | TTD_Kepsek_Mode | TTD_Kepsek_Image_URL | Nama_WKS | NIP_WKS | TTD_WKS_Mode | TTD_WKS_Image_URL | TTD_Barcode_Aktif | Role_Permissions | JWT_Secret',
   },
   { name: 'Pelanggaran', cols: 'ID | Tanggal | NISN | Nama | Kelas | Jenis_Pelanggaran | Keterangan | Tindak_Lanjut' },
   { name: 'Log_WA', cols: 'ID | Timestamp | Target_HP | Nama_Penerima | Jenis | Pesan | Status | Detail' },
@@ -166,33 +169,33 @@ const SHEET_HEADERS: Array<{ name: string; cols: string }> = [
 const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: string[] }>> = {
   Admin: [
     {
-      title: 'Database Terpusat Lintas Perangkat, Pull Saat Login & Status Online 1 Menit',
+      title: 'Database Terpusat, Pengaturan Tersembunyi di Login & Status Online 1 Menit',
       points: [
-        'Begitu server lokal (port 7410 atau portal http://tarakanita.ddns.net/star/) terhubung dengan Google Spreadsheet & Apps Script v1.2.8, seluruh komputer/HP lain otomatis mengakses database yang sama tanpa perlu input ulang URL Spreadsheet/Apps Script.',
-        'Setiap proses login otomatis menarik data terbaru dari Google Sheets, dan seluruh perubahan data di semua fitur langsung dikirim (push) seketika secara real-time.',
-        'Status konektivitas Spreadsheet ("Online" / "Offline") diperbarui real-time melalui SSE di side menu, header, serta halaman Database setiap 1 menit (atau via tombol Cek Koneksi), dan seluruh notifikasi otomatis menutup dalam 5 detik.',
+        'Begitu server lokal (port 7410 atau portal http://tarakanita.ddns.net/star/) terhubung dengan Google Spreadsheet & Apps Script v1.2.9, seluruh komputer/HP lain otomatis mengakses database yang sama tanpa input ulang URL Spreadsheet/Apps Script.',
+        'Pada layar Login tersedia Pengaturan Database Tersembunyi (ketuk 5x teks status database/footer atau tekan Ctrl/Cmd+Shift+D lalu verifikasi Passcode Admin) untuk mengatur URL Apps Script, URL Spreadsheet, uji koneksi, dan sinkronisasi awal.',
+        'Setiap proses login otomatis menarik data terbaru dari Google Sheets, seluruh perubahan data di semua fitur langsung dikirim (push) seketika, status Online/Offline diperiksa tiap 1 menit via SSE, dan notifikasi menutup otomatis dalam 5 detik.',
       ],
     },
     {
-      title: 'Logo Yayasan Tarakanita, Data Siswa, Fingerprint & Generate Akun',
+      title: 'Data Siswa, Guru (Banner Minimize & TTD Digital) & Login Cepat Akun Admin',
       points: [
-        'Logo, ikon dashboard, splash screen, login, dan ikon PWA/favicon menggunakan lambang resmi Yayasan Tarakanita secara default (dapat disesuaikan di menu Sekolah, Logo & TTD).',
-        'Data Siswa mendukung Template & Import Excel (.xlsx) dengan preservasi angka 0 di depan NISN serta registrasi sidik jari (Fingerprint_ID & Fingerprint_Template_JSON) via WebAuthn HTTPS, scanner USB, atau Mode Sensor Sekolah untuk HTTP LAN.',
-        'Tombol Generate Akun Siswa & Orang Tua memisahkan akun Siswa di sheet Users_Siswa dan akun Orang Tua di sheet khusus Users_Ortu secara idempoten dan rapi.',
+        'Data Siswa mendukung Template & Import Excel (.xlsx) dengan preservasi angka 0 di depan NISN serta registrasi sidik jari (WebAuthn HTTPS, USB reader, maupun Mode Sensor Sekolah). Siswa juga dapat mendaftarkan/daftar ulang sidik jari mandiri dari HP.',
+        'Halaman Data Guru menyediakan banner Tabel Referensi Kategori Jabatan yang dapat di-minimize, serta pengaturan Tanda Tangan Digital (QR Barcode atau Upload Gambar TTD + Pratinjau) untuk setiap guru, Kepala Sekolah, dan WKS.',
+        'Pada seluruh tabel akun (Manajemen User & Role serta akun di Data Siswa/Guru), tersedia tombol Login khusus Admin untuk masuk langsung ke akun terpilih demi verifikasi/bantuan operasional.',
       ],
     },
     {
-      title: 'Sekolah, Laporan 3 TTD Barcode (KS/WKS/Walas) & Backup 13-Sheet',
+      title: 'Dashboard Grafik Minimize, Laporan Kondisional TTD & Backup 13-Sheet',
       points: [
-        'Pengaturan default SMA Tarakanita Citra Raya (Radius 100 meter, Batas Terlambat 06:55 WIB, Jam Pulang 14:35 WIB) dengan pencarian lokasi pada Peta Leaflet.',
-        'Menu Laporan mendukung filter Bulan/Kelas/Status, Edit Kehadiran, Alasan Keterlambatan, Export Excel (.xlsx), dan PDF lengkap dengan 3 kolom TTD Barcode (Kepala Sekolah, Wakil Kepala Sekolah, dan Wali Kelas).',
-        'Backup & Restore mencakup 13-Sheet (.json/.xlsx) termasuk sheet terpisah Users_Ortu, Log_Aktivitas, dan kolom Fingerprint siswa.',
+        'Panel Grafik Kehadiran Mingguan di Dashboard mendukung tombol Minimize/Tampilkan Grafik dan tampil ter-minimize secara default agar area kerja lebih ringkas.',
+        'Menu Laporan mendukung filter Bulan/Kelas/Status, Edit Kehadiran, Alasan Keterlambatan, Export Excel (.xlsx), dan Export PDF berkop sekolah: saat mencetak Semua Kelas kolom TTD Wali Kelas disembunyikan; saat mencetak per satu kelas, TTD Wali Kelas kelas tersebut ditampilkan bersama TTD KS & WKS.',
+        'Backup & Restore mencakup 13-Sheet (.json/.xlsx) termasuk kolom TTD_Mode/TTD_Image_URL pada Guru & Setting_Sekolah, Users_Ortu, Log_Aktivitas, dan kolom Fingerprint siswa.',
       ],
     },
     {
-      title: 'Database 13-Sheet (Code.gs v1.2.8), Bersihkan Log Aktivitas & WhatsApp Fonnte',
+      title: 'Database 13-Sheet (Code.gs v1.2.9), Cek Versi Update & WhatsApp Fonnte',
       points: [
-        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan status Online/Offline 1 menit, Kirim/Tarik Data cepat, Auto-Sync, struktur 13-Sheet, dan salin Code.gs v1.2.8.',
+        'Menu Database & Fonnte -> Tab Database & Auto-Sync menyatukan status Online/Offline 1 menit, Kirim/Tarik Data cepat, Auto-Sync, struktur 13-Sheet, dan salin Code.gs v1.2.9 (dilengkapi fungsi cekVersiUpdate() & upgradeSchema).',
         'Tab Log Aktivitas Aplikasi mencatat seluruh aktivitas penting dan menyediakan tombol "Bersihkan Log Aktivitas" untuk mengosongkan seluruh riwayat log aktivitas lokal maupun Spreadsheet sekaligus.',
         'Tab Fonnte WhatsApp API mengatur token device Fonnte serta log notifikasi masuk/terlambat/alpa 08:00 yang tersimpan ke sheet Log_WA.',
       ],
@@ -201,24 +204,24 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       title: 'Server Lokal Port 7410, Subpath /star/ & Build APK Otomatis (Node 24 + Java 21)',
       points: [
         'Server lokal sekolah berjalan pada default port 7410 via "npm run server:local" atau "npm run start:local", mendukung subpath http://tarakanita.ddns.net/star/ sekaligus akses langsung LAN.',
-        'Workflow GitHub Actions (.github/workflows/build-apk.yml) berjalan di Node.js 24 & Java 21 untuk mengompilasi Android APK (STAR-Attendance-v1.2.8.apk) otomatis setiap kali ada git push.',
+        'Workflow GitHub Actions (.github/workflows/build-apk.yml) berjalan di Node.js 24 & Java 21 untuk mengompilasi Android APK (STAR-Attendance-v1.2.9.apk) otomatis setiap kali ada git push.',
         'File APK Android siap diunduh dari tab Actions -> Artifacts di GitHub untuk langsung dipasang di HP Android tanpa Google Play Store.',
       ],
     },
   ],
   Kepsek: [
     {
-      title: 'Akses Portal /star/ Terpusat, Status Online 1 Menit & Reset Password',
+      title: 'Akses Portal /star/, Status Online 1 Menit & Pengaturan TTD Digital di Profil',
       points: [
-        'Akses STAR melalui http://tarakanita.ddns.net/star/ (atau IP LAN port 7410) dari komputer atau HP mana pun tanpa input ulang pengaturan database; sistem otomatis menarik data terbaru saat login.',
-        'Side menu dan header atas menampilkan status koneksi Google Spreadsheet secara real-time ("Online" / "Offline", dicek otomatis setiap 1 menit), dan setiap perubahan langsung tersinkron ke database.',
-        'Klik ikon Profil Pengguna di kanan atas untuk melakukan Reset Password langsung tanpa memasukkan password lama; seluruh notifikasi sukses/gagal otomatis tertutup dalam 5 detik.',
+        'Akses STAR melalui http://tarakanita.ddns.net/star/ (atau IP LAN port 7410) tanpa input ulang pengaturan database; sistem otomatis menarik data terbaru saat login dan memperbarui status Online/Offline setiap 1 menit.',
+        'Klik ikon Profil Pengguna di kanan atas untuk melakukan Reset Password langsung tanpa sandi lama maupun mengatur Tanda Tangan Digital Kepala Sekolah (Barcode QR atau Upload Gambar TTD + Pratinjau) untuk cetak laporan.',
+        'Seluruh persetujuan maupun pengaturan TTD langsung dikirim ke database dan Google Sheets; notifikasi sukses/gagal otomatis tertutup dalam 5 detik.',
       ],
     },
     {
-      title: 'Dashboard Eksekutif, Rekap Per Tingkat & Siswa Bermasalah',
+      title: 'Dashboard Eksekutif (Grafik Mingguan Minimize), Rekap Tingkat & Siswa Bermasalah',
       points: [
-        'Pantau grafik tren kehadiran mingguan serta persentase hadir per tingkat (X, XI, XII) secara real-time dengan logo resmi Tarakanita di dashboard.',
+        'Panel Grafik Kehadiran Mingguan tampil ter-minimize secara default agar ringkas; tekan "Tampilkan Grafik" untuk membuka tren 7 hari terakhir serta pantau persentase hadir per tingkat (X, XI, XII).',
         'Pada panel Siswa Bermasalah, gunakan pencarian, filter Kelas, dan Kategori (Alpa >= 2x atau Terlambat >= 3x) serta tinjau Alasan Keterlambatan siswa.',
       ],
     },
@@ -230,28 +233,28 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Laporan Terpadu, Edit Kehadiran & 3 TTD Barcode (KS, WKS, Walas)',
+      title: 'Laporan Terpadu, Edit Kehadiran & TTD Kondisional (Semua Kelas vs Per Kelas)',
       points: [
         'Pada menu Laporan -> Log Presensi Harian, Kepala Sekolah dapat menekan Edit untuk mengoreksi Status, Jam Masuk/Pulang, atau Alasan Keterlambatan siswa.',
-        'Ekspor laporan resmi dalam format Excel atau PDF ber-kop sekolah lengkap dengan 3 kolom TTD Barcode (Kepala Sekolah, Wakil Kepala Sekolah, dan Wali Kelas).',
+        'Ekspor laporan PDF ber-kop sekolah menampilkan TTD Kepala Sekolah & WKS (Barcode/Gambar sesuai pengaturan). Jika mencetak Semua Kelas, kolom TTD Wali Kelas disembunyikan; jika memilih per satu kelas, TTD Wali Kelas ikut ditampilkan.',
       ],
     },
   ],
   WKS: [
     {
-      title: 'Akses Portal /star/ Terpusat, Status Online Real-Time & Reset Password',
+      title: 'Akses Portal /star/, Status Online Real-Time & Pengaturan TTD Digital WKS',
       points: [
         'Buka portal http://tarakanita.ddns.net/star/ atau aplikasi PWA/APK Android tanpa perlu konfigurasi ulang database; saat login sistem langsung menarik data terbaru dari Google Sheets.',
+        'Klik ikon Profil di pojok kanan atas untuk Reset Password tanpa password lama dan mengatur Tanda Tangan Digital WKS Kesiswaan (Barcode QR atau Upload Gambar TTD + Pratinjau).',
         'Side menu dan header menampilkan status Spreadsheet ("Online" / "Offline" per 1 menit) secara real-time; semua notifikasi otomatis tertutup dalam 5 detik.',
-        'Klik ikon Profil di pojok kanan atas untuk Reset Password tanpa password lama dengan fitur tampil/sembunyikan password.',
       ],
     },
     {
-      title: 'Scan Barcode & Fingerprint Gerbang (WIB), Monitoring Terlambat & Edit',
+      title: 'Scan Gerbang (WIB), Grafik Mingguan Minimize, Monitoring Terlambat & Edit',
       points: [
-        'Gunakan menu Scan Barcode & Fingerprint untuk memindai QR siswa atau sidik jari (WebAuthn HTTPS, USB fingerprint reader, maupun Mode Sensor Sekolah di HTTP LAN) pada mode Masuk/Pulang memakai waktu WIB (Asia/Jakarta).',
+        'Gunakan menu Scan Barcode & Fingerprint untuk memindai QR siswa atau sidik jari (WebAuthn HTTPS, USB fingerprint reader, maupun Mode Sensor Sekolah di HTTP LAN) memakai waktu WIB.',
+        'Panel Grafik Kehadiran Mingguan di Dashboard ter-minimize secara default; tekan "Tampilkan Grafik" kapan saja untuk melihat tren 7 hari terakhir.',
         'Di menu Monitoring Terlambat, tinjau alasan keterlambatan siswa, saring daftar berdasarkan Nama/NISN/Kelas/Tanggal, edit presensi, atau klik Kirim Teguran WA (langsung tersinkron ke Sheets).',
-        'Pada bagian Siswa Bermasalah, saring siswa berdasarkan Kelas maupun Kategori (Alpa / Terlambat berulang).',
       ],
     },
     {
@@ -262,27 +265,27 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Rekap Izin (> 3 Hari) & Laporan Sekolah 3 TTD Barcode',
+      title: 'Rekap Izin (> 3 Hari) & Laporan Sekolah dengan TTD Digital Kondisional',
       points: [
         'Saring pengajuan izin panjang (> 3 hari) maupun seluruh izin berdasarkan Status Approve, Jenis, Tanggal, dan Pencarian, lalu klik Setujui atau Tolak.',
-        'Akses menu Laporan untuk mengunduh rekap bulanan PDF/Excel dengan 3 kolom TTD Barcode (Kepala Sekolah, WKS, Wali Kelas).',
+        'Akses menu Laporan untuk mengunduh rekap bulanan PDF/Excel: TTD Kepala Sekolah & WKS tampil sesuai mode (Barcode/Gambar), sementara TTD Wali Kelas tampil otomatis saat mencetak per satu kelas dan disembunyikan saat mencetak Semua Kelas.',
       ],
     },
   ],
   Walas: [
     {
-      title: 'Akses Portal /star/ Terpusat, Status Online Real-Time & Reset Password',
+      title: 'Akses Portal /star/, TTD Digital Wali Kelas & Status Online Real-Time',
       points: [
         'Akses STAR di http://tarakanita.ddns.net/star/ dari perangkat apa pun tanpa setting ulang database. Saat login sistem langsung menarik data terbaru dan status Spreadsheet ("Online" / "Offline") diperbarui tiap 1 menit.',
-        'Gunakan Top Bar ikon cepat untuk Scan Barcode & Fingerprint, Absensi Kelas, Izin Kelas, Kirim WA, atau Laporan; seluruh notifikasi aksi otomatis tertutup dalam 5 detik.',
+        'Klik ikon Profil di pojok kanan atas untuk Reset Password dan mengatur Tanda Tangan Digital Wali Kelas Anda (Barcode QR atau Upload Gambar TTD + Pratinjau) untuk cetakan Laporan kelas.',
       ],
     },
     {
-      title: 'Scan Gerbang, Absensi Kelas Saya, Absen Manual & Edit Kehadiran',
+      title: 'Scan Gerbang, Grafik Mingguan Minimize, Absensi Kelas & Edit Kehadiran',
       points: [
+        'Panel Grafik Kehadiran Mingguan ter-minimize secara default; klik "Tampilkan Grafik" untuk melihat tren 7 hari kelas Anda.',
         'Wali Kelas dapat membantu memindai Barcode (kamera QR dengan auto-fallback kamera depan/belakang) atau Fingerprint siswa melalui menu Scan Barcode & Fingerprint.',
-        'Di menu Absensi Kelas Saya, gunakan Filter Per Hari, Status, Pencarian, serta formulir Absen Manual bila ada siswa yang terkendala perangkat — setiap input langsung dikirim ke database.',
-        'Tekan tombol Edit pada log kehadiran kelas Anda untuk memperbaiki Status, Jam Masuk/Pulang, serta Alasan Keterlambatan siswa.',
+        'Di menu Absensi Kelas Saya, gunakan Filter Per Hari, Status, Pencarian, Absen Manual, dan Edit Kehadiran — setiap input langsung dikirim ke database.',
       ],
     },
     {
@@ -293,51 +296,52 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Rekap Bulanan, Broadcast WA Massal & Laporan 3 TTD Barcode',
+      title: 'Rekap Bulanan, Broadcast WA Massal & Laporan PDF dengan TTD Wali Kelas',
       points: [
         'Gunakan fitur Kirim Rekap WA Kelas (via Fonnte Gateway) atau tombol Antrean WA Pribadi (wa.me langsung dari HP/WhatsApp Web Wali Kelas) pada halaman Absensi Kelas Saya.',
-        'Buka menu Laporan untuk mencetak rekap bulanan atau log harian kelas dalam format Excel/PDF dengan 3 kolom TTD Barcode (Kepala Sekolah, WKS, Wali Kelas).',
+        'Buka menu Laporan untuk mencetak rekap bulanan atau log harian kelas perwalian dalam format Excel/PDF lengkap dengan TTD Kepala Sekolah, WKS, dan TTD Wali Kelas Anda.',
       ],
     },
   ],
   Guru_Mapel: [
     {
-      title: 'Akses Portal /star/ Terpusat, Status Online Real-Time & Reset Password',
+      title: 'Akses Portal /star/, TTD Digital Guru & Status Online Real-Time',
       points: [
         'Login di http://tarakanita.ddns.net/star/ (atau jaringan lokal port 7410 / APK Android) tanpa input ulang link database; data langsung ditarik saat login.',
-        'Side menu dan header menampilkan status Spreadsheet ("Online" / "Offline", dicek otomatis per 1 menit) serta ikon Profil untuk Reset Password; notifikasi aksi menutup otomatis dalam 5 detik.',
+        'Klik ikon Profil di kanan atas untuk Reset Password maupun mengatur Tanda Tangan Digital Guru (Barcode QR atau Upload Gambar TTD + Pratinjau); notifikasi aksi menutup otomatis dalam 5 detik.',
       ],
     },
     {
       title: 'Scan Fingerprint/Barcode Area Sekolah & Mode Cepat Scan QR Mapel',
       points: [
+        'Panel Grafik Kehadiran Mingguan tampil ter-minimize secara default agar tampilan ringkas dan dapat dibuka melalui tombol "Tampilkan Grafik".',
         'Saat bertugas piket gerbang, gunakan menu Scan Barcode & Fingerprint untuk memindai sidik jari siswa (WebAuthn HTTPS, USB reader, atau sensor sekolah) maupun barcode kehadiran (WIB).',
         'Di menu Absensi Per Mapel, pilih Kelas target dan Mata Pelajaran, tentukan Status Cepat, lalu pindai QR siswa atau klik tombol H/T/I/S pada Daftar Siswa Kelas (langsung tersinkron ke database).',
       ],
     },
     {
-      title: 'Tabel Kehadiran Mata Pelajaran, Filter & Laporan 3 TTD Barcode',
+      title: 'Tabel Kehadiran Mata Pelajaran, Filter & Laporan',
       points: [
         'Pada menu Absensi Mapel tersedia ringkasan jumlah Hadir, Terlambat, Izin, Sakit, dan Alpa serta Tabel Kehadiran Mata Pelajaran lengkap.',
-        'Saring tabel berdasarkan Tanggal, Mapel, Status, dan Nama/NISN, serta akses menu Laporan untuk ekspor PDF/Excel ber-3 TTD Barcode.',
+        'Saring tabel berdasarkan Tanggal, Mapel, Status, dan Nama/NISN, serta akses menu Laporan untuk ekspor PDF/Excel.',
       ],
     },
   ],
   Siswa: [
     {
-      title: 'Login Portal /star/ Otomatis, Status Online & Reset Password',
+      title: 'Login Portal /star/, Profil & Ubah No. WhatsApp Orang Tua Mandiri',
       points: [
-        'Buka http://tarakanita.ddns.net/star/ (atau pasang PWA / APK Android), lalu masuk memakai Username/NISN dan Password tanpa perlu mengatur database; data kehadiran terbaru langsung ditarik saat login.',
-        'Side menu dan header menampilkan status konektivitas Google Sheets ("Online" / "Offline" per 1 menit) secara real-time, serta notifikasi hasil aksi otomatis menutup dalam 5 detik.',
-        'Klik Profil di pojok kanan atas untuk Reset Password kapan saja tanpa password lama.',
+        'Buka http://tarakanita.ddns.net/star/ (atau pasang PWA / APK Android), lalu masuk memakai Username/NISN dan Password tanpa perlu mengatur database; data terbaru langsung ditarik saat login.',
+        'Siswa dapat mengubah No. WhatsApp Orang Tua secara mandiri melalui tab Profil maupun modal Profil Saya di pojok kanan atas — perubahan langsung tersimpan ke sheet Siswa, Users_Siswa, dan Users_Ortu.',
+        'Gunakan menu Profil Saya untuk Reset Password kapan saja tanpa password lama; seluruh notifikasi hasil aksi otomatis menutup dalam 5 detik.',
       ],
     },
     {
-      title: 'Fingerprint Attendance (HTTPS & HTTP LAN) serta Barcode Petugas',
+      title: 'Registrasi & Presensi Fingerprint Langsung via HP Siswa serta Barcode',
       points: [
-        'Panel Fingerprint Attendance di Dashboard memakai waktu WIB (Asia/Jakarta): pilih mode Absen Masuk/Pulang, pastikan GPS dalam radius 100m sekolah, lalu sentuh pad sensor sidik jari (otomatis memakai WebAuthn di HTTPS atau Mode Sensor Sekolah yang aman saat diakses via HTTP LAN).',
-        'Jika sidik jari belum terdaftar, pilih jari Anda dan tekan Daftarkan langsung di panel sensor. Bila berstatus Terlambat, isi Alasan Keterlambatan yang muncul di panel.',
-        'Kartu Barcode Presensi Siswa berformat standar STAR tetap tampil di Dashboard untuk dipindai petugas (WKS/Walas/Guru) melalui kamera QR maupun USB barcode reader.',
+        'Siswa bisa langsung mendaftarkan maupun memperbarui ("Ganti Jari / Daftar Ulang HP Ini") sidik jari sendiri melalui HP masing-masing pada panel Fingerprint Attendance di Beranda Absen.',
+        'Untuk absen Masuk/Pulang (WIB), pastikan GPS berada dalam radius sekolah (100m), pilih mode Absen, lalu sentuh pad sensor sidik jari (otomatis memakai WebAuthn di HTTPS atau Mode Sensor Sekolah di HTTP LAN).',
+        'Bila berstatus Terlambat, isi Alasan Keterlambatan yang muncul di panel. Kartu Barcode Presensi Siswa (STAR:<NISN>) tetap tampil untuk dipindai petugas piket.',
       ],
     },
     {
@@ -348,20 +352,20 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Ajukan Izin / Sakit (Keterangan Durasi Hari) & Laporan 3 TTD',
+      title: 'Ajukan Izin / Sakit (Keterangan Durasi Hari) & Laporan Saya',
       points: [
         'Pada formulir Ajukan Izin / Sakit, pilih Jenis Pengajuan (Izin atau Sakit) lalu isi Lama / Durasi Tidak Masuk (Jumlah Hari); pengajuan langsung tersinkron ke Google Sheets.',
-        'Unggah foto surat keterangan bila ada dan pantau status persetujuan serta cetak Laporan pribadi (PDF ber-3 TTD Barcode / Excel) di menu Laporan.',
+        'Unggah foto surat keterangan bila ada dan pantau status persetujuan serta cetak Laporan pribadi (PDF ber-TTD Sekolah & Wali Kelas / Excel) di menu Laporan.',
       ],
     },
   ],
   Ortu: [
     {
-      title: 'Login Portal /star/ Otomatis, Notifikasi Real-Time & Status Online',
+      title: 'Login Portal /star/, Ubah No. WhatsApp Orang Tua & Notifikasi HP Real-Time',
       points: [
         'Buka http://tarakanita.ddns.net/star/ (atau pasang PWA / APK Android) dan masuk memakai akun Orang Tua (ortu_<NISN>) tanpa perlu setting link database; data terbaru langsung ditarik saat login.',
-        'Aktifkan Notifikasi Push Perangkat di Dashboard Orang Tua agar langsung menerima pemberitahuan real-time saat ananda absen masuk/pulang atau terlambat (terintegrasi dengan WhatsApp Fonnte dan SSE live stream).',
-        'Side menu dan header menampilkan status Spreadsheet ("Online" / "Offline" per 1 menit) secara langsung, dan setiap notifikasi di layar otomatis menutup dalam 5 detik.',
+        'Orang Tua dapat memperbarui langsung No. WhatsApp Orang Tua melalui tab Profil atau modal Profil Saya di pojok kanan atas agar notifikasi sekolah selalu terkirim ke nomor aktif (langsung tersimpan ke database & Sheets).',
+        'Aktifkan Notifikasi Push Perangkat di Dashboard Orang Tua agar langsung menerima pemberitahuan real-time saat ananda absen masuk/pulang atau terlambat.',
       ],
     },
     {
@@ -372,10 +376,10 @@ const PDF_SECTIONS_BY_ROLE: Record<UserRole, Array<{ title: string; points: stri
       ],
     },
     {
-      title: 'Unduh Laporan Kehadiran Ananda (PDF 3 TTD Barcode & Excel)',
+      title: 'Unduh Laporan Kehadiran Ananda (PDF TTD Sekolah & Walas / Excel)',
       points: [
         'Buka menu Laporan dari side menu atau ikon Top Bar untuk melihat Rekapitulasi Bulanan dan Log Presensi Harian ananda.',
-        'Tekan Export PDF untuk menyimpan laporan resmi sekolah lengkap dengan 3 kolom TTD Barcode (Kepala Sekolah, WKS, Wali Kelas) atau Export Excel untuk arsip pribadi.',
+        'Tekan Export PDF untuk menyimpan laporan resmi sekolah lengkap dengan TTD Kepala Sekolah, WKS, dan Wali Kelas ananda (sesuai format Barcode/Gambar) atau Export Excel untuk arsip pribadi.',
       ],
     },
   ],
@@ -545,7 +549,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               roleLabel={roleLabel}
               caption={
                 role === 'Admin'
-                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.8) terhubung terpusat untuk semua komputer/perangkat tanpa input ulang.'
+                  ? 'Tampilan Login Admin: Database Google Spreadsheet 13-Sheet (v1.2.9) terhubung terpusat, lengkap dengan pengaturan database tersembunyi (5x ketuk status/footer atau Ctrl+Shift+D).'
                   : `Tampilan Login ${roleLabel}: Langsung masuk via portal http://tarakanita.ddns.net/star/ — data otomatis ditarik saat login tanpa setting database.`
               }
             />
@@ -553,18 +557,24 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               variant="header_sync"
               role={role}
               roleLabel={roleLabel}
-              caption={`Side menu lipat dengan status Online/Offline 1 menit, indikator sinkronisasi di header atas, pintasan ${roleLabel}, serta dialog Reset Password dengan ikon Mata.`}
+              caption={`Side menu lipat dengan status Online/Offline 1 menit, indikator sinkronisasi di header atas, pintasan ${roleLabel}, serta dialog Profil Saya (Reset Password${
+                role === 'Siswa' || role === 'Ortu'
+                  ? ' & Ubah No. WA Ortu'
+                  : role === 'Kepsek' || role === 'WKS' || role === 'Walas' || role === 'Guru_Mapel'
+                    ? ' & Pengaturan TTD Digital'
+                    : ''
+              }).`}
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Navigasi, Status Online Real-Time &amp; Reset Password untuk {roleLabel}
+              Navigasi, Status Online Real-Time &amp; Profil Pengguna untuk {roleLabel}
             </h3>
 
             {role === 'Admin' ? (
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  1. Database Terpusat Lintas Perangkat &amp; Pull Otomatis Saat Login
+                  1. Database Terpusat, Pengaturan Tersembunyi di Login &amp; Login Cepat Akun
                 </p>
                 <ul className="list-disc pl-5 space-y-1 text-xs">
                   <li>
@@ -573,13 +583,13 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     database yang sama tanpa perlu mengatur ulang link Database maupun Apps Script.
                   </li>
                   <li>
-                    Saat login, sistem otomatis menarik data terbaru dari Google Sheets, dan seluruh perubahan data di
-                    semua fitur langsung dikirim (push) ke database.
+                    Di layar Login terdapat modal <strong>Pengaturan Database Tersembunyi</strong> (buka dengan mengetuk
+                    <strong>5x</strong> teks status/footer atau menekan <code>Ctrl/Cmd + Shift + D</code> lalu Passcode Admin).
                   </li>
                   <li>
-                    Akun hasil generate awal memakai <strong>Password = Username</strong> (termasuk NISN berawalan angka{' '}
-                    <code>0</code> seperti <code>0012345678</code> &amp; <code>ortu_0012345678</code>), dan sistem otomatis
-                    menyarankan penggantian password saat login pertama kali.
+                    Saat login, sistem otomatis menarik data terbaru dari Google Sheets, dan pada tabel akun di menu{' '}
+                    <strong>Manajemen User &amp; Role</strong> (serta Data Siswa/Guru) Admin memiliki tombol{' '}
+                    <strong>Login</strong> untuk masuk langsung ke akun pengguna lain.
                   </li>
                 </ul>
               </div>
@@ -628,12 +638,29 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                3. Reset Password dengan Ikon Lihat Sandi (Tanpa Password Lama)
+                3. Reset Password,{' '}
+                {role === 'Siswa' || role === 'Ortu'
+                  ? 'Ubah No. WhatsApp Orang Tua'
+                  : role === 'Kepsek' || role === 'WKS' || role === 'Walas' || role === 'Guru_Mapel'
+                    ? 'Pengaturan Tanda Tangan Digital (TTD)'
+                    : 'Pengaturan Profil'}
               </p>
               <p className="text-xs">
                 Klik ikon <strong>Profil Pengguna</strong> di pojok kanan atas lalu pilih{' '}
-                <strong>Profil Saya &amp; Reset Password</strong>. Masukkan Password Baru &amp; Konfirmasi tanpa perlu
-                password lama, dan tekan ikon <strong>Mata</strong> di kanan kotak input untuk mengecek ketikan sandi.
+                <strong>Profil Saya &amp; Reset Password</strong> untuk mengganti sandi tanpa password lama (dilengkapi
+                ikon <strong>Mata</strong>).{' '}
+                {(role === 'Siswa' || role === 'Ortu') && (
+                  <>
+                    Anda juga dapat langsung memperbarui <strong>No. WhatsApp Orang Tua</strong> di modal Profil Saya
+                    atau lewat tab <strong>Profil</strong> di menu utama agar notifikasi sekolah terkirim ke nomor aktif.
+                  </>
+                )}
+                {(role === 'Kepsek' || role === 'WKS' || role === 'Walas' || role === 'Guru_Mapel') && (
+                  <>
+                    Di dalam modal Profil Saya tersedia pembuat <strong>Tanda Tangan Digital Cetak Laporan</strong>{' '}
+                    (pilih <em>TTD QR Barcode</em> atau <em>Upload Gambar TTD</em> beserta pratinjau langsung) yang otomatis tersimpan ke database &amp; Google Sheets.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -667,24 +694,25 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             </div>
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                B. Pencarian, Sortir Kolom, Bulk Edit, Hapus Masal &amp; Generate Akun
+                B. Pencarian, Sortir, Bulk Edit, Login Cepat &amp; Tabel Referensi Jabatan
               </p>
               <p>
                 Gunakan kotak pencarian, dropdown sortir, dan centang baris untuk <strong>Edit Massal</strong> atau{' '}
-                <strong>Hapus Terpilih</strong>. Tombol <strong>Generate Akun Siswa &amp; Ortu</strong> serta{' '}
-                <strong>Generate Akun Guru &amp; Walas</strong> tersedia di bagian atas tabel akun bawah (Password awal
-                otomatis disamakan dengan Username, dan jika dijalankan berulang kali, akun yang sudah terbuat otomatis
-                dilewati tanpa duplikasi).
+                <strong>Hapus Terpilih</strong>. Di halaman Data Guru, banner{' '}
+                <strong>Tabel Referensi Kategori Jabatan (Role_Guru)</strong> dapat di-<em>minimize</em> agar daftar guru
+                lebih lega. Pada tabel akun, tombol <strong>Login</strong> (khusus Admin) memungkinkan Admin langsung
+                masuk ke akun pilihan.
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
               <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                C. Registrasi Biometrik Fingerprint Siswa
+                C. Registrasi Fingerprint Siswa &amp; TTD Digital Guru / KS / WKS
               </p>
               <p>
-                Tekan tombol <strong>Sidik Jari</strong> pada baris siswa untuk mendaftarkan atau mereset{' '}
-                <code>Fingerprint_ID</code> &amp; <code>Fingerprint_Template_JSON</code> menggunakan sensor WebAuthn
-                perangkat, scanner fingerprint USB, atau Mode Sensor Sekolah.
+                Admin dapat mendaftarkan/mereset sidik jari siswa di tabel Data Siswa (selain siswa mendaftarkan sendiri
+                dari HP masing-masing). Pada form tambah/edit Guru (termasuk Kepsek, WKS, Wali Kelas, dan Guru Mapel),
+                tersedia menu <strong>Tanda Tangan Digital</strong> (QR Barcode atau Upload Gambar TTD + Pratinjau) untuk
+                keperluan cetak laporan PDF.
               </p>
             </div>
           </div>
@@ -715,9 +743,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 dan cepat.
               </li>
               <li>
-                <strong>Registrasi Jari Mandiri / Admin:</strong> Jika sidik jari belum terdaftar, pilih jari (mis.{' '}
-                <em>Jempol Kanan</em>) lalu tekan tombol pendaftaran di panel Fingerprint Attendance atau melalui menu Data
-                Siswa Admin.
+                <strong>Registrasi &amp; Daftar Ulang Sidik Jari Mandiri via HP Siswa:</strong> Siswa dapat mendaftarkan
+                sidik jari langsung lewat HP masing-masing di panel <strong>Fingerprint Attendance</strong> (pilih jari lalu
+                sentuh sensor). Jika siswa berganti HP atau ingin mengganti jari, klik tombol{' '}
+                <strong>Ganti Jari / Daftar Ulang HP Ini</strong> di panel tersebut. Admin juga dapat mengelola/reset
+                sidik jari lewat menu Data Siswa.
               </li>
               <li>
                 <strong>Alasan Keterlambatan &amp; Barcode Pendamping:</strong> Bila masuk melewati batas jam tepat waktu,
@@ -749,14 +779,14 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               variant="laporan_ttd"
               role={role}
               roleLabel={roleLabel}
-              caption="Halaman Laporan STAR lengkap dengan filter Bulan/Kelas/Status, metode Fingerprint/Barcode, Alasan Keterlambatan, tombol Edit, serta 3 QR Barcode pengesahan (Kepsek, WKS, dan Wali Kelas)."
+              caption="Halaman Laporan STAR lengkap dengan filter Bulan/Kelas/Status, metode Fingerprint/Barcode, Alasan Keterlambatan, tombol Edit, serta TTD Digital (Barcode/Gambar) Kepala Sekolah, WKS, dan Wali Kelas."
             />
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
             <div className="flex items-center gap-2">
               <QrCode className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Laporan Terpadu, Edit Kehadiran &amp; 3 TTD Barcode (KS, WKS, Wali Kelas)
+                Laporan Terpadu, Edit Kehadiran &amp; TTD Digital Kondisional
               </h3>
             </div>
             <ol className="list-decimal pl-5 space-y-2">
@@ -771,10 +801,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 siswa (otomatis tersinkron ke Google Sheets).
               </li>
               <li>
-                Klik <strong>Export Excel (.xlsx)</strong> atau <strong>Export PDF + 3 TTD Barcode</strong> untuk dokumen
-                resmi ber-kop sekolah lengkap dengan 3 kolom tanda tangan pengesahan:{' '}
-                <strong>Kepala Sekolah</strong>, <strong>Wakil Kepala Sekolah</strong>, dan <strong>Wali Kelas</strong>{' '}
-                (tetap tampil lengkap baik saat memilih satu kelas maupun <em>Semua Kelas</em>).
+                Klik <strong>Export Excel (.xlsx)</strong> atau <strong>Export PDF</strong> untuk dokumen resmi ber-kop
+                sekolah: jika mencetak <strong>Semua Kelas / Seluruh Sekolah</strong>, laporan hanya menampilkan TTD{' '}
+                <strong>Kepala Sekolah</strong> &amp; <strong>WKS</strong> (TTD Wali Kelas disembunyikan); jika memilih{' '}
+                <strong>per satu kelas</strong>, TTD <strong>Wali Kelas</strong> yang diatur pada Data Guru ikut
+                ditampilkan otomatis (baik mode QR Barcode maupun Gambar TTD).
               </li>
             </ol>
           </div>
@@ -825,11 +856,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 },
                 {
                   role: '6. Siswa',
-                  desc: 'Panel Fingerprint Attendance (sensor sidik jari + pulse feedback), QR Code dinamis, notifikasi validasi harian, grafik kehadiran bulanan, input alasan keterlambatan & ajukan izin.',
+                  desc: 'Registrasi & presensi Fingerprint langsung via HP sendiri, QR Code dinamis, ubah No. WA Orang Tua mandiri, notifikasi validasi harian, grafik bulanan, alasan terlambat & ajukan izin.',
                 },
                 {
                   role: '7. Orang Tua / Wali',
-                  desc: 'Pantau status validasi ananda real-time, grafik kehadiran bulanan, filter riwayat (termasuk metode Fingerprint & alasan terlambat), cek log WhatsApp Fonnte & unduh Laporan PDF.',
+                  desc: 'Pantau status validasi ananda real-time, ubah No. WA Orang Tua mandiri, grafik kehadiran bulanan, filter riwayat, cek log WhatsApp Fonnte & unduh Laporan PDF.',
                 },
               ].map((r) => (
                 <div
@@ -873,7 +904,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 variant="database_sync"
                 role={role}
                 roleLabel={roleLabel}
-                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menampilkan status Online/Offline real-time (dicek tiap 1 menit), Kirim/Tarik Data cepat, Log Aktivitas + Bersihkan Log, dan Code.gs v1.2.8."
+                caption="Menu Database & Fonnte -> Tab Database & Auto-Sync menampilkan status Online/Offline real-time (dicek tiap 1 menit), Kirim/Tarik Data cepat, Log Aktivitas + Bersihkan Log, dan Code.gs v1.2.9."
               />
             </div>
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -882,7 +913,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               </h3>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
-                  A. Tab Database &amp; Auto-Sync + Tab Log Aktivitas (v1.2.8)
+                  A. Tab Database &amp; Auto-Sync + Tab Log Aktivitas (v1.2.9)
                 </p>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>
@@ -893,8 +924,9 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     <strong>Cek Koneksi</strong>, <strong>Kirim Data</strong>, dan <strong>Tarik Data</strong>.
                   </li>
                   <li>
-                    Setelah server lokal terhubung, komputer/HP lain yang mengakses aplikasi langsung berbagi database
-                    yang sama tanpa perlu menginput link Spreadsheet/Apps Script lagi.
+                    Setelah server lokal terhubung (atau dikonfigurasi via Pengaturan Database tersembunyi di layar Login),
+                    komputer/HP lain yang mengakses aplikasi langsung berbagi database yang sama tanpa perlu menginput link
+                    Spreadsheet/Apps Script lagi.
                   </li>
                   <li>
                     Di tab <strong>Log Aktivitas Aplikasi</strong> tersedia tombol{' '}
@@ -902,22 +934,23 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     aktivitas di server maupun sheet <code>Log_Aktivitas</code>.
                   </li>
                   <li>
-                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.8)</strong> mendukung fast-path{' '}
-                    <code>ping/version</code>, single-sheet ensuring untuk sinkronisasi cepat, serta format kolom Teks Polos (
-                    <code>@</code>) agar NISN berawalan <code>0</code> dan <code>Fingerprint_ID</code> tetap aman.
+                    Kartu <strong>Script Google Apps Script (Code.gs v1.2.9)</strong> mendukung pelacakan versi &amp;
+                    fungsi <code>cekVersiUpdate()</code>, fast-path <code>ping/version</code>, single-sheet ensuring,
+                    kolom TTD digital, serta format kolom Teks Polos (<code>@</code>).
                   </li>
                 </ol>
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 space-y-1.5">
                 <p className="inline-flex items-center gap-1.5 font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
                   <Settings className="h-3.5 w-3.5" />
-                  <span>B. Sekolah, Logo Tarakanita, Peta Cari Lokasi &amp; Pejabat TTD</span>
+                  <span>B. Sekolah, Logo Tarakanita, Peta Cari Lokasi &amp; TTD Digital Pejabat</span>
                 </p>
                 <p>
                   Pada menu <strong>Sekolah, Logo &amp; TTD</strong>, identitas bawaan adalah{' '}
                   <strong>SMA Tarakanita Citra Raya</strong> dengan logo resmi Yayasan Tarakanita sebagai default (Radius{' '}
                   <strong>100m</strong>, Terlambat <strong>06:55</strong>, Pulang Min <strong>14:35</strong>). Ketik nama
-                  lokasi pada kolom pencarian Peta Geofencing, atur Pejabat TTD (Kepala Sekolah &amp; WKS), lalu tekan{' '}
+                  lokasi pada kolom pencarian Peta Geofencing, atur Pejabat TTD beserta mode TTD (QR Barcode atau Upload
+                  Gambar TTD + Pratinjau) untuk Kepala Sekolah &amp; WKS, lalu tekan{' '}
                   <strong>Simpan Seluruh Pengaturan</strong> (langsung sinkron ke database &amp; notifikasi auto-tutup 5
                   detik).
                 </p>
@@ -929,7 +962,7 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             <div className="px-5 py-3.5 flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.8)
+                Struktur Kolom 13-Sheet Google Spreadsheet (Code.gs v1.2.9)
               </h4>
             </div>
             {SHEET_HEADERS.map((s) => (
@@ -957,10 +990,10 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.8</code>) — Siap Copy-Paste
+                Kode Lengkap Google Apps Script (<code>Code.gs v1.2.9</code>) — Siap Copy-Paste
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Mendukung fast-path <code>ping/version</code> 1 menit, single-sheet memastikan sinkronisasi lebih cepat, 13-Sheet (termasuk <code>Users_Ortu</code>, <code>Log_WA</code>, <code>Log_Aktivitas</code>, <code>Role_Permissions</code>, dan <code>Alasan_Terlambat</code>), format Teks Polos (<code>@</code>), URL portal <code>http://tarakanita.ddns.net/star/</code> (port <code>7410</code>), serta cek Alpa jam 08:00.
+                Mendukung pelacakan versi &amp; pembaruan skema (<code>cekVersiUpdate</code> / <code>action=update</code>), kolom TTD digital <code>Guru</code> &amp; <code>Setting_Sekolah</code>, fast-path <code>ping/version</code> 1 menit, 13-Sheet, format Teks Polos (<code>@</code>), URL portal <code>http://tarakanita.ddns.net/star/</code> (port <code>7410</code>), serta cek Alpa jam 08:00.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -993,10 +1026,11 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               Simpan.
             </li>
             <li>
-              Jalankan fungsi <code>setupSheets</code> untuk membuat seluruh 13 sheet otomatis, lalu{' '}
+              Jalankan fungsi <code>setupSheets</code> atau <code>cekVersiUpdate</code> untuk memperbarui header seluruh
+              13 sheet (termasuk kolom TTD digital) tanpa menghapus data, lalu{' '}
               <strong>Deploy &rarr; Manage deployments &rarr; Edit &rarr; New version</strong> (atau{' '}
               <em>New deployment</em> dengan <em>Execute as: Me</em>, <em>Who has access: Anyone</em>) agar versi{' '}
-              <code>1.2.8</code> aktif.
+              <code>1.2.9</code> aktif.
             </li>
           </ol>
 
@@ -1090,13 +1124,13 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                     <strong>Alur Kerja Otomatis:</strong> File workflow <code>.github/workflows/build-apk.yml</code> memakai Node.js 24 &amp; Java 21, mengompilasi kode web ke <code>dist</code> (dengan base path relatif), menyinkronkan proyek Capacitor Android, dan memaketkan file <strong>APK Debug</strong>.
                   </li>
                   <li>
-                    <strong>Unduh APK Instan:</strong> Buka tab <strong>Actions</strong> pada repository GitHub Anda &rarr; klik run workflow terbaru &rarr; unduh file di bagian <strong>Artifacts: STAR-Attendance-APK</strong> (<code>STAR-Attendance-v1.2.8.apk</code>).
+                    <strong>Unduh APK Instan:</strong> Buka tab <strong>Actions</strong> pada repository GitHub Anda &rarr; klik run workflow terbaru &rarr; unduh file di bagian <strong>Artifacts: STAR-Attendance-APK</strong> (<code>STAR-Attendance-v1.2.9.apk</code>).
                   </li>
                   <li>
                     <strong>Izin Perangkat Terpadu:</strong> APK otomatis dilengkapi izin Kamera, GPS Geofencing, Sensor Fingerprint / Biometrik WebAuthn, serta koneksi HTTP lancar ke <code>http://tarakanita.ddns.net/star/</code> maupun server lokal port 7410.
                   </li>
                   <li>
-                    <strong>Rilis Otomatis (Opsional):</strong> Jika Anda push dengan tag git (contoh <code>git tag v1.2.8 &amp;&amp; git push origin v1.2.8</code>), GitHub Actions langsung menerbitkan GitHub Release resmi berlampirkan file <code>.apk</code> siap unduh.
+                    <strong>Rilis Otomatis (Opsional):</strong> Jika Anda push dengan tag git (contoh <code>git tag v1.2.9 &amp;&amp; git push origin v1.2.9</code>), GitHub Actions langsung menerbitkan GitHub Release resmi berlampirkan file <code>.apk</code> siap unduh.
                   </li>
                 </ol>
               </div>
@@ -1186,8 +1220,10 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             </h3>
             <ul className="list-disc pl-5 space-y-2">
               <li>
-                <strong>Tren Kehadiran Mingguan &amp; Per Tingkat:</strong> Pantau grafik batang kehadiran harian (hasil
-                Fingerprint Attendance maupun Scan Barcode Petugas) serta bar persentase hadir setiap tingkat (X, XI, XII).
+                <strong>Grafik Mingguan (Minimize Default) &amp; Per Tingkat:</strong> Panel{' '}
+                <strong>Grafik Kehadiran Mingguan</strong> tampil ter-<em>minimize</em> secara default agar ringkas — klik{' '}
+                <strong>Tampilkan Grafik</strong> untuk melihat tren 7 hari terakhir serta pantau bar persentase hadir per
+                tingkat (X, XI, XII).
               </li>
               <li>
                 <strong>Filter Halaman Siswa Bermasalah &amp; Alasan Keterlambatan:</strong> Gunakan kotak pencarian{' '}
@@ -1195,10 +1231,10 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 (Alpa &ge; 3x atau Terlambat &ge; 3x) serta tinjau alasan keterlambatan yang tercatat.
               </li>
               <li>
-                <strong>Indikator Online 1 Menit &amp; Sinkronisasi Langsung:</strong> Status konektivitas Google
-                Spreadsheet (<strong>Online</strong> / <strong>Offline</strong>) diperbarui setiap 1 menit secara
-                real-time di side menu &amp; header. Seluruh persetujuan atau koreksi presensi langsung terkirim ke
-                database dan notifikasi tertutup otomatis dalam 5 detik.
+                <strong>TTD Digital &amp; Indikator Online 1 Menit:</strong> Atur TTD Kepala Sekolah (QR Barcode atau Upload
+                Gambar TTD + Pratinjau) di menu <strong>Profil Saya</strong>. Status konektivitas Google Spreadsheet (
+                <strong>Online</strong> / <strong>Offline</strong>) diperbarui setiap 1 menit secara real-time di side menu
+                &amp; header.
               </li>
             </ul>
           </div>
@@ -1255,9 +1291,15 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
                 <strong>Kirim Teguran WA</strong> ke orang tua.
               </li>
               <li>
-                <strong>Edit Kehadiran &amp; Status Online 1 Menit:</strong> Klik tombol <strong>Edit</strong> pada baris
-                presensi untuk mengoreksi Status atau Jam Masuk/Pulang (langsung dikirim ke database). Status{' '}
-                <strong>Online / Offline</strong> terpantau setiap 1 menit di header dan side menu.
+                <strong>Edit Kehadiran, Grafik Mingguan &amp; Status Online 1 Menit:</strong> Klik tombol{' '}
+                <strong>Edit</strong> pada baris presensi untuk mengoreksi Status atau Jam Masuk/Pulang (langsung
+                dikirim ke database). Panel <strong>Grafik Kehadiran Mingguan</strong> secara default tampil ringkas
+                (<em>minimized</em>) dan bisa diperluas kapan saja lewat tombol <strong>Tampilkan Grafik</strong>,
+                sedangkan status <strong>Online / Offline</strong> terpantau setiap 1 menit di header &amp; side menu.
+              </li>
+              <li>
+                <strong>TTD Digital WKS Kesiswaan:</strong> Di menu <strong>Profil Saya</strong>, atur TTD WKS (QR
+                Barcode atau Upload Gambar TTD + Pratinjau) untuk pengesahan dokumen resmi dan laporan PDF.
               </li>
             </ul>
           </div>
@@ -1285,24 +1327,27 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
 
       {chapter === 'wks_izin' && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            Rekap Izin (&gt; 3 Hari) dengan Filter &amp; Laporan 3 TTD Barcode
-          </h3>
-          <ul className="list-disc pl-5 space-y-2">
-            <li>
-              Pada menu <strong>Rekap Izin</strong>, gunakan filter Pencarian (Nama/NISN/Kelas/Alasan), Status Approve,
-              Jenis (Izin/Sakit), dan Tanggal untuk memantau pengajuan izin panjang (&gt; 3 hari) maupun izin guru/staf.
-            </li>
-            <li>
-              Tekan <strong>Setujui</strong> atau <strong>Tolak</strong> pada baris berstatus Pending (langsung tersinkron
-              ke Google Sheets).
-            </li>
-            <li>
-              Akses menu <strong>Laporan</strong> untuk menyaring data bulanan seluruh kelas, mengedit kehadiran jika ada
-              koreksi, dan mengunduh PDF/Excel lengkap dengan <strong>3 kolom TTD Barcode (Kepala Sekolah, WKS, dan Wali Kelas)</strong>.
-            </li>
-          </ul>
-        </div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Rekap Izin (&gt; 3 Hari) dengan Filter &amp; Laporan TTD Dinamis
+            </h3>
+            <ul className="list-disc pl-5 space-y-2">
+              <li>
+                Pada menu <strong>Rekap Izin</strong>, gunakan filter Pencarian (Nama/NISN/Kelas/Alasan), Status Approve,
+                Jenis (Izin/Sakit), dan Tanggal untuk memantau pengajuan izin panjang (&gt; 3 hari) maupun izin guru/staf.
+              </li>
+              <li>
+                Tekan <strong>Setujui</strong> atau <strong>Tolak</strong> pada baris berstatus Pending (langsung tersinkron
+                ke Google Sheets).
+              </li>
+              <li>
+                Akses menu <strong>Laporan</strong> untuk menyaring data bulanan seluruh kelas, mengedit kehadiran jika ada
+                koreksi, dan mengunduh PDF/Excel. Saat mencetak <strong>per kelas tertentu</strong>, PDF menampilkan{' '}
+                <strong>3 kolom TTD</strong> (Kepala Sekolah, WKS, dan Wali Kelas sesuai pengaturan QR Barcode atau
+                Gambar TTD); saat mencetak <strong>Semua Kelas</strong>, kolom TTD Wali Kelas otomatis ditiadakan agar
+                dokumen tetap rapi.
+              </li>
+            </ul>
+          </div>
       )}
 
       {/* ==================== WALAS CHAPTERS ==================== */}
@@ -1374,7 +1419,8 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             </li>
             <li>
               Buka menu <strong>Laporan</strong> untuk menyaring rekap bulanan khusus kelas Anda dan mengekspor laporan
-              PDF/Excel lengkap dengan <strong>3 kolom TTD Barcode (Kepala Sekolah, WKS, dan Wali Kelas)</strong>.
+              PDF/Excel lengkap dengan TTD Kepala Sekolah, WKS, dan <strong>TTD Wali Kelas Anda</strong> (sesuai
+              pengaturan QR Barcode atau Gambar TTD di menu <strong>Profil Saya</strong> maupun Data Guru).
             </li>
           </ul>
         </div>
@@ -1432,12 +1478,17 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               <strong>Filter Mapel</strong> (khusus mata pelajaran yang Anda ketik atau seluruh sesi mapel),{' '}
               <strong>Status</strong>, dan pencarian <strong>Nama / NISN</strong>.
             </li>
-            <li>
-              Buka menu <strong>Laporan</strong> dari side menu atau Top Bar untuk melihat rekap bulanan siswa dan
-              mencetak laporan PDF (dengan 3 kolom TTD Barcode) atau Excel.
-            </li>
-          </ul>
-        </div>
+              <li>
+                Buka menu <strong>Laporan</strong> dari side menu atau Top Bar untuk melihat rekap bulanan siswa dan
+                mencetak laporan PDF (menampilkan <strong>TTD Wali Kelas per kelas</strong> atau hanya Kepala Sekolah &amp;
+                WKS saat mencetak <strong>Semua Kelas</strong>, sesuai pengaturan QR Barcode/Gambar TTD) maupun Excel.
+              </li>
+              <li>
+                Di menu <strong>Profil Saya</strong>, Guru Mapel juga dapat membuat TTD QR Barcode atau mengunggah gambar
+                tanda tangan dengan pratinjau langsung.
+              </li>
+            </ul>
+          </div>
       )}
 
       {/* ==================== SISWA CHAPTERS ==================== */}
@@ -1457,21 +1508,20 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
             </h3>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
-                <strong>Status Validasi &amp; Grafik Kedisiplinan di Dashboard:</strong> Bagian atas Dashboard langsung
-                menampilkan logo resmi Tarakanita, notifikasi apakah absensi hari ini sudah tervalidasi atau memerlukan
-                pengecekan, grafik persentase kehadiran bulanan, serta panel <strong>Fingerprint Attendance</strong>.
+                <strong>Status Validasi, Grafik Bulanan &amp; Fingerprint via HP:</strong> Bagian atas Dashboard langsung
+                menampilkan logo resmi Tarakanita, notifikasi apakah absensi hari ini sudah tervalidasi, grafik persentase
+                kehadiran bulanan, serta panel <strong>Fingerprint Attendance</strong> tempat siswa dapat mendaftarkan
+                maupun memperbarui sidik jari langsung dari HP masing-masing.
               </li>
               <li>
-                <strong>Filter Riwayat Kehadiran:</strong> Di menu <strong>Riwayat Absen</strong>, gunakan kotak{' '}
-                <strong>Cari Tanggal / Metode / Mapel</strong>, dropdown <strong>Semua Status</strong>, dan{' '}
-                <strong>Tanggal</strong> untuk melihat jam masuk/pulang WIB, alasan keterlambatan, dan metode (
-                <code>GPS+Fingerprint (Mandiri)</code>, <code>Scan Fingerprint Petugas</code>, atau{' '}
-                <code>Scan Barcode Petugas</code>).
+                <strong>Ubah No. WhatsApp Orang Tua di Tab Profil:</strong> Melalui tab <strong>Profil</strong> (atau ikon
+                Profil di pojok kanan atas), siswa dapat melihat maupun memperbarui <strong>No. WhatsApp Orang Tua</strong>{' '}
+                yang otomatis tersinkron ke database &amp; Google Sheets.
               </li>
               <li>
-                <strong>Status Online 1 Menit &amp; Notifikasi 5 Detik:</strong> Indikator Google Sheets di side menu dan
-                header diperiksa otomatis setiap 1 menit (<strong>Online</strong> / <strong>Offline</strong> /{' '}
-                <strong>Pending Sync</strong>), serta setiap notifikasi otomatis menutup dalam 5 detik.
+                <strong>Filter Riwayat Kehadiran &amp; Status Online 1 Menit:</strong> Di menu <strong>Riwayat Absen</strong>,
+                saring jam masuk/pulang WIB, alasan terlambat, dan metode (<code>GPS+Fingerprint (Mandiri)</code> /{' '}
+                <code>Scan Petugas</code>). Indikator Google Sheets di side menu &amp; header diperiksa tiap 1 menit.
               </li>
             </ol>
           </div>
@@ -1514,14 +1564,14 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
           </div>
           <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Status Validasi, Filter Riwayat (Fingerprint &amp; Alasan) &amp; Log WA
+              Status Validasi, Edit No. WA Orang Tua, Filter Riwayat &amp; Log WA
             </h3>
             <ol className="list-decimal pl-5 space-y-2">
               <li>
-                <strong>Dashboard Pemantauan Real-Time:</strong> Halaman utama Orang Tua otomatis menarik data terbaru
-                saat login, menampilkan banner status validasi harian ananda, grafik persentase kehadiran bulanan, serta
-                status Spreadsheet (<strong>Online</strong> / <strong>Offline</strong> tiap 1 menit) di side menu dan
-                header atas.
+                <strong>Dashboard Pemantauan Real-Time &amp; Ubah No. WA Aktif:</strong> Halaman utama Orang Tua otomatis
+                menarik data terbaru saat login dan menampilkan banner validasi harian ananda. Orang Tua dapat memperbarui{' '}
+                <strong>No. WhatsApp Orang Tua</strong> kapan saja di tab <strong>Profil</strong> atau modal{' '}
+                <strong>Profil Saya</strong> (langsung tersimpan ke database &amp; Google Sheets).
               </li>
               <li>
                 <strong>Filter Riwayat Kehadiran Anak:</strong> Di menu <strong>Riwayat Absen</strong>, saring catatan
@@ -1552,8 +1602,8 @@ export const BukuPanduanView: React.FC<BukuPanduanViewProps> = ({ username }) =>
               jam masuk dan jam pulang ananda setiap hari.
             </li>
             <li>
-              Klik <strong>Export PDF</strong> untuk mengunduh laporan resmi sekolah lengkap dengan{' '}
-              <strong>3 kolom TTD Barcode (Kepala Sekolah, WKS, dan Wali Kelas)</strong>, atau{' '}
+              Klik <strong>Export PDF</strong> untuk mengunduh laporan resmi sekolah lengkap dengan pengesahan TTD{' '}
+              <strong>Kepala Sekolah, WKS, dan Wali Kelas</strong> ananda (sesuai mode Barcode/Gambar), atau{' '}
               <strong>Export Excel (.xlsx)</strong> untuk arsip keluarga.
             </li>
           </ol>

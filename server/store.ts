@@ -173,8 +173,12 @@ const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Banner_Sekolah_URL: '/src/assets/images/school_banner_tarakanita_1796395716030.jpg',
   Nama_Kepsek: '',
   NIP_Kepsek: '',
+  TTD_Kepsek_Mode: 'barcode',
+  TTD_Kepsek_Image_URL: '',
   Nama_WKS: '',
   NIP_WKS: '',
+  TTD_WKS_Mode: 'barcode',
+  TTD_WKS_Image_URL: '',
   TTD_Barcode_Aktif: true,
   Alamat_Sekolah: 'Jl. Evergreen Timur No. 1, Desa Ciakar, Kecamatan Panongan, Kabupaten Tangerang, Banten 15710',
   Auto_Sync_Interval_Min: 5,
@@ -506,9 +510,18 @@ export function syncDerivedPejabatFromGuru(
   if (targetKepsek) {
     const nextNama = targetKepsek.Nama_Guru.trim();
     const nextNip = targetKepsek.NIP.trim();
-    if (db.Setting_Sekolah.Nama_Kepsek !== nextNama || db.Setting_Sekolah.NIP_Kepsek !== nextNip) {
+    const nextTtdMode = targetKepsek.TTD_Mode === 'image' && targetKepsek.TTD_Image_URL ? 'image' : 'barcode';
+    const nextTtdImage = (targetKepsek.TTD_Image_URL || '').trim();
+    if (
+      db.Setting_Sekolah.Nama_Kepsek !== nextNama ||
+      db.Setting_Sekolah.NIP_Kepsek !== nextNip ||
+      (db.Setting_Sekolah.TTD_Kepsek_Mode || 'barcode') !== nextTtdMode ||
+      (db.Setting_Sekolah.TTD_Kepsek_Image_URL || '') !== nextTtdImage
+    ) {
       db.Setting_Sekolah.Nama_Kepsek = nextNama;
       db.Setting_Sekolah.NIP_Kepsek = nextNip;
+      db.Setting_Sekolah.TTD_Kepsek_Mode = nextTtdMode;
+      db.Setting_Sekolah.TTD_Kepsek_Image_URL = nextTtdImage;
       changed = true;
     }
   } else if (options?.removedKepsek) {
@@ -519,6 +532,8 @@ export function syncDerivedPejabatFromGuru(
     if ((prevNama && curNama === prevNama) || (prevNip && curNip === prevNip)) {
       db.Setting_Sekolah.Nama_Kepsek = '';
       db.Setting_Sekolah.NIP_Kepsek = '';
+      db.Setting_Sekolah.TTD_Kepsek_Mode = 'barcode';
+      db.Setting_Sekolah.TTD_Kepsek_Image_URL = '';
       changed = true;
     }
   }
@@ -531,9 +546,18 @@ export function syncDerivedPejabatFromGuru(
   if (targetWks) {
     const nextNama = targetWks.Nama_Guru.trim();
     const nextNip = targetWks.NIP.trim();
-    if (db.Setting_Sekolah.Nama_WKS !== nextNama || db.Setting_Sekolah.NIP_WKS !== nextNip) {
+    const nextTtdMode = targetWks.TTD_Mode === 'image' && targetWks.TTD_Image_URL ? 'image' : 'barcode';
+    const nextTtdImage = (targetWks.TTD_Image_URL || '').trim();
+    if (
+      db.Setting_Sekolah.Nama_WKS !== nextNama ||
+      db.Setting_Sekolah.NIP_WKS !== nextNip ||
+      (db.Setting_Sekolah.TTD_WKS_Mode || 'barcode') !== nextTtdMode ||
+      (db.Setting_Sekolah.TTD_WKS_Image_URL || '') !== nextTtdImage
+    ) {
       db.Setting_Sekolah.Nama_WKS = nextNama;
       db.Setting_Sekolah.NIP_WKS = nextNip;
+      db.Setting_Sekolah.TTD_WKS_Mode = nextTtdMode;
+      db.Setting_Sekolah.TTD_WKS_Image_URL = nextTtdImage;
       changed = true;
     }
   } else if (options?.removedWks) {
@@ -544,6 +568,8 @@ export function syncDerivedPejabatFromGuru(
     if ((prevNama && curNama === prevNama) || (prevNip && curNip === prevNip)) {
       db.Setting_Sekolah.Nama_WKS = '';
       db.Setting_Sekolah.NIP_WKS = '';
+      db.Setting_Sekolah.TTD_WKS_Mode = 'barcode';
+      db.Setting_Sekolah.TTD_WKS_Image_URL = '';
       changed = true;
     }
   }
@@ -889,10 +915,11 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
   }
 
   if (Array.isArray(sheetsData.Guru) && sheetsData.Guru.length > 0) {
+    const prevGuruByKey = new Map(db.Guru.map((g) => [getGuruIdentityKey(g), g]));
     db.Guru = dedupeByKey(
       sheetsData.Guru.map((raw) => {
         const r = raw as Record<string, unknown>;
-        return {
+        const record: SheetGuru = {
           NIP: normalizeGuruNip(r.NIP),
           Nama_Guru: String(r.Nama_Guru || '').trim(),
           Role_Guru: (String(r.Role_Guru || 'Mapel') as SheetGuru['Role_Guru']),
@@ -900,6 +927,12 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
           Mata_Pelajaran: String(r.Mata_Pelajaran || '').trim(),
           No_HP_Guru: String(r.No_HP_Guru || '').trim().replace(/^'/, ''),
         };
+        const prev = prevGuruByKey.get(getGuruIdentityKey(record));
+        const rawMode = String(r.TTD_Mode || '').trim().toLowerCase();
+        const rawImg = typeof r.TTD_Image_URL === 'string' ? r.TTD_Image_URL.trim() : '';
+        record.TTD_Image_URL = rawImg.startsWith('data:image/') ? rawImg : (prev?.TTD_Image_URL || '');
+        record.TTD_Mode = rawMode === 'image' && record.TTD_Image_URL ? 'image' : rawMode === 'barcode' ? 'barcode' : (prev?.TTD_Mode || 'barcode');
+        return record;
       }).filter((g) => g.Nama_Guru || g.NIP),
       getGuruIdentityKey
     );
@@ -1091,8 +1124,26 @@ export function hydrateDatabaseFromSheets(sheetsData: Record<string, unknown[]>)
       }
       if (typeof r.Nama_Kepsek === 'string' && r.Nama_Kepsek.trim()) nextSettings.Nama_Kepsek = r.Nama_Kepsek.trim();
       if (typeof r.NIP_Kepsek === 'string') nextSettings.NIP_Kepsek = r.NIP_Kepsek.trim().replace(/^'/, '');
+      if (typeof r.TTD_Kepsek_Image_URL === 'string' && r.TTD_Kepsek_Image_URL.trim().startsWith('data:image/')) {
+        nextSettings.TTD_Kepsek_Image_URL = r.TTD_Kepsek_Image_URL.trim();
+      }
+      if (typeof r.TTD_Kepsek_Mode === 'string') {
+        nextSettings.TTD_Kepsek_Mode =
+          r.TTD_Kepsek_Mode.trim().toLowerCase() === 'image' && nextSettings.TTD_Kepsek_Image_URL
+            ? 'image'
+            : 'barcode';
+      }
       if (typeof r.Nama_WKS === 'string' && r.Nama_WKS.trim()) nextSettings.Nama_WKS = r.Nama_WKS.trim();
       if (typeof r.NIP_WKS === 'string') nextSettings.NIP_WKS = r.NIP_WKS.trim().replace(/^'/, '');
+      if (typeof r.TTD_WKS_Image_URL === 'string' && r.TTD_WKS_Image_URL.trim().startsWith('data:image/')) {
+        nextSettings.TTD_WKS_Image_URL = r.TTD_WKS_Image_URL.trim();
+      }
+      if (typeof r.TTD_WKS_Mode === 'string') {
+        nextSettings.TTD_WKS_Mode =
+          r.TTD_WKS_Mode.trim().toLowerCase() === 'image' && nextSettings.TTD_WKS_Image_URL
+            ? 'image'
+            : 'barcode';
+      }
       if (typeof r.TTD_Barcode_Aktif === 'boolean') {
         nextSettings.TTD_Barcode_Aktif = r.TTD_Barcode_Aktif;
       } else if (typeof r.TTD_Barcode_Aktif === 'string' && r.TTD_Barcode_Aktif.trim()) {
@@ -1258,8 +1309,12 @@ export function restoreDatabaseFromBackup(payload: {
     nextSettings.Apps_Script_URL = dbAfter.Setting_Sekolah.Apps_Script_URL || DEFAULT_APPS_SCRIPT_URL;
     if (typeof s.Nama_Kepsek === 'string' && s.Nama_Kepsek.trim()) nextSettings.Nama_Kepsek = s.Nama_Kepsek.trim();
     if (typeof s.NIP_Kepsek === 'string') nextSettings.NIP_Kepsek = s.NIP_Kepsek.trim();
+    if (typeof s.TTD_Kepsek_Image_URL === 'string') nextSettings.TTD_Kepsek_Image_URL = s.TTD_Kepsek_Image_URL.trim();
+    if (s.TTD_Kepsek_Mode === 'image' || s.TTD_Kepsek_Mode === 'barcode') nextSettings.TTD_Kepsek_Mode = s.TTD_Kepsek_Mode;
     if (typeof s.Nama_WKS === 'string' && s.Nama_WKS.trim()) nextSettings.Nama_WKS = s.Nama_WKS.trim();
     if (typeof s.NIP_WKS === 'string') nextSettings.NIP_WKS = s.NIP_WKS.trim();
+    if (typeof s.TTD_WKS_Image_URL === 'string') nextSettings.TTD_WKS_Image_URL = s.TTD_WKS_Image_URL.trim();
+    if (s.TTD_WKS_Mode === 'image' || s.TTD_WKS_Mode === 'barcode') nextSettings.TTD_WKS_Mode = s.TTD_WKS_Mode;
     if (typeof s.TTD_Barcode_Aktif === 'boolean') nextSettings.TTD_Barcode_Aktif = s.TTD_Barcode_Aktif;
     if (Number.isFinite(Number(s.Auto_Sync_Interval_Min)) && Number(s.Auto_Sync_Interval_Min) >= 0) {
       nextSettings.Auto_Sync_Interval_Min = Number(s.Auto_Sync_Interval_Min);

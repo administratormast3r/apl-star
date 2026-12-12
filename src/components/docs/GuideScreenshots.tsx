@@ -107,7 +107,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
                 <span className="inline-flex items-center gap-1">
                   <Cloud className="h-3 w-3" />
-                  Database Terpusat &amp; Sheets (v1.2.8)
+                  Database Terpusat &amp; Sheets (v1.2.9)
                 </span>
                 <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[8px] text-white">Online</span>
               </div>
@@ -511,7 +511,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'database_sync' && (
-          <WindowFrame url="tarakanita.ddns.net/star/database-fonnte" badge="Code.gs v1.2.8 · Ping 1m">
+          <WindowFrame url="tarakanita.ddns.net/star/database-fonnte" badge="Code.gs v1.2.9 · Ping 1m">
             <div className="space-y-2 text-[9px]">
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
@@ -553,7 +553,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
               </div>
 
               <div className="flex items-center justify-between rounded-lg bg-slate-900 px-2.5 py-1.5 font-mono text-[8px] text-emerald-300">
-                <span>Code.gs v1.2.8 · Fast Ping + Shared DB</span>
+                <span>Code.gs v1.2.9 · Fast Ping + Shared DB</span>
                 <span className="rounded bg-[#D4AF37] px-1.5 py-0.5 font-sans font-bold text-[#11295B]">
                   Salin Script
                 </span>

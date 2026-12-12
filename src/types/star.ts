@@ -147,6 +147,8 @@ export interface SheetSiswa {
   QR_Code_Data: string;
 }
 
+export type SignatureMode = 'barcode' | 'image';
+
 export interface SheetGuru {
   NIP: string;
   Nama_Guru: string;
@@ -154,6 +156,8 @@ export interface SheetGuru {
   Kelas_Wali: string;
   Mata_Pelajaran: string;
   No_HP_Guru: string;
+  TTD_Mode?: SignatureMode;
+  TTD_Image_URL?: string;
 }
 
 export interface SheetKelas {
@@ -216,8 +220,12 @@ export interface SheetSettingSekolah {
   Banner_Sekolah_URL: string;
   Nama_Kepsek: string;
   NIP_Kepsek: string;
+  TTD_Kepsek_Mode?: SignatureMode;
+  TTD_Kepsek_Image_URL?: string;
   Nama_WKS: string;
   NIP_WKS: string;
+  TTD_WKS_Mode?: SignatureMode;
+  TTD_WKS_Image_URL?: string;
   TTD_Barcode_Aktif: boolean;
   Alamat_Sekolah: string;
   Auto_Sync_Interval_Min: number;

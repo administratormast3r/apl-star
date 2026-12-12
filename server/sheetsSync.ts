@@ -407,7 +407,7 @@ export async function pingAppsScript(
   appsScriptUrl: string,
   spreadsheetUrl?: string,
   timeoutMs = 12000
-): Promise<{ ok: boolean; spreadsheetUrl?: string; message?: string; error?: string }> {
+): Promise<{ ok: boolean; spreadsheetUrl?: string; version?: string; message?: string; error?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
     return { ok: false, error: check.error || 'URL Apps Script belum dikonfigurasi.' };
@@ -445,6 +445,7 @@ export async function pingAppsScript(
     const rawText = await res.text();
     const parsed = parseAppsScriptJson<{
       status?: string;
+      version?: string;
       message?: string;
       spreadsheetUrl?: string;
     }>(rawText);
@@ -458,6 +459,7 @@ export async function pingAppsScript(
     return {
       ok: true,
       spreadsheetUrl: json.spreadsheetUrl,
+      version: json.version ? String(json.version).trim() : undefined,
       message: json.message || 'Apps Script terhubung.',
     };
   } catch (err) {

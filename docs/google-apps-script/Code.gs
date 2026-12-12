@@ -1,11 +1,24 @@
 /**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.2.8 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.2.9 - 2026 | Developer: Antonius Seno Pratomo
  *
  * =========================================================================
  * CATATAN PERUBAHAN (VERSION HISTORY)
  * =========================================================================
+ * [Versi 1.2.9 - 2026] (TTD Digital, Edit WA Ortu Mandiri, Chart Minimize & Version Update)
+ * - Menambahkan pelacakan versi skema terpasang (STAR_SCRIPT_VERSION) di PropertiesService
+ *   serta fungsi cekVersiUpdate() & action=update / upgradeSchema untuk pembaruan otomatis
+ *   header 13-Sheet tanpa menghapus data yang sudah ada.
+ * - Menyertakan metadata update (version, releaseDate, installedVersion, updateAvailable,
+ *   updateNotes, schemaSheetCount) pada respons doGet ('ping'/'version'/'update') & doPost.
+ * - Memastikan kolom tanda tangan digital pada sheet 'Guru' (TTD_Mode, TTD_Image_URL)
+ *   serta sheet 'Setting_Sekolah' (TTD_Kepsek_Mode, TTD_Kepsek_Image_URL, TTD_WKS_Mode,
+ *   TTD_WKS_Image_URL) selalu terbarui dan kompatibel dengan ekspor laporan PDF bersyarat.
+ * - Mendukung sinkronisasi instan pembaruan No_HP_Ortu mandiri oleh Siswa & Orang Tua ke
+ *   sheet Siswa, Users, Users_Siswa, dan Users_Ortu, login cepat Admin, serta kompatibilitas
+ *   pengaturan database tersembunyi di halaman Login.
+ *
  * [Versi 1.2.8 - 2026] (Optimasi Kecepatan Sync, Status Online 1 Menit & Clear Log)
  * - Fast-path doGet() untuk action 'ping' & 'version': langsung verifikasi Spreadsheet
  *   tanpa mengulang pengecekan format 13 sheet (respon cek konektivitas jauh lebih cepat).
@@ -87,7 +100,9 @@
  * =========================================================================
  */
 
-const SCRIPT_VERSION = '1.2.8';
+const SCRIPT_VERSION = '1.2.9';
+const SCRIPT_RELEASE_DATE = '2026-06-15';
+const SCRIPT_UPDATE_NOTES = 'TTD Digital Guru/KS/WKS, Ubah No. WA Ortu Mandiri, Grafik Mingguan Minimize Default, serta pelacakan versi & upgrade skema 13-Sheet otomatis.';
 const APP_PUBLIC_URL = 'http://tarakanita.ddns.net/star/';
 const LOCAL_SERVER_PORT = 7410;
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
@@ -99,7 +114,7 @@ const SHEET_SCHEMA = {
   Users_Ortu: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
   Users_Guru: ['Username', 'Password_Hash', 'Role', 'NISN_NIP_Terkait', 'No_HP', 'Nama_Lengkap', 'Must_Change_Password'],
   Siswa: ['NISN', 'Nama', 'Kelas', 'No_HP_Ortu', 'NISN_Ortu_Login', 'Fingerprint_ID', 'Fingerprint_Template_JSON', 'QR_Code_Data'],
-  Guru: ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru'],
+  Guru: ['NIP', 'Nama_Guru', 'Role_Guru', 'Kelas_Wali', 'Mata_Pelajaran', 'No_HP_Guru', 'TTD_Mode', 'TTD_Image_URL'],
   Kelas: ['Nama_Kelas', 'Tingkat', 'Wali_Kelas_NIP', 'Kapasitas'],
   Presensi: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jam_Masuk', 'Jam_Pulang', 'Status', 'Foto_Bukti_URL', 'Latitude', 'Longitude', 'Jarak_Meter', 'Metode', 'Mata_Pelajaran', 'Dicatat_Oleh', 'Alasan_Terlambat'],
   Izin: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis', 'Alasan', 'Bukti_Foto_URL', 'Status_Approve', 'Diapprove_Oleh', 'Durasi_Hari', 'Tipe_Pemohon'],
@@ -118,8 +133,12 @@ const SHEET_SCHEMA = {
     'Banner_Sekolah_URL',
     'Nama_Kepsek',
     'NIP_Kepsek',
+    'TTD_Kepsek_Mode',
+    'TTD_Kepsek_Image_URL',
     'Nama_WKS',
     'NIP_WKS',
+    'TTD_WKS_Mode',
+    'TTD_WKS_Image_URL',
     'TTD_Barcode_Aktif',
     'Role_Permissions',
     'JWT_Secret'
@@ -262,7 +281,46 @@ function setupSheets(spreadsheetUrlOrId, forceFormatAll) {
   Object.keys(SHEET_SCHEMA).forEach(function (name) {
     ensureSingleSheet(ss, name, shouldFormatAll);
   });
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('STAR_SCRIPT_VERSION', SCRIPT_VERSION);
+  props.setProperty('STAR_LAST_UPDATED_AT', new Date().toISOString());
   return ss;
+}
+
+// Jalankan fungsi ini kapan saja dari editor Apps Script saat memperbarui ke versi terbaru
+function cekVersiUpdate(spreadsheetUrlOrId) {
+  const props = PropertiesService.getScriptProperties();
+  const previousVersion = props.getProperty('STAR_SCRIPT_VERSION') || '1.0.0';
+  const ss = setupSheets(spreadsheetUrlOrId || '', true);
+  const info = {
+    status: 'ok',
+    version: SCRIPT_VERSION,
+    releaseDate: SCRIPT_RELEASE_DATE,
+    previousVersion: previousVersion,
+    upgraded: previousVersion !== SCRIPT_VERSION,
+    schemaSheetCount: Object.keys(SHEET_SCHEMA).length,
+    updateNotes: SCRIPT_UPDATE_NOTES,
+    spreadsheetUrl: ss.getUrl(),
+    checkedAt: new Date().toISOString()
+  };
+  Logger.log('STAR Code.gs Version Check: ' + JSON.stringify(info));
+  return info;
+}
+
+function getVersionMetadata(ss) {
+  const props = PropertiesService.getScriptProperties();
+  const installedVersion = props.getProperty('STAR_SCRIPT_VERSION') || '';
+  return {
+    version: SCRIPT_VERSION,
+    releaseDate: SCRIPT_RELEASE_DATE,
+    installedVersion: installedVersion || SCRIPT_VERSION,
+    updateAvailable: Boolean(installedVersion && installedVersion !== SCRIPT_VERSION),
+    updateNotes: SCRIPT_UPDATE_NOTES,
+    schemaSheetCount: Object.keys(SHEET_SCHEMA).length,
+    appUrl: APP_PUBLIC_URL,
+    localPort: LOCAL_SERVER_PORT,
+    spreadsheetUrl: ss ? ss.getUrl() : ''
+  };
 }
 
 function sheetToObjects(ss, sheetName) {
@@ -343,16 +401,29 @@ function doGet(e) {
       if (!ssFast) {
         throw new Error('Tidak dapat mengakses Google Spreadsheet.');
       }
+      const metaFast = getVersionMetadata(ssFast);
       return ContentService
         .createTextOutput(JSON.stringify({
           status: 'ok',
-          version: SCRIPT_VERSION,
-          appUrl: APP_PUBLIC_URL,
-          localPort: LOCAL_SERVER_PORT,
-          spreadsheetUrl: ssFast.getUrl(),
+          version: metaFast.version,
+          releaseDate: metaFast.releaseDate,
+          installedVersion: metaFast.installedVersion,
+          updateAvailable: metaFast.updateAvailable,
+          updateNotes: metaFast.updateNotes,
+          schemaSheetCount: metaFast.schemaSheetCount,
+          appUrl: metaFast.appUrl,
+          localPort: metaFast.localPort,
+          spreadsheetUrl: metaFast.spreadsheetUrl,
           onlineCheckAt: new Date().toISOString(),
           message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ') - ' + APP_PUBLIC_URL
         }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    if (action === 'update' || action === 'upgradeSchema') {
+      const updateResult = cekVersiUpdate(spreadsheetUrl);
+      return ContentService
+        .createTextOutput(JSON.stringify(updateResult))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -368,26 +439,36 @@ function doGet(e) {
         }
         payload[name] = sheetToObjects(ss, name);
       });
+      const metaAll = getVersionMetadata(ss);
       return ContentService
         .createTextOutput(JSON.stringify({
           status: 'ok',
-          version: SCRIPT_VERSION,
-          appUrl: APP_PUBLIC_URL,
-          localPort: LOCAL_SERVER_PORT,
-          spreadsheetUrl: ss.getUrl(),
+          version: metaAll.version,
+          releaseDate: metaAll.releaseDate,
+          installedVersion: metaAll.installedVersion,
+          updateAvailable: metaAll.updateAvailable,
+          updateNotes: metaAll.updateNotes,
+          appUrl: metaAll.appUrl,
+          localPort: metaAll.localPort,
+          spreadsheetUrl: metaAll.spreadsheetUrl,
           onlineCheckAt: new Date().toISOString(),
           data: payload
         }))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    const metaOther = getVersionMetadata(ss);
     return ContentService
       .createTextOutput(JSON.stringify({
         status: 'ok',
-        version: SCRIPT_VERSION,
-        appUrl: APP_PUBLIC_URL,
-        localPort: LOCAL_SERVER_PORT,
-        spreadsheetUrl: ss.getUrl(),
+        version: metaOther.version,
+        releaseDate: metaOther.releaseDate,
+        installedVersion: metaOther.installedVersion,
+        updateAvailable: metaOther.updateAvailable,
+        updateNotes: metaOther.updateNotes,
+        appUrl: metaOther.appUrl,
+        localPort: metaOther.localPort,
+        spreadsheetUrl: metaOther.spreadsheetUrl,
         onlineCheckAt: new Date().toISOString(),
         message: 'STAR Apps Script Active (v' + SCRIPT_VERSION + ') - ' + APP_PUBLIC_URL
       }))
@@ -410,6 +491,13 @@ function doPost(e) {
       (data && data.Setting_Sekolah && data.Setting_Sekolah.Spreadsheet_URL) ||
       (data && data.Spreadsheet_URL) ||
       '';
+
+    if (action === 'upgradeSchema') {
+      const upgradeRes = cekVersiUpdate(spreadsheetUrl);
+      return ContentService
+        .createTextOutput(JSON.stringify(upgradeRes))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
 
     const ss = action === 'ensureAndSyncAll'
       ? setupSheets(spreadsheetUrl, true)
@@ -456,6 +544,7 @@ function doPost(e) {
       .createTextOutput(JSON.stringify({
         status: 'ok',
         version: SCRIPT_VERSION,
+        releaseDate: SCRIPT_RELEASE_DATE,
         spreadsheetUrl: ss.getUrl(),
         timestamp: new Date().toISOString()
       }))

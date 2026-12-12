@@ -22,7 +22,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { buildRekapRows, exportRekapExcel, exportRekapPDF } from '../lib/export-utils';
 import { wibMonthISO, wibTodayISO } from '../lib/wib-date';
-import type { AttendanceStatus, SheetGuru, SheetPresensi, SheetSiswa, UserRole } from '../types/star';
+import type { AttendanceStatus, SheetGuru, SheetPresensi, SheetSiswa, SignatureMode, UserRole } from '../types/star';
 import { TablePagination } from './ui/TablePagination';
 
 interface LaporanViewProps {
@@ -77,7 +77,24 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
       const [siswaData, presensiData, guruData] = await Promise.all([
         apiFetch<SheetSiswa[]>('/api/siswa'),
         apiFetch<SheetPresensi[]>(`/api/presensi?bulan=${encodeURIComponent(selectedMonth)}`),
-        canReadGuru ? apiFetch<SheetGuru[]>('/api/guru') : Promise.resolve([]),
+        canReadGuru
+          ? apiFetch<SheetGuru[]>('/api/guru')
+          : apiFetch<
+              Array<{
+                NIP: string;
+                Nama_Guru: string;
+                Role_Guru: SheetGuru['Role_Guru'];
+                Kelas_Wali: string;
+                TTD_Mode?: SignatureMode;
+                TTD_Image_URL?: string;
+              }>
+            >('/api/guru/signatures').then((rows) =>
+              rows.map((r) => ({
+                ...r,
+                Mata_Pelajaran: '',
+                No_HP_Guru: '',
+              }))
+            ),
       ]);
       setSiswaList(siswaData);
       setPresensiList(presensiData);
@@ -183,19 +200,34 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     return { totalSiswa, hadir, terlambat, izinSakit, alpa, pct };
   }, [filteredSiswa, filteredPresensi]);
 
+  const isAllKelas = selectedKelas === 'ALL';
+
   const resolvedWalas = useMemo(() => {
-    const targetKelas = selectedKelas !== 'ALL' ? selectedKelas : guru?.Kelas_Wali || '';
-    const match = targetKelas
-      ? guruList.find((g) => g.Role_Guru === 'Walas' && g.Kelas_Wali === targetKelas)
-      : undefined;
+    if (isAllKelas) {
+      return {
+        nama: '',
+        nip: '',
+        kelasLabel: 'Semua Kelas',
+        ttdMode: 'barcode' as SignatureMode,
+        ttdImage: '',
+      };
+    }
+    const targetKelas = selectedKelas;
+    const match =
+      guruList.find((g) => g.Role_Guru === 'Walas' && g.Kelas_Wali === targetKelas) ||
+      (roleMode === 'Walas' && guru?.Kelas_Wali === targetKelas ? guru : undefined);
+    const ttdMode: SignatureMode =
+      match?.TTD_Mode === 'image' && match?.TTD_Image_URL ? 'image' : 'barcode';
     return {
       nama: match?.Nama_Guru || (roleMode === 'Walas' ? user?.Nama_Lengkap : '') || 'Wali Kelas',
       nip: match?.NIP || '',
-      kelasLabel: selectedKelas === 'ALL' ? 'Semua Kelas' : selectedKelas,
+      kelasLabel: selectedKelas,
+      ttdMode,
+      ttdImage: match?.TTD_Image_URL || '',
     };
-  }, [selectedKelas, guru, guruList, roleMode, user]);
+  }, [isAllKelas, selectedKelas, guru, guruList, roleMode, user]);
 
-  // Generate QR Barcode previews for the 3 officials
+  // Generate QR Barcode previews for officials (2 for Semua Kelas, 3 for Per Kelas)
   useEffect(() => {
     if (!settings) return;
     let active = true;
@@ -208,7 +240,9 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     void Promise.all([
       QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
       QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
-      QRCode.toDataURL(`STAR-TTD|WALAS|${resolvedWalas.nama}|NIP:${resolvedWalas.nip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 }),
+      !isAllKelas
+        ? QRCode.toDataURL(`STAR-TTD|WALAS|${resolvedWalas.nama}|NIP:${resolvedWalas.nip || '-'}|${resolvedWalas.kelasLabel}|${selectedMonth}|${stamp}`, { width: 120, margin: 1 })
+        : Promise.resolve(''),
     ]).then(([kepsek, wks, walas]) => {
       if (active) setQrSignatures({ kepsek, wks, walas });
     });
@@ -216,7 +250,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     return () => {
       active = false;
     };
-  }, [settings, resolvedWalas, selectedMonth]);
+  }, [settings, resolvedWalas, selectedMonth, isAllKelas]);
 
   const handleDownloadExcel = async () => {
     if (!settings) {
@@ -231,7 +265,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
             setting: settings,
             kelas: resolvedWalas.kelasLabel,
             bulanLabel: selectedMonth,
-            waliKelasNama: resolvedWalas.nama,
+            waliKelasNama: isAllKelas ? '' : resolvedWalas.nama,
             rows: rekapRows,
           });
           setFeedback({ type: 'ok', text: `File Excel ${file} berhasil diunduh.` });
@@ -253,22 +287,28 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
     }
     try {
       await runBlockingTask(
-        'Membuat Laporan Resmi PDF + 3 TTD Barcode...',
+        isAllKelas
+          ? 'Membuat Laporan Resmi PDF (Kepsek & WKS)...'
+          : 'Membuat Laporan Resmi PDF + TTD Wali Kelas...',
         async () => {
           const file = await exportRekapPDF({
             setting: settings,
             kelas: resolvedWalas.kelasLabel,
             bulanLabel: selectedMonth,
-            waliKelasNama: resolvedWalas.nama,
-            waliKelasNip: resolvedWalas.nip,
+            waliKelasNama: isAllKelas ? '' : resolvedWalas.nama,
+            waliKelasNip: isAllKelas ? '' : resolvedWalas.nip,
+            waliKelasTTDMode: isAllKelas ? undefined : resolvedWalas.ttdMode,
+            waliKelasTTDImage: isAllKelas ? undefined : resolvedWalas.ttdImage,
             rows: rekapRows,
           });
           setFeedback({
             type: 'ok',
-            text: `Laporan PDF resmi (${file}) dengan 3 TTD Barcode berhasil diunduh.`,
+            text: isAllKelas
+              ? `Laporan PDF resmi (${file}) untuk Semua Kelas berhasil diunduh (TTD Kepsek & WKS).`
+              : `Laporan PDF resmi (${file}) dengan TTD Wali Kelas ${resolvedWalas.kelasLabel} berhasil diunduh.`,
           });
         },
-        `Menyusun dokumen PDF resmi dan QR tanda tangan untuk ${resolvedWalas.kelasLabel}.`
+        `Menyusun dokumen PDF resmi dan tanda tangan untuk ${resolvedWalas.kelasLabel}.`
       );
     } catch (err) {
       setFeedback({
@@ -323,7 +363,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
               <span>Laporan Presensi &amp; Rekapitulasi Resmi</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Filter periode bulanan, kelas, atau status kehadiran, muat ulang data, koreksi status kehadiran (Edit &amp; Dicatat_Oleh), serta unduh laporan resmi dengan logo sekolah &amp; 3 TTD Barcode.
+              Filter periode bulanan, kelas, atau status kehadiran, muat ulang data, koreksi status kehadiran (Edit &amp; Dicatat_Oleh), serta unduh laporan resmi dengan logo sekolah &amp; TTD digital/gambar sesuai lingkup kelas.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -354,7 +394,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                   className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e] disabled:opacity-50 transition whitespace-nowrap"
                 >
                   <Download className="h-4 w-4 text-[#D4AF37]" />
-                  <span>Export PDF + 3 TTD Barcode</span>
+                  <span>{isAllKelas ? 'Export PDF Resmi (2 TTD)' : 'Export PDF + 3 TTD'}</span>
                 </button>
               </>
             )}
@@ -806,17 +846,21 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
         )}
       </section>
 
-      {/* Official 3 TTD Barcode Verification Block Preview */}
+      {/* Official TTD Verification Block Preview (2 officials for Semua Kelas, 3 for Per Kelas) */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <QrCode className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Pratinjau Pengesahan 3 TTD Barcode Resmi (Masuk ke PDF Laporan)
+                {isAllKelas
+                  ? 'Pratinjau Pengesahan TTD Resmi (Cetak Semua Kelas)'
+                  : `Pratinjau Pengesahan 3 TTD Resmi (${resolvedWalas.kelasLabel})`}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Kepala Sekolah, Wakil Kepala Sekolah, dan Wali Kelas ({resolvedWalas.kelasLabel}) diverifikasi lewat QR digital.
+                {isAllKelas
+                  ? 'Untuk cetak Semua Kelas, pengesahan menampilkan Kepala Sekolah dan Wakil Kepala Sekolah (tanpa Wali Kelas).'
+                  : `Kepala Sekolah, Wakil Kepala Sekolah, dan Wali Kelas (${resolvedWalas.kelasLabel}) sesuai pengaturan tanda tangan di halaman Guru.`}
               </p>
             </div>
           </div>
@@ -827,16 +871,21 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
                 : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
-            {settings?.TTD_Barcode_Aktif !== false ? 'TTD Barcode Aktif' : 'TTD Manual'}
+            {settings?.TTD_Barcode_Aktif !== false ? 'TTD Digital Aktif' : 'TTD Manual'}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className={`grid grid-cols-1 gap-4 ${isAllKelas ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
           {[
             {
               jabatan: 'Kepala Sekolah',
               nama: settings?.Nama_Kepsek || 'Kepala Sekolah',
               nip: settings?.NIP_Kepsek || '',
+              mode:
+                settings?.TTD_Kepsek_Mode === 'image' && settings?.TTD_Kepsek_Image_URL
+                  ? ('image' as SignatureMode)
+                  : ('barcode' as SignatureMode),
+              imageUrl: settings?.TTD_Kepsek_Image_URL || '',
               qr: qrSignatures.kepsek,
               accent: 'from-blue-50 to-slate-50 dark:from-blue-950/40 dark:to-slate-800/60 border-blue-200 dark:border-blue-900',
             },
@@ -844,23 +893,39 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
               jabatan: 'Wakil Kepala Sekolah',
               nama: settings?.Nama_WKS || 'Wakil Kepala Sekolah',
               nip: settings?.NIP_WKS || '',
+              mode:
+                settings?.TTD_WKS_Mode === 'image' && settings?.TTD_WKS_Image_URL
+                  ? ('image' as SignatureMode)
+                  : ('barcode' as SignatureMode),
+              imageUrl: settings?.TTD_WKS_Image_URL || '',
               qr: qrSignatures.wks,
               accent: 'from-amber-50 to-slate-50 dark:from-amber-950/30 dark:to-slate-800/60 border-amber-200 dark:border-amber-900',
             },
-            {
-              jabatan: `Wali Kelas (${resolvedWalas.kelasLabel})`,
-              nama: resolvedWalas.nama,
-              nip: resolvedWalas.nip,
-              qr: qrSignatures.walas,
-              accent: 'from-emerald-50 to-slate-50 dark:from-emerald-950/30 dark:to-slate-800/60 border-emerald-200 dark:border-emerald-900',
-            },
+            ...(!isAllKelas
+              ? [
+                  {
+                    jabatan: `Wali Kelas (${resolvedWalas.kelasLabel})`,
+                    nama: resolvedWalas.nama,
+                    nip: resolvedWalas.nip,
+                    mode: resolvedWalas.ttdMode,
+                    imageUrl: resolvedWalas.ttdImage,
+                    qr: qrSignatures.walas,
+                    accent:
+                      'from-emerald-50 to-slate-50 dark:from-emerald-950/30 dark:to-slate-800/60 border-emerald-200 dark:border-emerald-900',
+                  },
+                ]
+              : []),
           ].map((sig) => (
             <div
               key={sig.jabatan}
               className={`rounded-2xl border bg-gradient-to-b p-4 text-center flex flex-col items-center justify-between gap-2 ${sig.accent}`}
             >
               <p className="text-xs font-extrabold text-[#1E3A8A] dark:text-[#D4AF37]">{sig.jabatan}</p>
-              {settings?.TTD_Barcode_Aktif !== false && sig.qr ? (
+              {sig.mode === 'image' && sig.imageUrl ? (
+                <div className="rounded-xl bg-white p-2 shadow-xs border border-slate-200 flex h-28 w-44 items-center justify-center">
+                  <img src={sig.imageUrl} alt={`TTD ${sig.jabatan}`} className="max-h-24 max-w-full object-contain" />
+                </div>
+              ) : settings?.TTD_Barcode_Aktif !== false && sig.qr ? (
                 <div className="rounded-xl bg-white p-2 shadow-xs border border-slate-200">
                   <img src={sig.qr} alt={`QR TTD ${sig.jabatan}`} className="h-24 w-24 object-contain" />
                 </div>

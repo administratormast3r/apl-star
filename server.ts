@@ -13,10 +13,13 @@ import {
   hashPassword,
   requireRoles,
   setSessionCookie,
+  signDbSetupToken,
   signJwt,
+  verifyDbSetupToken,
   verifyJwt,
   verifyPassword,
   type AuthenticatedRequest,
+  type DbSetupTokenPayload,
 } from './server/auth.ts';
 import {
   dispatchFonnteWhatsApp,
@@ -28,11 +31,14 @@ import {
   pingAppsScript,
   pullFromAppsScript,
   pushToAppsScript,
+  resolveSafeRemoteUrl,
 } from './server/sheetsSync.ts';
 import { registerWebAuthnRoutes } from './server/webauthnRoutes.ts';
 import {
   appendActivityLog,
   appendParentNotification,
+  DEFAULT_APPS_SCRIPT_URL,
+  DEFAULT_SPREADSHEET_URL,
   getAdminPasscodeMode,
   getDb,
   getFonnteToken,
@@ -77,6 +83,7 @@ import {
   type SheetPresensi,
   type SheetSiswa,
   type SheetUser,
+  type SignatureMode,
   type UserRole,
   type WeeklyChartDay,
   type WhatsAppLog,
@@ -127,6 +134,34 @@ const VALID_ROLES: UserRole[] = [
   'Ortu',
   'Guru_Mapel',
 ];
+
+const SAFE_SIGNATURE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeSignatureImageUrl(raw: unknown): { ok: boolean; value: string; error?: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: '' };
+  const trimmed = String(raw).trim();
+  if (!trimmed) return { ok: true, value: '' };
+  if (trimmed.length > 48000) {
+    return {
+      ok: false,
+      value: '',
+      error: 'Ukuran gambar tanda tangan terlalu besar. Gunakan gambar kecil/terkompresi (maks ~35 KB).',
+    };
+  }
+  if (!SAFE_SIGNATURE_DATA_URL_RE.test(trimmed)) {
+    return {
+      ok: false,
+      value: '',
+      error: 'Format gambar tanda tangan harus PNG, JPG/JPEG, atau WEBP.',
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
+function sanitizeSignatureMode(raw: unknown, hasImage: boolean): SignatureMode {
+  if (raw === 'image' && hasImage) return 'image';
+  return 'barcode';
+}
 
 function calcHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
@@ -390,6 +425,57 @@ interface QueuedPushJob {
 const sheetsPushQueue: QueuedPushJob[] = [];
 let sheetsPushWorkerRunning = false;
 let needsFullReconcileAfterFailure = false;
+let sheetsRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let sheetsRetryAttempts = 0;
+
+function buildFullSheetsPayload(db: StarDatabase): Record<string, unknown> {
+  return {
+    Users: db.Users,
+    Users_Siswa: db.Users.filter((u) => u.Role === 'Siswa'),
+    Users_Ortu: db.Users.filter((u) => u.Role === 'Ortu'),
+    Users_Guru: db.Users.filter(
+      (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
+    ),
+    Siswa: db.Siswa,
+    Guru: db.Guru,
+    Kelas: db.Kelas,
+    Presensi: db.Presensi,
+    Izin: db.Izin,
+    Setting_Sekolah: getSettingSekolahForSheetsSync(),
+    Pelanggaran: db.Pelanggaran,
+    Log_WA: db.WhatsAppLogs,
+    Log_Aktivitas: db.ActivityLogs,
+  };
+}
+
+function clearSheetsRetryTimer(): void {
+  if (sheetsRetryTimer) {
+    clearTimeout(sheetsRetryTimer);
+    sheetsRetryTimer = null;
+  }
+  sheetsRetryAttempts = 0;
+}
+
+function scheduleSheetsRetry(): void {
+  if (sheetsRetryTimer) return;
+  const delayMs = Math.min(5000 * Math.pow(2, sheetsRetryAttempts), 60_000);
+  sheetsRetryAttempts = Math.min(sheetsRetryAttempts + 1, 6);
+  sheetsRetryTimer = setTimeout(() => {
+    sheetsRetryTimer = null;
+    const latest = getDb();
+    if (!latest.Setting_Sekolah.Apps_Script_URL) return;
+    if (
+      sheetsPushQueue.length === 0 &&
+      !sheetsPushWorkerRunning &&
+      ((latest.Setting_Sekolah.Pending_Sheets_Sync || 0) > 0 || needsFullReconcileAfterFailure)
+    ) {
+      needsFullReconcileAfterFailure = false;
+      trackSheetsPush('syncAll', 'ALL', buildFullSheetsPayload(latest));
+    } else if (sheetsPushQueue.length > 0 && !sheetsPushWorkerRunning) {
+      void processSheetsPushQueue();
+    }
+  }, delayMs);
+}
 
 async function processSheetsPushQueue(): Promise<void> {
   if (sheetsPushWorkerRunning) return;
@@ -416,6 +502,7 @@ async function processSheetsPushQueue(): Promise<void> {
       latest.Setting_Sekolah.Last_Connectivity_Check_At = nowIso;
 
       if (res.synced) {
+        clearSheetsRetryTimer();
         latest.Setting_Sekolah.Last_Sync_Status = 'Sukses';
         latest.Setting_Sekolah.Last_Sync_Message = res.message;
         latest.Setting_Sekolah.Spreadsheet_Online = true;
@@ -423,31 +510,26 @@ async function processSheetsPushQueue(): Promise<void> {
         if (!latest.Setting_Sekolah.Spreadsheet_URL && res.spreadsheetUrl) {
           latest.Setting_Sekolah.Spreadsheet_URL = res.spreadsheetUrl;
         }
-        if (needsFullReconcileAfterFailure && job.action !== 'syncAll' && job.action !== 'ensureAndSyncAll') {
+        const isFullAll13Job =
+          (job.action === 'syncAll' || job.action === 'ensureAndSyncAll') &&
+          job.sheet === 'ALL' &&
+          Boolean(
+            job.payload &&
+              typeof job.payload === 'object' &&
+              !Array.isArray(job.payload) &&
+              Object.keys(job.payload as Record<string, unknown>).length >= 13
+          );
+        if (needsFullReconcileAfterFailure && !isFullAll13Job) {
           needsFullReconcileAfterFailure = false;
-          // Queue full reconciliation sync so offline changes aren't left behind
+          // Queue full 13-sheet reconciliation so prior failed pushes are never left behind
           sheetsPushQueue.push({
             action: 'syncAll',
             sheet: 'ALL',
-            payload: {
-              Users: latest.Users,
-              Users_Siswa: latest.Users.filter((u) => u.Role === 'Siswa'),
-              Users_Ortu: latest.Users.filter((u) => u.Role === 'Ortu'),
-              Users_Guru: latest.Users.filter(
-                (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
-              ),
-              Siswa: latest.Siswa,
-              Guru: latest.Guru,
-              Kelas: latest.Kelas,
-              Presensi: latest.Presensi,
-              Izin: latest.Izin,
-              Setting_Sekolah: getSettingSekolahForSheetsSync(),
-              Pelanggaran: latest.Pelanggaran,
-              Log_WA: latest.WhatsAppLogs,
-              Log_Aktivitas: latest.ActivityLogs,
-            },
+            payload: buildFullSheetsPayload(latest),
           });
           latest.Setting_Sekolah.Pending_Sheets_Sync = sheetsPushQueue.length;
+        } else if (isFullAll13Job) {
+          needsFullReconcileAfterFailure = false;
         }
       } else {
         needsFullReconcileAfterFailure = true;
@@ -458,6 +540,7 @@ async function processSheetsPushQueue(): Promise<void> {
           sheetsPushQueue.length + 1,
           latest.Setting_Sekolah.Pending_Sheets_Sync || 1
         );
+        scheduleSheetsRetry();
       }
       saveDb(latest);
       broadcastDbStatus();
@@ -486,16 +569,46 @@ function trackSheetsPush(
     return;
   }
 
-  // Coalesce duplicate pending full-sync jobs in the queue
-  if ((action === 'syncAll' || action === 'ensureAndSyncAll') && sheet === 'ALL') {
+  let nextAction = action;
+  let nextPayload = payload;
+
+  // Merge pending syncAll / ensureAndSyncAll jobs so earlier queued sheets are never discarded
+  if (
+    (action === 'syncAll' || action === 'ensureAndSyncAll') &&
+    sheet === 'ALL' &&
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload)
+  ) {
+    const mergedPayload: Record<string, unknown> = {};
+    for (let i = 0; i < sheetsPushQueue.length; i++) {
+      const q = sheetsPushQueue[i];
+      if (
+        (q.action === 'syncAll' || q.action === 'ensureAndSyncAll') &&
+        q.sheet === 'ALL' &&
+        q.payload &&
+        typeof q.payload === 'object' &&
+        !Array.isArray(q.payload)
+      ) {
+        if (q.action === 'ensureAndSyncAll') nextAction = 'ensureAndSyncAll';
+        Object.assign(mergedPayload, q.payload as Record<string, unknown>);
+      }
+    }
+    Object.assign(mergedPayload, payload as Record<string, unknown>);
+    const coveredSheets = new Set(Object.keys(mergedPayload));
     for (let i = sheetsPushQueue.length - 1; i >= 0; i--) {
-      if ((sheetsPushQueue[i].action === 'syncAll' || sheetsPushQueue[i].action === 'ensureAndSyncAll') && sheetsPushQueue[i].sheet === 'ALL') {
+      const q = sheetsPushQueue[i];
+      if (
+        ((q.action === 'syncAll' || q.action === 'ensureAndSyncAll') && q.sheet === 'ALL') ||
+        coveredSheets.has(q.sheet)
+      ) {
         sheetsPushQueue.splice(i, 1);
       }
     }
+    nextPayload = mergedPayload;
   }
 
-  sheetsPushQueue.push({ action, sheet, payload });
+  sheetsPushQueue.push({ action: nextAction, sheet, payload: nextPayload });
   currentDb.Setting_Sekolah.Pending_Sheets_Sync = sheetsPushQueue.length + (sheetsPushWorkerRunning ? 1 : 0);
   saveDb(currentDb);
   broadcastDbStatus();
@@ -531,29 +644,17 @@ async function performConnectivityCheck(): Promise<{ online: boolean; message: s
     const latest = getDb();
     latest.Setting_Sekolah.Last_Connectivity_Check_At = checkedAt;
     latest.Setting_Sekolah.Spreadsheet_Online = res.ok;
+    if (res.ok && res.version) {
+      latest.Setting_Sekolah.App_Script_Version = res.version;
+    }
     if (res.ok && res.spreadsheetUrl && !latest.Setting_Sekolah.Spreadsheet_URL) {
       latest.Setting_Sekolah.Spreadsheet_URL = res.spreadsheetUrl;
     }
     if (res.ok && (latest.Setting_Sekolah.Pending_Sheets_Sync || 0) > 0 && sheetsPushQueue.length === 0 && !sheetsPushWorkerRunning) {
       // Auto-reconcile any pending local edits once connectivity comes back online
+      clearSheetsRetryTimer();
       needsFullReconcileAfterFailure = false;
-      trackSheetsPush('syncAll', 'ALL', {
-        Users: latest.Users,
-        Users_Siswa: latest.Users.filter((u) => u.Role === 'Siswa'),
-        Users_Ortu: latest.Users.filter((u) => u.Role === 'Ortu'),
-        Users_Guru: latest.Users.filter(
-          (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
-        ),
-        Siswa: latest.Siswa,
-        Guru: latest.Guru,
-        Kelas: latest.Kelas,
-        Presensi: latest.Presensi,
-        Izin: latest.Izin,
-        Setting_Sekolah: getSettingSekolahForSheetsSync(),
-        Pelanggaran: latest.Pelanggaran,
-        Log_WA: latest.WhatsAppLogs,
-        Log_Aktivitas: latest.ActivityLogs,
-      });
+      trackSheetsPush('syncAll', 'ALL', buildFullSheetsPayload(latest));
     } else {
       saveDb(latest);
       broadcastDbStatus();
@@ -688,7 +789,7 @@ async function startServer() {
   app.get('/api/docs', (_req, res) => {
     res.json({
       title: 'STAR Attendance REST API (JWT Protected)',
-      version: '1.2.8',
+      version: '1.2.9',
       authScheme: 'Authorization: Bearer <JWT_TOKEN>',
       endpoints: [
         { method: 'GET', path: '/api/auth/status', auth: 'Public', desc: 'Cek status inisialisasi admin pertama kali & koneksi database.' },
@@ -702,6 +803,7 @@ async function startServer() {
         { method: 'GET', path: '/api/dashboard/summary', auth: 'Bearer JWT', desc: 'Statistik real-time & grafik mingguan sesuai Role (RBAC).' },
         { method: 'GET/POST/PUT/DELETE', path: '/api/siswa', auth: 'Bearer JWT', desc: 'Kelola data siswa, import Excel massal, dan registrasi biometrik fingerprint.' },
         { method: 'PUT/DELETE', path: '/api/siswa/:nisn/fingerprint', auth: 'Bearer JWT (Admin/Siswa)', desc: 'Daftarkan atau hapus ID/template fingerprint siswa ke sheet Siswa.' },
+        { method: 'PUT', path: '/api/siswa/my-parent-whatsapp', auth: 'Bearer JWT (Siswa/Ortu)', desc: 'Perbarui No. WhatsApp Orang Tua secara mandiri dan sinkron langsung ke sheet Siswa, Users, Users_Siswa & Users_Ortu.' },
         { method: 'POST', path: '/api/users/bulk-generate-siswa', auth: 'Bearer JWT (Admin)', desc: 'Generate akun Siswa & Orang Tua secara idempoten (skip akun yang sudah ada).' },
         { method: 'POST', path: '/api/users/bulk-generate-guru', auth: 'Bearer JWT (Admin)', desc: 'Generate akun Guru & Walas secara idempoten (skip akun yang sudah ada).' },
         { method: 'GET/POST', path: '/api/presensi', auth: 'Bearer JWT', desc: 'Catat absen masuk/pulang (GPS+QR+Fingerprint), alasan keterlambatan & trigger WhatsApp Fonnte otomatis.' },
@@ -713,7 +815,7 @@ async function startServer() {
         { method: 'POST', path: '/api/notifications/whatsapp', auth: 'Bearer JWT', desc: 'Proxy aman pengiriman pesan WhatsApp melalui Fonnte API & sinkron sheet Log_WA.' },
         { method: 'GET/DELETE', path: '/api/activity-logs', auth: 'Bearer JWT (Admin/Kepsek/WKS)', desc: 'Riwayat log audit aktivitas & bersihkan seluruh Log Aktivitas (khusus Admin).' },
         { method: 'POST', path: '/api/cron/check-alpa', auth: 'Bearer JWT (Admin/WKS)', desc: 'Pengecekan otomatis jam 08:00 untuk siswa yang belum hadir + kirim WA Alpa.' },
-        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.8 (13 Sheet).' },
+        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.9 (13 Sheet).' },
         { method: 'GET/POST', path: '/api/backup & /api/restore', auth: 'Bearer JWT (Admin)', desc: 'Cadangkan & pulihkan 13-Sheet database (.json/.xlsx).' },
         { method: 'POST', path: '/api/admin/seed-sample', auth: 'Bearer JWT (Admin)', desc: 'Muat data percobaan Siswa, Guru, Kelas, Presensi, Izin & Pelanggaran tanpa membuat akun login.' },
         { method: 'POST', path: '/api/admin/reset-data', auth: 'Bearer JWT (Admin)', desc: 'Reset seluruh data ke 0/default dan hapus semua akun selain Admin.' },
@@ -763,7 +865,7 @@ async function startServer() {
             lastPullSuccessAt = Date.now();
 
             if (!sheetHasJwtSecret && latest.Setting_Sekolah.Apps_Script_URL) {
-              trackSheetsPush('upsert', 'Setting_Sekolah', getSettingSekolahForSheetsSync());
+              trackSheetsPush('syncAll', 'ALL', { Setting_Sekolah: getSettingSekolahForSheetsSync() });
             }
             return true;
           } else {
@@ -989,6 +1091,341 @@ async function startServer() {
     }
     clearSessionCookie(res, req);
     res.json({ ok: true });
+  });
+
+  // Hidden Login-Screen Database Settings (protected by Admin Passcode / Admin credentials + scoped 15-min setup token)
+  const dbUnlockAttempts = new Map<string, { count: number; resetAt: number }>();
+
+  function buildLoginDbSummary(db: StarDatabase) {
+    return {
+      Nama_Sekolah: db.Setting_Sekolah.Nama_Sekolah,
+      Apps_Script_URL: db.Setting_Sekolah.Apps_Script_URL || '',
+      Spreadsheet_URL: db.Setting_Sekolah.Spreadsheet_URL || '',
+      Auto_Sync_Interval_Min: db.Setting_Sekolah.Auto_Sync_Interval_Min ?? 5,
+      Spreadsheet_Online: Boolean(db.Setting_Sekolah.Spreadsheet_Online),
+      Last_Connectivity_Check_At: db.Setting_Sekolah.Last_Connectivity_Check_At || '',
+      Last_Sync_At: db.Setting_Sekolah.Last_Sync_At || '',
+      Last_Sync_Status: db.Setting_Sekolah.Last_Sync_Status || 'Belum',
+      Last_Sync_Message: db.Setting_Sekolah.Last_Sync_Message || '',
+      Pending_Sheets_Sync: db.Setting_Sekolah.Pending_Sheets_Sync ?? 0,
+      Fonnte_Configured: Boolean(getFonnteToken()),
+      Admin_Passcode_Mode: getAdminPasscodeMode(),
+      counts: {
+        Users: db.Users.length,
+        Siswa: db.Siswa.length,
+        Guru: db.Guru.length,
+        Kelas: db.Kelas.length,
+        Presensi: db.Presensi.length,
+      },
+    };
+  }
+
+  function authenticateDbSetupReq(req: express.Request, res: express.Response): DbSetupTokenPayload | null {
+    const authHeader = req.headers.authorization;
+    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'Sesi pengaturan database belum dibuka.' });
+      return null;
+    }
+    try {
+      return verifyDbSetupToken(token);
+    } catch {
+      res.status(401).json({ error: 'Sesi pengaturan database kedaluwarsa. Silakan verifikasi ulang.' });
+      return null;
+    }
+  }
+
+  app.post('/api/auth/db-unlock', (req, res) => {
+    const clientIp = String(req.ip || req.socket.remoteAddress || 'unknown');
+    const now = Date.now();
+    const bucket = dbUnlockAttempts.get(clientIp);
+    if (bucket && bucket.resetAt > now && bucket.count >= 10) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan gagal. Silakan tunggu beberapa menit sebelum mencoba lagi.',
+      });
+      return;
+    }
+
+    const { username, password } = req.body as { username?: string; password?: string };
+    const cleanPass = String(password || '');
+    if (!cleanPass) {
+      res.status(400).json({ error: 'Password Admin atau Admin Passcode wajib diisi.' });
+      return;
+    }
+
+    const db = getDb();
+    const cleanUsername = String(username || '').trim().toLowerCase();
+    let authorizedActor = '';
+
+    if ((!cleanUsername || cleanUsername === 'admin') && verifyAdminPasscode(cleanPass)) {
+      authorizedActor = cleanUsername || 'admin';
+    } else if (cleanUsername) {
+      const matchedAdmin = db.Users.find(
+        (u) => u.Role === 'Admin' && u.Username.toLowerCase() === cleanUsername
+      );
+      if (matchedAdmin && verifyPassword(cleanPass, matchedAdmin.Password_Hash)) {
+        authorizedActor = matchedAdmin.Username;
+      }
+    } else {
+      const defaultAdmin = db.Users.find(
+        (u) => u.Role === 'Admin' && u.Username.toLowerCase() === 'admin'
+      );
+      if (defaultAdmin && verifyPassword(cleanPass, defaultAdmin.Password_Hash)) {
+        authorizedActor = defaultAdmin.Username;
+      }
+    }
+
+    if (!authorizedActor) {
+      const nextBucket =
+        bucket && bucket.resetAt > now
+          ? { count: bucket.count + 1, resetAt: bucket.resetAt }
+          : { count: 1, resetAt: now + 5 * 60 * 1000 };
+      dbUnlockAttempts.set(clientIp, nextBucket);
+      recordActivity(
+        db,
+        { username: cleanUsername || 'guest', nama: 'Akses Login DB', role: 'System' },
+        'Auth',
+        'Gagal Buka Pengaturan Database',
+        'Percobaan verifikasi pengaturan database tersembunyi di layar login ditolak.'
+      );
+      res.status(401).json({ error: 'Username Admin / Passcode tidak valid.' });
+      return;
+    }
+
+    dbUnlockAttempts.delete(clientIp);
+    const setupToken = signDbSetupToken(authorizedActor);
+    recordActivity(
+      db,
+      { username: authorizedActor, nama: 'Admin Database Setup', role: 'Admin' },
+      'Database',
+      'Buka Pengaturan Database (Login)',
+      `Membuka panel pengaturan database tersembunyi di layar login (${authorizedActor}).`
+    );
+    res.json({
+      setupToken,
+      database: buildLoginDbSummary(getDb()),
+    });
+  });
+
+  app.put('/api/auth/db-settings', async (req, res) => {
+    const setupAuth = authenticateDbSetupReq(req, res);
+    if (!setupAuth) return;
+
+    const body = req.body as {
+      Apps_Script_URL?: string;
+      Spreadsheet_URL?: string;
+      Auto_Sync_Interval_Min?: number;
+      Fonnte_Token?: string;
+      Clear_Fonnte_Token?: boolean;
+      resetDefaultUrls?: boolean;
+    };
+
+    const db = getDb();
+    let nextScriptUrl = db.Setting_Sekolah.Apps_Script_URL || '';
+    let nextSheetUrl = db.Setting_Sekolah.Spreadsheet_URL || '';
+
+    if (body.resetDefaultUrls) {
+      nextScriptUrl = DEFAULT_APPS_SCRIPT_URL;
+      nextSheetUrl = DEFAULT_SPREADSHEET_URL;
+    } else {
+      if (body.Apps_Script_URL !== undefined) {
+        const rawScript = String(body.Apps_Script_URL || '').trim();
+        if (!rawScript) {
+          nextScriptUrl = '';
+        } else {
+          const checkScript = await resolveSafeRemoteUrl(rawScript, 'appsScript');
+          if (!checkScript.ok || !checkScript.resolvedUrl) {
+            res.status(400).json({ error: checkScript.error || 'URL Google Apps Script tidak valid.' });
+            return;
+          }
+          nextScriptUrl = checkScript.resolvedUrl;
+        }
+      }
+
+      if (body.Spreadsheet_URL !== undefined) {
+        const rawSheet = String(body.Spreadsheet_URL || '').trim();
+        if (!rawSheet) {
+          nextSheetUrl = '';
+        } else {
+          const checkSheet = await resolveSafeRemoteUrl(rawSheet, 'spreadsheet');
+          if (!checkSheet.ok || !checkSheet.resolvedUrl) {
+            res.status(400).json({ error: checkSheet.error || 'Link Google Spreadsheet tidak valid.' });
+            return;
+          }
+          nextSheetUrl = checkSheet.resolvedUrl;
+        }
+      }
+    }
+
+    if (body.Clear_Fonnte_Token) {
+      setFonnteToken('');
+    } else if (typeof body.Fonnte_Token === 'string' && body.Fonnte_Token.trim()) {
+      setFonnteToken(body.Fonnte_Token.trim());
+    }
+
+    const latest = getDb();
+    latest.Setting_Sekolah.Apps_Script_URL = nextScriptUrl;
+    latest.Setting_Sekolah.Spreadsheet_URL = nextSheetUrl;
+    if (typeof body.Auto_Sync_Interval_Min === 'number' && body.Auto_Sync_Interval_Min >= 0) {
+      latest.Setting_Sekolah.Auto_Sync_Interval_Min = Math.min(120, Math.round(body.Auto_Sync_Interval_Min));
+    }
+    latest.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+    if (!nextScriptUrl) {
+      latest.Setting_Sekolah.Spreadsheet_Online = false;
+      latest.Setting_Sekolah.Last_Sync_Message = 'URL Apps Script dikosongkan.';
+    }
+    saveDb(latest);
+    broadcastDbStatus();
+
+    if (nextScriptUrl) {
+      await performConnectivityCheck();
+      if (getDb().Setting_Sekolah.Spreadsheet_Online) {
+        trackSheetsPush('syncAll', 'ALL', {
+          Setting_Sekolah: getSettingSekolahForSheetsSync(),
+        });
+      }
+    }
+
+    const after = getDb();
+    recordActivity(
+      after,
+      { username: setupAuth.username, nama: 'Admin Database Setup', role: 'Admin' },
+      'Database',
+      body.resetDefaultUrls ? 'Reset URL Database Default' : 'Update Pengaturan Database (Login)',
+      body.resetDefaultUrls
+        ? 'Mengembalikan URL Google Apps Script & Spreadsheet ke bawaan sekolah dari layar login.'
+        : `Memperbarui konfigurasi database dari layar login (Interval Auto-Sync ${after.Setting_Sekolah.Auto_Sync_Interval_Min} menit).`
+    );
+
+    res.json({
+      message: body.resetDefaultUrls
+        ? 'URL Google Apps Script & Spreadsheet dikembalikan ke bawaan sekolah dan tersimpan.'
+        : 'Pengaturan database berhasil disimpan ke server.',
+      database: buildLoginDbSummary(getDb()),
+    });
+  });
+
+  app.post('/api/auth/db-test', async (req, res) => {
+    const setupAuth = authenticateDbSetupReq(req, res);
+    if (!setupAuth) return;
+
+    const body = req.body as { Apps_Script_URL?: string; Spreadsheet_URL?: string };
+    const db = getDb();
+    const targetScript =
+      body.Apps_Script_URL !== undefined ? String(body.Apps_Script_URL || '').trim() : db.Setting_Sekolah.Apps_Script_URL;
+    const targetSheet =
+      body.Spreadsheet_URL !== undefined ? String(body.Spreadsheet_URL || '').trim() : db.Setting_Sekolah.Spreadsheet_URL;
+
+    if (!targetScript) {
+      res.status(400).json({ error: 'URL Google Apps Script belum diisi.' });
+      return;
+    }
+
+    const ping = await pingAppsScript(targetScript, targetSheet || undefined, 15000);
+    const latest = getDb();
+    const checkedAt = new Date().toISOString();
+    if (targetScript === latest.Setting_Sekolah.Apps_Script_URL) {
+      latest.Setting_Sekolah.Last_Connectivity_Check_At = checkedAt;
+      latest.Setting_Sekolah.Spreadsheet_Online = ping.ok;
+      if (ping.ok && ping.spreadsheetUrl && !latest.Setting_Sekolah.Spreadsheet_URL) {
+        latest.Setting_Sekolah.Spreadsheet_URL = ping.spreadsheetUrl;
+      }
+      saveDb(latest);
+      broadcastDbStatus();
+    }
+
+    if (!ping.ok) {
+      res.status(502).json({
+        ok: false,
+        error: ping.error || 'Gagal terhubung ke Google Apps Script.',
+        database: buildLoginDbSummary(getDb()),
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: ping.message || 'Koneksi ke Google Apps Script & Spreadsheet berhasil (Online).',
+      spreadsheetUrl: ping.spreadsheetUrl || targetSheet || '',
+      database: buildLoginDbSummary(getDb()),
+    });
+  });
+
+  app.post('/api/auth/db-sync', async (req, res) => {
+    const setupAuth = authenticateDbSetupReq(req, res);
+    if (!setupAuth) return;
+
+    const { direction } = req.body as { direction?: 'pull' | 'push' | 'ensureAndPush' };
+    const db = getDb();
+    if (!db.Setting_Sekolah.Apps_Script_URL) {
+      res.status(400).json({ error: 'Simpan URL Google Apps Script terlebih dahulu sebelum sinkronisasi.' });
+      return;
+    }
+
+    if (direction === 'pull') {
+      const pulled = await pullFromAppsScript(
+        db.Setting_Sekolah.Apps_Script_URL,
+        db.Setting_Sekolah.Spreadsheet_URL
+      );
+      const nowIso = new Date().toISOString();
+      db.Setting_Sekolah.Last_Sync_At = nowIso;
+      db.Setting_Sekolah.Last_Connectivity_Check_At = nowIso;
+      if (!pulled.ok || !pulled.data) {
+        db.Setting_Sekolah.Last_Sync_Status = 'Gagal';
+        db.Setting_Sekolah.Spreadsheet_Online = false;
+        db.Setting_Sekolah.Last_Sync_Message = pulled.error || 'Gagal menarik data.';
+        saveDb(db);
+        broadcastDbStatus();
+        res.status(502).json({ error: pulled.error || 'Gagal menarik data dari Google Spreadsheet.' });
+        return;
+      }
+      const { importedCounts } = hydrateDatabaseFromSheets(pulled.data);
+      const updatedDb = getDb();
+      if (!updatedDb.Setting_Sekolah.Spreadsheet_URL && pulled.spreadsheetUrl) {
+        updatedDb.Setting_Sekolah.Spreadsheet_URL = pulled.spreadsheetUrl;
+      }
+      updatedDb.Setting_Sekolah.Last_Sync_At = nowIso;
+      updatedDb.Setting_Sekolah.Last_Connectivity_Check_At = nowIso;
+      updatedDb.Setting_Sekolah.Spreadsheet_Online = true;
+      updatedDb.Setting_Sekolah.Last_Sync_Status = 'Sukses';
+      updatedDb.Setting_Sekolah.Last_Sync_Message = 'Data berhasil ditarik dari Google Spreadsheet.';
+      updatedDb.Setting_Sekolah.Pending_Sheets_Sync = 0;
+      saveDb(updatedDb);
+      broadcastDbStatus();
+      recordActivity(
+        updatedDb,
+        { username: setupAuth.username, nama: 'Admin Database Setup', role: 'Admin' },
+        'Database',
+        'Tarik Data Spreadsheet (Login)',
+        `Menarik data 13-Sheet dari layar login (${Object.entries(importedCounts)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(', ')}).`
+      );
+      res.json({
+        message: 'Data 13-Sheet berhasil ditarik dari Google Spreadsheet.',
+        importedCounts,
+        database: buildLoginDbSummary(getDb()),
+      });
+      return;
+    }
+
+    const pushed = await performFullPush(direction === 'push' ? 'syncAll' : 'ensureAndSyncAll');
+    if (!pushed.synced) {
+      res.status(502).json({ error: pushed.message || 'Gagal mengirim data ke Google Spreadsheet.' });
+      return;
+    }
+    const afterPush = getDb();
+    recordActivity(
+      afterPush,
+      { username: setupAuth.username, nama: 'Admin Database Setup', role: 'Admin' },
+      'Database',
+      'Kirim Data Spreadsheet (Login)',
+      'Mengirim data 13-Sheet dari server ke Google Spreadsheet via pengaturan login.'
+    );
+    res.json({
+      message: 'Seluruh data berhasil dikirim ke Google Spreadsheet.',
+      database: buildLoginDbSummary(getDb()),
+    });
   });
 
   // All routes below require valid Bearer JWT
@@ -1438,6 +1875,9 @@ async function startServer() {
     if (createdCount > 0 || siswaMutated) {
       saveDb(db);
       pushUsersToSheets(db);
+      if (siswaMutated && db.Setting_Sekolah.Apps_Script_URL) {
+        trackSheetsPush('syncAll', 'ALL', { Siswa: db.Siswa });
+      }
       recordActivity(db, actorFromReq(req), 'Master', 'Generate Massal Semua Akun', `Berhasil membuat ${createdCount} akun baru (${skippedCount} dilewati).`);
     }
 
@@ -1508,6 +1948,9 @@ async function startServer() {
     if (createdCount > 0 || siswaMutated) {
       saveDb(db);
       pushUsersToSheets(db);
+      if (siswaMutated && db.Setting_Sekolah.Apps_Script_URL) {
+        trackSheetsPush('syncAll', 'ALL', { Siswa: db.Siswa });
+      }
       recordActivity(db, actorFromReq(req), 'Master', 'Generate Akun Siswa & Ortu', `Membuat ${createdCount} akun baru (${skippedCount} dilewati).`);
     }
 
@@ -1636,6 +2079,31 @@ async function startServer() {
     res.json({ message: `Password untuk ${db.Users[idx].Username} berhasil direset.` });
   });
 
+  app.post('/api/users/:username/impersonate', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
+    const targetUsername = decodeURIComponent(req.params.username || '').trim();
+    if (!targetUsername) {
+      res.status(400).json({ error: 'Username target wajib diisi.' });
+      return;
+    }
+    const db = getDb();
+    const targetUser = db.Users.find((u) => u.Username.toLowerCase() === targetUsername.toLowerCase());
+    if (!targetUser) {
+      res.status(404).json({ error: 'Akun target tidak ditemukan.' });
+      return;
+    }
+    const pub = toPublicUser(targetUser);
+    const token = signJwt(pub);
+    setSessionCookie(res, token, req);
+    recordActivity(
+      db,
+      actorFromReq(req),
+      'Auth',
+      'Login sebagai Akun (Admin)',
+      `Admin (${req.authUser?.username}) masuk ke akun ${pub.Username} (${pub.Role}).`
+    );
+    res.json({ token, user: pub });
+  });
+
   app.delete('/api/users/:username', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
     const target = req.params.username;
     if (target.toLowerCase() === req.authUser?.username.toLowerCase()) {
@@ -1754,14 +2222,19 @@ async function startServer() {
       Fingerprint_Template_JSON: String(payload.Fingerprint_Template_JSON || ''),
       QR_Code_Data: String(payload.QR_Code_Data || `STAR:${nisn}`),
     };
+    const prevKelasSnap = JSON.stringify(db.Kelas);
     if (idx >= 0) {
       db.Siswa[idx] = { ...db.Siswa[idx], ...record };
     } else {
       db.Siswa.push(record);
     }
     syncDerivedKelas(db);
+    const kelasChanged = JSON.stringify(db.Kelas) !== prevKelasSnap;
     saveDb(db);
     trackSheetsPush('upsert', 'Siswa', record);
+    if (kelasChanged) {
+      trackSheetsPush('bulkUpsert', 'Kelas', db.Kelas);
+    }
     recordActivity(db, actorFromReq(req), 'Master', idx >= 0 ? 'Update Siswa' : 'Tambah Siswa', `${record.Nama} (${record.NISN}, ${record.Kelas}).`);
     res.status(idx >= 0 ? 200 : 201).json(record);
   });
@@ -1773,6 +2246,7 @@ async function startServer() {
       return;
     }
     const db = getDb();
+    const prevKelasSnap = JSON.stringify(db.Kelas);
     let added = 0;
     let updated = 0;
     for (const row of rows) {
@@ -1799,8 +2273,9 @@ async function startServer() {
       }
     }
     syncDerivedKelas(db);
+    const kelasChanged = JSON.stringify(db.Kelas) !== prevKelasSnap;
     saveDb(db);
-    trackSheetsPush('bulkUpsert', 'Siswa', db.Siswa);
+    trackSheetsPush('syncAll', 'ALL', kelasChanged ? { Siswa: db.Siswa, Kelas: db.Kelas } : { Siswa: db.Siswa });
     recordActivity(db, actorFromReq(req), 'Master', 'Import Excel Siswa', `${added} siswa baru, ${updated} diperbarui.`);
     res.json({ added, updated, total: db.Siswa.length });
   });
@@ -1816,6 +2291,7 @@ async function startServer() {
     }
     const targetSet = new Set(nisnList.map((n) => String(n).trim()));
     const db = getDb();
+    const prevKelasSnap = JSON.stringify(db.Kelas);
     let updatedCount = 0;
     const touched: SheetSiswa[] = [];
     for (let i = 0; i < db.Siswa.length; i++) {
@@ -1828,9 +2304,13 @@ async function startServer() {
       touched.push(db.Siswa[i]);
     }
     syncDerivedKelas(db);
+    const kelasChanged = JSON.stringify(db.Kelas) !== prevKelasSnap;
     saveDb(db);
     if (touched.length > 0) {
       trackSheetsPush('bulkUpsert', 'Siswa', touched);
+      if (kelasChanged) {
+        trackSheetsPush('bulkUpsert', 'Kelas', db.Kelas);
+      }
       recordActivity(db, actorFromReq(req), 'Master', 'Bulk Update Siswa', `Memperbarui ${updatedCount} siswa secara massal.`);
     }
     res.json({ updated: updatedCount });
@@ -1930,6 +2410,77 @@ async function startServer() {
     res.json(db.Siswa[idx]);
   });
 
+  app.put('/api/siswa/my-parent-whatsapp', requireRoles('Siswa', 'Ortu'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const targetNisn = String(req.authUser?.nisnNip || '').trim();
+    if (!targetNisn) {
+      res.status(400).json({ error: 'Akun ini belum tertaut ke NISN siswa.' });
+      return;
+    }
+
+    const body = req.body as { No_HP_Ortu?: string; noHpOrtu?: string };
+    const rawInput = String(body.No_HP_Ortu ?? body.noHpOrtu ?? '').trim();
+    const stripped = rawInput.replace(/[\s\-().]/g, '');
+    let normalized = stripped.startsWith('+') ? stripped.slice(1) : stripped;
+    if (/^0\d+$/.test(normalized)) {
+      normalized = `62${normalized.slice(1)}`;
+    }
+    if (!/^\d{9,16}$/.test(normalized)) {
+      res.status(400).json({
+        error: 'Nomor WhatsApp orang tua harus berupa 9–16 digit angka valid (contoh: 081234567890 atau 6281234567890).',
+      });
+      return;
+    }
+
+    const idx = db.Siswa.findIndex((s) => s.NISN === targetNisn);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Data siswa yang tertaut dengan akun ini tidak ditemukan.' });
+      return;
+    }
+
+    const previousNo = db.Siswa[idx].No_HP_Ortu || '-';
+    db.Siswa[idx] = {
+      ...db.Siswa[idx],
+      No_HP_Ortu: normalized,
+    };
+
+    let usersUpdated = false;
+    for (const u of db.Users) {
+      if ((u.Role === 'Siswa' || u.Role === 'Ortu') && u.NISN_NIP_Terkait === targetNisn) {
+        u.No_HP = normalized;
+        usersUpdated = true;
+      }
+    }
+
+    saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      trackSheetsPush('syncAll', 'ALL', {
+        Siswa: db.Siswa,
+        ...(usersUpdated
+          ? {
+              Users: db.Users,
+              Users_Siswa: db.Users.filter((u) => u.Role === 'Siswa'),
+              Users_Ortu: db.Users.filter((u) => u.Role === 'Ortu'),
+            }
+          : {}),
+      });
+    }
+
+    recordActivity(
+      db,
+      actorFromReq(req),
+      'Master',
+      'Ubah No. WhatsApp Orang Tua',
+      `Mengubah No. WhatsApp orang tua untuk ${db.Siswa[idx].Nama} (${targetNisn}): ${previousNo} -> ${normalized}.`
+    );
+
+    res.json({
+      message: 'Nomor WhatsApp orang tua berhasil diperbarui & disinkronkan ke database.',
+      noHpOrtu: normalized,
+      siswa: db.Siswa[idx],
+    });
+  });
+
   app.put('/api/siswa/:nisn', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
     const origNisn = decodeURIComponent(req.params.nisn || '').trim();
     const db = getDb();
@@ -1994,15 +2545,22 @@ async function startServer() {
       }
     }
 
+    const prevKelasSnap = JSON.stringify(db.Kelas);
     syncDerivedKelas(db);
     saveDb(db);
     if (db.Setting_Sekolah.Apps_Script_URL) {
       trackSheetsPush('syncAll', 'ALL', {
+        Users: db.Users,
+        Users_Siswa: db.Users.filter((u) => u.Role === 'Siswa'),
+        Users_Ortu: db.Users.filter((u) => u.Role === 'Ortu'),
+        Users_Guru: db.Users.filter(
+          (u) => u.Role === 'Walas' || u.Role === 'Guru_Mapel' || u.Role === 'WKS' || u.Role === 'Kepsek'
+        ),
         Siswa: db.Siswa,
         Presensi: db.Presensi,
         Izin: db.Izin,
         Pelanggaran: db.Pelanggaran,
-        Kelas: db.Kelas,
+        ...(JSON.stringify(db.Kelas) !== prevKelasSnap ? { Kelas: db.Kelas } : {}),
       });
     }
     recordActivity(db, actorFromReq(req), 'Master', 'Edit Siswa', `Memperbarui data siswa ${updated.Nama} (${origNisn} -> ${nextNisn}, ${updated.Kelas}).`);
@@ -2056,15 +2614,125 @@ async function startServer() {
     res.json(getDb().Guru);
   });
 
+  app.get('/api/guru/signatures', (_req, res) => {
+    const db = getDb();
+    res.json(
+      db.Guru.map((g) => ({
+        NIP: g.NIP,
+        Nama_Guru: g.Nama_Guru,
+        Role_Guru: g.Role_Guru,
+        Kelas_Wali: g.Kelas_Wali,
+        TTD_Mode: g.TTD_Mode === 'image' && g.TTD_Image_URL ? 'image' : 'barcode',
+        TTD_Image_URL: g.TTD_Image_URL || '',
+      }))
+    );
+  });
+
+  app.put('/api/guru/my-signature', requireRoles('Kepsek', 'WKS', 'Walas', 'Guru_Mapel'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const cleanReqUser = String(req.authUser?.username || '').trim().toLowerCase();
+    const authAccount = db.Users.find((u) => u.Username.toLowerCase() === cleanReqUser);
+    if (!authAccount) {
+      res.status(404).json({ error: 'Akun tidak ditemukan.' });
+      return;
+    }
+    const body = req.body as { TTD_Mode?: SignatureMode; TTD_Image_URL?: string };
+    const imgCheck = sanitizeSignatureImageUrl(body.TTD_Image_URL);
+    if (!imgCheck.ok) {
+      res.status(400).json({ error: imgCheck.error });
+      return;
+    }
+
+    const matchedGuru = findGuruForAuthUser(
+      db,
+      authAccount.Username,
+      authAccount.NISN_NIP_Terkait,
+      authAccount.Nama_Lengkap
+    );
+
+    let updatedGuru: SheetGuru | null = null;
+    if (matchedGuru) {
+      const idx = db.Guru.indexOf(matchedGuru);
+      const nextImg = body.TTD_Image_URL !== undefined ? imgCheck.value : matchedGuru.TTD_Image_URL || '';
+      const nextMode = sanitizeSignatureMode(body.TTD_Mode ?? matchedGuru.TTD_Mode, Boolean(nextImg));
+      updatedGuru = {
+        ...matchedGuru,
+        TTD_Mode: nextMode,
+        TTD_Image_URL: nextImg,
+      };
+      if (idx >= 0) db.Guru[idx] = updatedGuru;
+    }
+
+    let settingsChanged = false;
+    if (authAccount.Role === 'Kepsek' || updatedGuru?.Role_Guru === 'Kepsek') {
+      const nextImg = body.TTD_Image_URL !== undefined ? imgCheck.value : db.Setting_Sekolah.TTD_Kepsek_Image_URL || '';
+      const nextMode = sanitizeSignatureMode(body.TTD_Mode ?? db.Setting_Sekolah.TTD_Kepsek_Mode, Boolean(nextImg));
+      db.Setting_Sekolah.TTD_Kepsek_Mode = nextMode;
+      db.Setting_Sekolah.TTD_Kepsek_Image_URL = nextImg;
+      settingsChanged = true;
+    }
+    if (authAccount.Role === 'WKS' || updatedGuru?.Role_Guru === 'WKS') {
+      const nextImg = body.TTD_Image_URL !== undefined ? imgCheck.value : db.Setting_Sekolah.TTD_WKS_Image_URL || '';
+      const nextMode = sanitizeSignatureMode(body.TTD_Mode ?? db.Setting_Sekolah.TTD_WKS_Mode, Boolean(nextImg));
+      db.Setting_Sekolah.TTD_WKS_Mode = nextMode;
+      db.Setting_Sekolah.TTD_WKS_Image_URL = nextImg;
+      settingsChanged = true;
+    }
+
+    if (!updatedGuru && !settingsChanged) {
+      res.status(404).json({ error: 'Data guru belum tertaut ke akun ini. Minta Admin menautkan NIP/Nama Anda pada Data Guru.' });
+      return;
+    }
+
+    if (updatedGuru) {
+      const pejabatChanged = syncDerivedPejabatFromGuru(db, {
+        preferredKepsek: updatedGuru.Role_Guru === 'Kepsek' ? updatedGuru : undefined,
+        preferredWks: updatedGuru.Role_Guru === 'WKS' ? updatedGuru : undefined,
+      });
+      if (pejabatChanged) settingsChanged = true;
+    }
+
+    saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      trackSheetsPush('syncAll', 'ALL', {
+        ...(updatedGuru ? { Guru: db.Guru } : {}),
+        ...(settingsChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+      });
+    }
+    recordActivity(
+      db,
+      actorFromReq(req),
+      'Pengaturan',
+      'Update Tanda Tangan Digital',
+      `${authAccount.Nama_Lengkap} (${authAccount.Role}) memperbarui TTD laporan (${body.TTD_Mode === 'image' ? 'Gambar TTD' : 'Barcode QR'}).`
+    );
+    res.json({
+      guru: updatedGuru,
+      settings: sanitizeSettingsForRole(db.Setting_Sekolah, authAccount.Role),
+    });
+  });
+
   app.post('/api/guru', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
     const payload = req.body as Partial<SheetGuru>;
     if (!payload.Nama_Guru || !payload.Role_Guru) {
       res.status(400).json({ error: 'Nama_Guru dan Role_Guru wajib diisi.' });
       return;
     }
+    const imgCheck = sanitizeSignatureImageUrl(payload.TTD_Image_URL);
+    if (!imgCheck.ok) {
+      res.status(400).json({ error: imgCheck.error });
+      return;
+    }
     const db = getDb();
     const nip = normalizeGuruNip(payload.NIP);
     const namaGuru = String(payload.Nama_Guru).trim();
+    const idx = nip
+      ? db.Guru.findIndex((g) => normalizeGuruNip(g.NIP) === nip)
+      : db.Guru.findIndex((g) => !normalizeGuruNip(g.NIP) && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
+    const prevKelasSnap = JSON.stringify(db.Kelas);
+    const prevGuru = idx >= 0 ? db.Guru[idx] : null;
+    const nextTtdImage = payload.TTD_Image_URL !== undefined ? imgCheck.value : prevGuru?.TTD_Image_URL || '';
+    const nextTtdMode = sanitizeSignatureMode(payload.TTD_Mode ?? prevGuru?.TTD_Mode, Boolean(nextTtdImage));
     const record: SheetGuru = {
       NIP: nip,
       Nama_Guru: namaGuru,
@@ -2072,28 +2740,38 @@ async function startServer() {
       Kelas_Wali: String(payload.Kelas_Wali || '').trim(),
       Mata_Pelajaran: String(payload.Mata_Pelajaran || '').trim(),
       No_HP_Guru: String(payload.No_HP_Guru || '').trim(),
+      TTD_Mode: nextTtdMode,
+      TTD_Image_URL: nextTtdImage,
     };
-    const idx = nip
-      ? db.Guru.findIndex((g) => normalizeGuruNip(g.NIP) === nip)
-      : db.Guru.findIndex((g) => !normalizeGuruNip(g.NIP) && g.Nama_Guru.trim().toLowerCase() === namaGuru.toLowerCase());
     if (idx >= 0) db.Guru[idx] = record;
     else db.Guru.push(record);
+    if (prevGuru) {
+      const prevRef = prevGuru.NIP.trim() || prevGuru.Nama_Guru.trim();
+      const nextRef = record.NIP || record.Nama_Guru;
+      for (const k of db.Kelas) {
+        if (k.Wali_Kelas_NIP === prevRef) {
+          k.Wali_Kelas_NIP = record.Kelas_Wali.toLowerCase() === k.Nama_Kelas.toLowerCase() ? nextRef : '';
+        }
+        if (record.Kelas_Wali && k.Nama_Kelas.toLowerCase() === record.Kelas_Wali.toLowerCase()) {
+          k.Wali_Kelas_NIP = nextRef;
+        }
+      }
+    }
     syncDerivedKelas(db);
+    const kelasChanged = JSON.stringify(db.Kelas) !== prevKelasSnap;
     const pejabatChanged = syncDerivedPejabatFromGuru(db, {
       preferredKepsek: record.Role_Guru === 'Kepsek' ? record : undefined,
       preferredWks: record.Role_Guru === 'WKS' ? record : undefined,
     });
     saveDb(db);
-    if (nip && !pejabatChanged) {
+    if (nip && !pejabatChanged && !kelasChanged) {
       trackSheetsPush('upsert', 'Guru', record);
     } else {
-      trackSheetsPush(
-        'syncAll',
-        'ALL',
-        pejabatChanged
-          ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
-          : { Guru: db.Guru }
-      );
+      trackSheetsPush('syncAll', 'ALL', {
+        Guru: db.Guru,
+        ...(kelasChanged ? { Kelas: db.Kelas } : {}),
+        ...(pejabatChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+      });
     }
     recordActivity(db, actorFromReq(req), 'Master', idx >= 0 ? 'Update Guru' : 'Tambah Guru', `${record.Nama_Guru} (${record.Role_Guru}).`);
     res.status(idx >= 0 ? 200 : 201).json(record);
@@ -2106,6 +2784,7 @@ async function startServer() {
       return;
     }
     const db = getDb();
+    const prevKelasSnap = JSON.stringify(db.Kelas);
     let added = 0;
     let updated = 0;
     let skipped = 0;
@@ -2147,15 +2826,14 @@ async function startServer() {
       return;
     }
     syncDerivedKelas(db);
+    const kelasChanged = JSON.stringify(db.Kelas) !== prevKelasSnap;
     const pejabatChanged = syncDerivedPejabatFromGuru(db, { preferredKepsek, preferredWks });
     saveDb(db);
-    trackSheetsPush(
-      'syncAll',
-      'ALL',
-      pejabatChanged
-        ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
-        : { Guru: db.Guru }
-    );
+    trackSheetsPush('syncAll', 'ALL', {
+      Guru: db.Guru,
+      ...(kelasChanged ? { Kelas: db.Kelas } : {}),
+      ...(pejabatChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+    });
     recordActivity(db, actorFromReq(req), 'Master', 'Import Excel Guru', `${added} guru baru, ${updated} diperbarui${skipped > 0 ? `, ${skipped} dilewati` : ''}.`);
     res.json({ added, updated, skipped, total: db.Guru.length });
   });
@@ -2172,6 +2850,7 @@ async function startServer() {
     const validRoles = new Set<GuruRole>(['Walas', 'WKS', 'Kepsek', 'Mapel']);
     const identifiers = nipList.map((n) => String(n).trim()).filter(Boolean);
     const db = getDb();
+    const prevKelasSnap = JSON.stringify(db.Kelas);
     let updatedCount = 0;
     let preferredKepsek: SheetGuru | null = null;
     let preferredWks: SheetGuru | null = null;
@@ -2186,6 +2865,15 @@ async function startServer() {
       }
       if (updates.Kelas_Wali !== undefined && updates.Kelas_Wali.trim()) {
         db.Guru[i].Kelas_Wali = updates.Kelas_Wali.trim();
+        const walasRef = db.Guru[i].NIP || db.Guru[i].Nama_Guru;
+        for (const k of db.Kelas) {
+          if (k.Wali_Kelas_NIP === walasRef && k.Nama_Kelas.toLowerCase() !== db.Guru[i].Kelas_Wali.toLowerCase()) {
+            k.Wali_Kelas_NIP = '';
+          }
+          if (k.Nama_Kelas.toLowerCase() === db.Guru[i].Kelas_Wali.toLowerCase()) {
+            k.Wali_Kelas_NIP = walasRef;
+          }
+        }
       }
       if (updates.Mata_Pelajaran !== undefined && updates.Mata_Pelajaran.trim()) {
         db.Guru[i].Mata_Pelajaran = updates.Mata_Pelajaran.trim();
@@ -2200,6 +2888,7 @@ async function startServer() {
       updatedCount += 1;
     }
     syncDerivedKelas(db);
+    const kelasChanged = JSON.stringify(db.Kelas) !== prevKelasSnap;
     const pejabatChanged = syncDerivedPejabatFromGuru(db, {
       preferredKepsek,
       preferredWks,
@@ -2208,13 +2897,11 @@ async function startServer() {
     });
     saveDb(db);
     if (updatedCount > 0) {
-      trackSheetsPush(
-        'syncAll',
-        'ALL',
-        pejabatChanged
-          ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
-          : { Guru: db.Guru }
-      );
+      trackSheetsPush('syncAll', 'ALL', {
+        Guru: db.Guru,
+        ...(kelasChanged ? { Kelas: db.Kelas } : {}),
+        ...(pejabatChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+      });
       recordActivity(db, actorFromReq(req), 'Master', 'Bulk Update Guru', `Memperbarui ${updatedCount} data guru secara massal.`);
     }
     res.json({ updated: updatedCount });
@@ -2232,19 +2919,71 @@ async function startServer() {
     const toRemove = db.Guru.filter((g) => identifiers.some((id) => matchesGuruIdentifier(g, id)));
     const removedKepsek = toRemove.find((g) => g.Role_Guru === 'Kepsek') || null;
     const removedWks = toRemove.find((g) => g.Role_Guru === 'WKS') || null;
+    const removedRefs = new Set(
+      toRemove.flatMap((g) => [normalizeGuruNip(g.NIP), g.NIP.trim(), g.Nama_Guru.trim()]).filter(Boolean)
+    );
+    let kelasChanged = false;
+    for (const k of db.Kelas) {
+      if (k.Wali_Kelas_NIP && removedRefs.has(k.Wali_Kelas_NIP.trim())) {
+        k.Wali_Kelas_NIP = '';
+        kelasChanged = true;
+      }
+    }
     db.Guru = db.Guru.filter((g) => !identifiers.some((id) => matchesGuruIdentifier(g, id)));
     const deleted = before - db.Guru.length;
     const pejabatChanged = syncDerivedPejabatFromGuru(db, { removedKepsek, removedWks });
     saveDb(db);
-    trackSheetsPush(
-      'syncAll',
-      'ALL',
-      pejabatChanged
-        ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
-        : { Guru: db.Guru }
-    );
+    trackSheetsPush('syncAll', 'ALL', {
+      Guru: db.Guru,
+      ...(kelasChanged ? { Kelas: db.Kelas } : {}),
+      ...(pejabatChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+    });
     recordActivity(db, actorFromReq(req), 'Master', 'Bulk Delete Guru', `Menghapus ${deleted} data guru secara massal.`);
     res.json({ deleted });
+  });
+
+  app.put('/api/guru/:nip/signature', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
+    const db = getDb();
+    const rawId = decodeURIComponent(req.params.nip || '');
+    const idx = db.Guru.findIndex((g) => matchesGuruIdentifier(g, rawId));
+    if (idx === -1) {
+      res.status(404).json({ error: 'Data guru tidak ditemukan.' });
+      return;
+    }
+    const body = req.body as { TTD_Mode?: SignatureMode; TTD_Image_URL?: string };
+    const imgCheck = sanitizeSignatureImageUrl(body.TTD_Image_URL);
+    if (!imgCheck.ok) {
+      res.status(400).json({ error: imgCheck.error });
+      return;
+    }
+    const prev = db.Guru[idx];
+    const nextImg = body.TTD_Image_URL !== undefined ? imgCheck.value : prev.TTD_Image_URL || '';
+    const nextMode = sanitizeSignatureMode(body.TTD_Mode ?? prev.TTD_Mode, Boolean(nextImg));
+    const updated: SheetGuru = {
+      ...prev,
+      TTD_Mode: nextMode,
+      TTD_Image_URL: nextImg,
+    };
+    db.Guru[idx] = updated;
+    const pejabatChanged = syncDerivedPejabatFromGuru(db, {
+      preferredKepsek: updated.Role_Guru === 'Kepsek' ? updated : undefined,
+      preferredWks: updated.Role_Guru === 'WKS' ? updated : undefined,
+    });
+    saveDb(db);
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      trackSheetsPush('syncAll', 'ALL', {
+        Guru: db.Guru,
+        ...(pejabatChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+      });
+    }
+    recordActivity(
+      db,
+      actorFromReq(req),
+      'Master',
+      'Update TTD Guru',
+      `Memperbarui TTD ${updated.Nama_Guru} (${nextMode === 'image' ? 'Gambar TTD' : 'Barcode QR'}).`
+    );
+    res.json(updated);
   });
 
   app.put('/api/guru/:nip', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
@@ -2256,6 +2995,11 @@ async function startServer() {
       return;
     }
     const payload = req.body as Partial<SheetGuru>;
+    const imgCheck = sanitizeSignatureImageUrl(payload.TTD_Image_URL);
+    if (!imgCheck.ok) {
+      res.status(400).json({ error: imgCheck.error });
+      return;
+    }
     const namaGuru = String(payload.Nama_Guru || '').trim();
     const roleGuru = payload.Role_Guru;
     const validRoles = new Set<GuruRole>(['Walas', 'WKS', 'Kepsek', 'Mapel']);
@@ -2273,6 +3017,8 @@ async function startServer() {
       return;
     }
 
+    const nextImg = payload.TTD_Image_URL !== undefined ? imgCheck.value : prev.TTD_Image_URL || '';
+    const nextMode = sanitizeSignatureMode(payload.TTD_Mode ?? prev.TTD_Mode, Boolean(nextImg));
     const updated: SheetGuru = {
       NIP: nextNip,
       Nama_Guru: namaGuru,
@@ -2280,6 +3026,8 @@ async function startServer() {
       Kelas_Wali: String(payload.Kelas_Wali ?? '').trim(),
       Mata_Pelajaran: String(payload.Mata_Pelajaran ?? '').trim(),
       No_HP_Guru: String(payload.No_HP_Guru ?? '').trim(),
+      TTD_Mode: nextMode,
+      TTD_Image_URL: nextImg,
     };
     db.Guru[idx] = updated;
 
@@ -2329,14 +3077,22 @@ async function startServer() {
       removedKepsek: removed?.Role_Guru === 'Kepsek' ? removed : undefined,
       removedWks: removed?.Role_Guru === 'WKS' ? removed : undefined,
     });
+    let kelasChanged = false;
+    if (removed) {
+      const removedRefs = new Set([normalizeGuruNip(removed.NIP), removed.NIP.trim(), removed.Nama_Guru.trim()].filter(Boolean));
+      for (const k of db.Kelas) {
+        if (k.Wali_Kelas_NIP && removedRefs.has(k.Wali_Kelas_NIP.trim())) {
+          k.Wali_Kelas_NIP = '';
+          kelasChanged = true;
+        }
+      }
+    }
     saveDb(db);
-    trackSheetsPush(
-      'syncAll',
-      'ALL',
-      pejabatChanged
-        ? { Guru: db.Guru, Setting_Sekolah: getSettingSekolahForSheetsSync() }
-        : { Guru: db.Guru }
-    );
+    trackSheetsPush('syncAll', 'ALL', {
+      Guru: db.Guru,
+      ...(kelasChanged ? { Kelas: db.Kelas } : {}),
+      ...(pejabatChanged ? { Setting_Sekolah: getSettingSekolahForSheetsSync() } : {}),
+    });
     recordActivity(db, actorFromReq(req), 'Master', 'Hapus Guru', `Menghapus data guru ${removed?.Nama_Guru || rawId}.`);
     res.json({ message: 'Data guru dihapus.' });
   });
@@ -2355,6 +3111,7 @@ async function startServer() {
       return;
     }
     const db = getDb();
+    const prevGuruSnap = JSON.stringify(db.Guru);
     const namaKelas = String(payload.Nama_Kelas).trim();
     const waliNip = String(payload.Wali_Kelas_NIP || '').trim();
     const record: SheetKelas = {
@@ -2367,18 +3124,20 @@ async function startServer() {
     if (idx >= 0) db.Kelas[idx] = record;
     else db.Kelas.push(record);
 
-    if (waliNip) {
-      for (const g of db.Guru) {
-        if (g.NIP === waliNip || (!g.NIP.trim() && g.Nama_Guru === waliNip)) {
-          g.Kelas_Wali = namaKelas;
-        } else if (g.Kelas_Wali.toLowerCase() === namaKelas.toLowerCase()) {
-          g.Kelas_Wali = '';
-        }
+    for (const g of db.Guru) {
+      if (waliNip && (g.NIP === waliNip || (!g.NIP.trim() && g.Nama_Guru === waliNip))) {
+        g.Kelas_Wali = namaKelas;
+      } else if (g.Kelas_Wali.toLowerCase() === namaKelas.toLowerCase()) {
+        g.Kelas_Wali = '';
       }
     }
+    const guruChanged = JSON.stringify(db.Guru) !== prevGuruSnap;
 
     saveDb(db);
     trackSheetsPush('upsert', 'Kelas', record);
+    if (guruChanged) {
+      trackSheetsPush('syncAll', 'ALL', { Guru: db.Guru });
+    }
     recordActivity(db, actorFromReq(req), 'Master', idx >= 0 ? 'Update Kelas' : 'Tambah Kelas', `Kelas ${record.Nama_Kelas} (Tingkat ${record.Tingkat}).`);
     res.status(idx >= 0 ? 200 : 201).json(record);
   });
@@ -2390,15 +3149,17 @@ async function startServer() {
       return;
     }
     const db = getDb();
+    const prevGuruSnap = JSON.stringify(db.Guru);
     let added = 0;
     let updated = 0;
     for (const row of rows) {
       if (!row.Nama_Kelas) continue;
       const namaKelas = String(row.Nama_Kelas).trim();
+      const waliNip = String(row.Wali_Kelas_NIP || '').trim();
       const item: SheetKelas = {
         Nama_Kelas: namaKelas,
         Tingkat: String(row.Tingkat || 'X').trim(),
-        Wali_Kelas_NIP: String(row.Wali_Kelas_NIP || '').trim(),
+        Wali_Kelas_NIP: waliNip,
         Kapasitas: Number(row.Kapasitas) > 0 ? Number(row.Kapasitas) : 36,
       };
       const idx = db.Kelas.findIndex((k) => k.Nama_Kelas.toLowerCase() === namaKelas.toLowerCase());
@@ -2409,9 +3170,19 @@ async function startServer() {
         db.Kelas.push(item);
         added += 1;
       }
+      if (waliNip) {
+        for (const g of db.Guru) {
+          if (g.NIP === waliNip || (!g.NIP.trim() && g.Nama_Guru === waliNip)) {
+            g.Kelas_Wali = namaKelas;
+          } else if (g.Kelas_Wali.toLowerCase() === namaKelas.toLowerCase()) {
+            g.Kelas_Wali = '';
+          }
+        }
+      }
     }
+    const guruChanged = JSON.stringify(db.Guru) !== prevGuruSnap;
     saveDb(db);
-    trackSheetsPush('bulkUpsert', 'Kelas', db.Kelas);
+    trackSheetsPush('syncAll', 'ALL', guruChanged ? { Kelas: db.Kelas, Guru: db.Guru } : { Kelas: db.Kelas });
     recordActivity(db, actorFromReq(req), 'Master', 'Import Excel Kelas', `${added} kelas baru, ${updated} diperbarui.`);
     res.json({ added, updated, total: db.Kelas.length });
   });
@@ -2427,13 +3198,22 @@ async function startServer() {
     }
     const targetSet = new Set(namaList.map((n) => String(n).trim().toLowerCase()));
     const db = getDb();
+    const prevGuruSnap = JSON.stringify(db.Guru);
     let updatedCount = 0;
     const touched: SheetKelas[] = [];
     for (let i = 0; i < db.Kelas.length; i++) {
       if (!targetSet.has(db.Kelas[i].Nama_Kelas.toLowerCase())) continue;
       if (updates.Tingkat && updates.Tingkat.trim()) db.Kelas[i].Tingkat = updates.Tingkat.trim();
       if (updates.Wali_Kelas_NIP !== undefined && updates.Wali_Kelas_NIP.trim()) {
-        db.Kelas[i].Wali_Kelas_NIP = updates.Wali_Kelas_NIP.trim();
+        const waliNip = updates.Wali_Kelas_NIP.trim();
+        db.Kelas[i].Wali_Kelas_NIP = waliNip;
+        for (const g of db.Guru) {
+          if (g.NIP === waliNip || (!g.NIP.trim() && g.Nama_Guru === waliNip)) {
+            g.Kelas_Wali = db.Kelas[i].Nama_Kelas;
+          } else if (g.Kelas_Wali.toLowerCase() === db.Kelas[i].Nama_Kelas.toLowerCase()) {
+            g.Kelas_Wali = '';
+          }
+        }
       }
       if (typeof updates.Kapasitas === 'number' && updates.Kapasitas > 0) {
         db.Kelas[i].Kapasitas = updates.Kapasitas;
@@ -2441,9 +3221,13 @@ async function startServer() {
       updatedCount += 1;
       touched.push(db.Kelas[i]);
     }
+    const guruChanged = JSON.stringify(db.Guru) !== prevGuruSnap;
     saveDb(db);
     if (touched.length > 0) {
       trackSheetsPush('bulkUpsert', 'Kelas', touched);
+      if (guruChanged) {
+        trackSheetsPush('syncAll', 'ALL', { Guru: db.Guru });
+      }
       recordActivity(db, actorFromReq(req), 'Master', 'Bulk Update Kelas', `Memperbarui ${updatedCount} kelas secara massal.`);
     }
     res.json({ updated: updatedCount });
@@ -2460,8 +3244,15 @@ async function startServer() {
     const before = db.Kelas.length;
     db.Kelas = db.Kelas.filter((k) => !targetSet.has(k.Nama_Kelas.toLowerCase()));
     const deleted = before - db.Kelas.length;
+    let guruChanged = false;
+    for (const g of db.Guru) {
+      if (g.Kelas_Wali && targetSet.has(g.Kelas_Wali.trim().toLowerCase())) {
+        g.Kelas_Wali = '';
+        guruChanged = true;
+      }
+    }
     saveDb(db);
-    trackSheetsPush('syncAll', 'ALL', { Kelas: db.Kelas });
+    trackSheetsPush('syncAll', 'ALL', guruChanged ? { Kelas: db.Kelas, Guru: db.Guru } : { Kelas: db.Kelas });
     recordActivity(db, actorFromReq(req), 'Master', 'Bulk Delete Kelas', `Menghapus ${deleted} kelas secara massal.`);
     res.json({ deleted });
   });
@@ -2532,6 +3323,8 @@ async function startServer() {
         Guru: db.Guru,
         Siswa: db.Siswa,
         Presensi: db.Presensi,
+        Izin: db.Izin,
+        Pelanggaran: db.Pelanggaran,
       });
     }
     recordActivity(db, actorFromReq(req), 'Master', 'Edit Kelas', `Memperbarui kelas ${origName} -> ${nextName}.`);
@@ -2548,9 +3341,16 @@ async function startServer() {
       res.status(404).json({ error: 'Kelas tidak ditemukan.' });
       return;
     }
+    let guruChanged = false;
+    for (const g of db.Guru) {
+      if (g.Kelas_Wali && g.Kelas_Wali.trim().toLowerCase() === target) {
+        g.Kelas_Wali = '';
+        guruChanged = true;
+      }
+    }
     saveDb(db);
     if (db.Setting_Sekolah.Apps_Script_URL) {
-      trackSheetsPush('syncAll', 'ALL', { Kelas: db.Kelas });
+      trackSheetsPush('syncAll', 'ALL', guruChanged ? { Kelas: db.Kelas, Guru: db.Guru } : { Kelas: db.Kelas });
     }
     recordActivity(db, actorFromReq(req), 'Master', 'Hapus Kelas', `Menghapus kelas ${removed?.Nama_Kelas || req.params.namaKelas}.`);
     res.json({ message: 'Data kelas dihapus.' });
@@ -3251,20 +4051,66 @@ async function startServer() {
 
       db.Presensi[idx] = updated;
       let updatedPelanggaran: SheetPelanggaran | null = null;
-      if (updatedStatus === 'Terlambat' && nextAlasanTerlambat) {
-        const plgIdx = db.Pelanggaran.findIndex(
-          (plg) => plg.Tanggal === updated.Tanggal && plg.NISN === updated.NISN && plg.Jenis_Pelanggaran === 'Terlambat'
-        );
-        if (plgIdx >= 0) {
-          const baseKet = db.Pelanggaran[plgIdx].Keterangan.replace(/\s*Alasan:\s*.*$/i, '').trim();
-          db.Pelanggaran[plgIdx].Keterangan = `${baseKet} Alasan: ${nextAlasanTerlambat}.`.trim();
-          updatedPelanggaran = db.Pelanggaran[plgIdx];
+      let pelanggaranDeleted = false;
+
+      if (!updated.Mata_Pelajaran) {
+        if (updatedStatus === 'Terlambat' || updatedStatus === 'Alpa') {
+          const otherType = updatedStatus === 'Terlambat' ? 'Alpa' : 'Terlambat';
+          const beforePlgLen = db.Pelanggaran.length;
+          db.Pelanggaran = db.Pelanggaran.filter(
+            (plg) => !(plg.Tanggal === updated.Tanggal && plg.NISN === updated.NISN && plg.Jenis_Pelanggaran === otherType)
+          );
+          if (db.Pelanggaran.length !== beforePlgLen) {
+            pelanggaranDeleted = true;
+          }
+
+          const plgIdx = db.Pelanggaran.findIndex(
+            (plg) => plg.Tanggal === updated.Tanggal && plg.NISN === updated.NISN && plg.Jenis_Pelanggaran === updatedStatus
+          );
+          if (plgIdx >= 0) {
+            if (updatedStatus === 'Terlambat' && nextAlasanTerlambat) {
+              const baseKet = db.Pelanggaran[plgIdx].Keterangan.replace(/\s*Alasan:\s*.*$/i, '').trim();
+              db.Pelanggaran[plgIdx].Keterangan = `${baseKet} Alasan: ${nextAlasanTerlambat}.`.trim();
+            }
+            updatedPelanggaran = db.Pelanggaran[plgIdx];
+          } else {
+            const newPlg: SheetPelanggaran = {
+              ID: `PLG-${Date.now()}-${updated.NISN}`,
+              Tanggal: updated.Tanggal,
+              NISN: updated.NISN,
+              Nama: updated.Nama,
+              Kelas: updated.Kelas,
+              Jenis_Pelanggaran: updatedStatus,
+              Keterangan:
+                updatedStatus === 'Terlambat'
+                  ? `Status kehadiran diubah ke Terlambat oleh ${role}.${nextAlasanTerlambat ? ` Alasan: ${nextAlasanTerlambat}.` : ''}`
+                  : `Status kehadiran diubah ke Alpa oleh ${role}.`,
+              Tindak_Lanjut: 'Notifikasi Orang Tua',
+            };
+            db.Pelanggaran.unshift(newPlg);
+            updatedPelanggaran = newPlg;
+          }
+        } else if (existing.Status === 'Terlambat' || existing.Status === 'Alpa') {
+          const beforePlgLen = db.Pelanggaran.length;
+          db.Pelanggaran = db.Pelanggaran.filter(
+            (plg) =>
+              !(
+                plg.Tanggal === updated.Tanggal &&
+                plg.NISN === updated.NISN &&
+                (plg.Jenis_Pelanggaran === 'Terlambat' || plg.Jenis_Pelanggaran === 'Alpa')
+              )
+          );
+          if (db.Pelanggaran.length !== beforePlgLen) {
+            pelanggaranDeleted = true;
+          }
         }
       }
 
       saveDb(db);
       trackSheetsPush('upsert', 'Presensi', updated);
-      if (updatedPelanggaran) {
+      if (pelanggaranDeleted) {
+        trackSheetsPush('syncAll', 'ALL', { Pelanggaran: db.Pelanggaran });
+      } else if (updatedPelanggaran) {
         trackSheetsPush('upsert', 'Pelanggaran', updatedPelanggaran);
       }
       recordActivity(
@@ -3798,6 +4644,34 @@ async function startServer() {
       setJwtSecret(body.Jwt_Secret.trim());
     }
 
+    const kepsekImgCheck = sanitizeSignatureImageUrl(body.TTD_Kepsek_Image_URL);
+    if (!kepsekImgCheck.ok) {
+      res.status(400).json({ error: `TTD Kepala Sekolah: ${kepsekImgCheck.error}` });
+      return;
+    }
+    const wksImgCheck = sanitizeSignatureImageUrl(body.TTD_WKS_Image_URL);
+    if (!wksImgCheck.ok) {
+      res.status(400).json({ error: `TTD WKS: ${wksImgCheck.error}` });
+      return;
+    }
+
+    const nextKepsekImg =
+      body.TTD_Kepsek_Image_URL !== undefined
+        ? kepsekImgCheck.value
+        : db.Setting_Sekolah.TTD_Kepsek_Image_URL || '';
+    const nextKepsekMode = sanitizeSignatureMode(
+      body.TTD_Kepsek_Mode ?? db.Setting_Sekolah.TTD_Kepsek_Mode,
+      Boolean(nextKepsekImg)
+    );
+    const nextWksImg =
+      body.TTD_WKS_Image_URL !== undefined
+        ? wksImgCheck.value
+        : db.Setting_Sekolah.TTD_WKS_Image_URL || '';
+    const nextWksMode = sanitizeSignatureMode(
+      body.TTD_WKS_Mode ?? db.Setting_Sekolah.TTD_WKS_Mode,
+      Boolean(nextWksImg)
+    );
+
     db.Setting_Sekolah = {
       ...db.Setting_Sekolah,
       Nama_Sekolah: body.Nama_Sekolah ?? db.Setting_Sekolah.Nama_Sekolah,
@@ -3821,8 +4695,12 @@ async function startServer() {
         body.Banner_Sekolah_URL !== undefined ? body.Banner_Sekolah_URL.trim() : db.Setting_Sekolah.Banner_Sekolah_URL,
       Nama_Kepsek: body.Nama_Kepsek ?? db.Setting_Sekolah.Nama_Kepsek,
       NIP_Kepsek: body.NIP_Kepsek ?? db.Setting_Sekolah.NIP_Kepsek,
+      TTD_Kepsek_Mode: nextKepsekMode,
+      TTD_Kepsek_Image_URL: nextKepsekImg,
       Nama_WKS: body.Nama_WKS ?? db.Setting_Sekolah.Nama_WKS,
       NIP_WKS: body.NIP_WKS ?? db.Setting_Sekolah.NIP_WKS,
+      TTD_WKS_Mode: nextWksMode,
+      TTD_WKS_Image_URL: nextWksImg,
       TTD_Barcode_Aktif:
         typeof body.TTD_Barcode_Aktif === 'boolean'
           ? body.TTD_Barcode_Aktif
@@ -3843,10 +4721,28 @@ async function startServer() {
       Jwt_Mode: getJwtSecretMode(),
     };
 
+    // Sinkronkan TTD Kepsek & WKS kembali ke record Guru terkait bila ada
+    let guruSyncedFromSettings = false;
+    const kepsekIdx = db.Guru.findIndex((g) => g.Role_Guru === 'Kepsek');
+    if (kepsekIdx >= 0) {
+      db.Guru[kepsekIdx].TTD_Mode = nextKepsekMode;
+      db.Guru[kepsekIdx].TTD_Image_URL = nextKepsekImg;
+      guruSyncedFromSettings = true;
+    }
+    const wksIdx = db.Guru.findIndex((g) => g.Role_Guru === 'WKS');
+    if (wksIdx >= 0) {
+      db.Guru[wksIdx].TTD_Mode = nextWksMode;
+      db.Guru[wksIdx].TTD_Image_URL = nextWksImg;
+      guruSyncedFromSettings = true;
+    }
+
     saveDb(db);
     broadcastDbStatus();
     if (db.Setting_Sekolah.Apps_Script_URL) {
-      trackSheetsPush('upsert', 'Setting_Sekolah', getSettingSekolahForSheetsSync());
+      trackSheetsPush('syncAll', 'ALL', {
+        Setting_Sekolah: getSettingSekolahForSheetsSync(),
+        ...(guruSyncedFromSettings ? { Guru: db.Guru } : {}),
+      });
     }
     recordActivity(
       db,
@@ -3882,7 +4778,7 @@ async function startServer() {
     saveDb(db);
     broadcastDbStatus();
     if (db.Setting_Sekolah.Apps_Script_URL) {
-      trackSheetsPush('upsert', 'Setting_Sekolah', getSettingSekolahForSheetsSync());
+      trackSheetsPush('syncAll', 'ALL', { Setting_Sekolah: getSettingSekolahForSheetsSync() });
     }
     recordActivity(
       db,
@@ -4037,7 +4933,9 @@ async function startServer() {
       saveDb(db);
 
       if (results.length > 0) {
-        trackSheetsPush('bulkUpsert', 'Log_WA', results.slice(0, 50));
+        for (let i = 0; i < results.length; i += 50) {
+          trackSheetsPush('bulkUpsert', 'Log_WA', results.slice(i, i + 50));
+        }
       }
 
       recordActivity(
@@ -4223,7 +5121,7 @@ async function startServer() {
     db.ActivityLogs = [];
     saveDb(db);
     if (db.Setting_Sekolah.Apps_Script_URL) {
-      // syncAll with Log_Aktivitas: [] works across both v1.2.7 and v1.2.8 Apps Script deployments
+      // syncAll with Log_Aktivitas: [] works across v1.2.7–v1.2.9 Apps Script deployments
       trackSheetsPush('syncAll', 'ALL', { Log_Aktivitas: [] });
     }
     res.json({

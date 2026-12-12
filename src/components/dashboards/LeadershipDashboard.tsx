@@ -5,6 +5,7 @@ import {
   Edit3,
   FileDown,
   MessageSquare,
+  PenTool,
   QrCode,
   Search,
   ShieldAlert,
@@ -30,6 +31,7 @@ import type {
 } from '../../types/star';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
+import { SignatureModal } from '../ui/SignatureBuilder';
 import { TablePagination } from '../ui/TablePagination';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
@@ -44,7 +46,9 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
   roleMode,
   onNavigate,
 }) => {
-  const { apiFetch, token, user, hasPermission, runBlockingTask } = useAuth();
+  const { apiFetch, token, user, guru, hasPermission, runBlockingTask, refreshMe } = useAuth();
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [signatureSaving, setSignatureSaving] = useState(false);
   const [summary, setSummary] = useState<{
     totalSiswa: number;
     hadirHariIni: number;
@@ -543,32 +547,42 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs text-slate-900 dark:text-white"
                   />
                 </div>
-                {hasPermission('export_reports') && (
+                <div className="flex flex-wrap gap-2">
+                  {hasPermission('export_reports') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (setting) {
+                          void runBlockingTask(
+                            'Membuat Laporan Bulanan PDF (TTD Kepsek)...',
+                            async () => {
+                              await exportRekapPDF({
+                                setting,
+                                kelas: 'Seluruh Sekolah',
+                                bulanLabel: selectedMonth,
+                                waliKelasNama: 'Wakil Kepala Sekolah',
+                                rows: rekapRows,
+                              });
+                            },
+                            `Menyiapkan laporan bulanan sekolah periode ${selectedMonth}.`
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e]"
+                    >
+                      <FileDown className="h-4 w-4 text-[#D4AF37]" />
+                      Download Laporan PDF Bulanan (TTD Kepsek)
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      if (setting) {
-                        void runBlockingTask(
-                          'Membuat Laporan Bulanan PDF (TTD Kepsek)...',
-                          async () => {
-                            await exportRekapPDF({
-                              setting,
-                              kelas: 'Seluruh Sekolah',
-                              bulanLabel: selectedMonth,
-                              waliKelasNama: 'Wakil Kepala Sekolah',
-                              rows: rekapRows,
-                            });
-                          },
-                          `Menyiapkan laporan bulanan sekolah periode ${selectedMonth}.`
-                        );
-                      }
-                    }}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#172e6e]"
+                    onClick={() => setSignatureModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 px-3.5 py-2.5 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-[#1E3A8A]/10"
                   >
-                    <FileDown className="h-4 w-4 text-[#D4AF37]" />
-                    Download Laporan PDF Bulanan (TTD Kepsek)
+                    <PenTool className="h-4 w-4" />
+                    <span>Atur TTD Barcode / Gambar &amp; Pratinjau</span>
                   </button>
-                )}
+                </div>
               </div>
 
               <div className={`${cardCls} space-y-3`}>
@@ -1342,6 +1356,85 @@ export const LeadershipDashboard: React.FC<LeadershipDashboardProps> = ({
           </form>
         </div>
       )}
+
+      {roleMode === 'WKS' && activeTab === 'dashboard' && (
+        <div className="rounded-2xl border border-[#1E3A8A]/20 dark:border-[#D4AF37]/30 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-slate-900 dark:text-white">
+              Tanda Tangan Digital Wakil Kepala Sekolah (Cetak Laporan &amp; Surat Panggilan)
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Mode aktif saat ini:{' '}
+              <strong>
+                {setting?.TTD_WKS_Mode === 'image' && setting?.TTD_WKS_Image_URL ? 'Gambar TTD' : 'Barcode QR'}
+              </strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSignatureModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E3A8A] px-4 py-2 text-xs font-bold text-white hover:bg-[#172e6e]"
+          >
+            <PenTool className="h-4 w-4 text-[#D4AF37]" />
+            <span>Atur TTD Barcode / Gambar &amp; Pratinjau</span>
+          </button>
+        </div>
+      )}
+
+      <SignatureModal
+        open={signatureModalOpen}
+        title={`Atur TTD ${roleMode === 'Kepsek' ? 'Kepala Sekolah' : 'Wakil Kepala Sekolah'}`}
+        subtitle={guru?.Nama_Guru || user?.Nama_Lengkap || roleMode}
+        roleLabel={roleMode === 'Kepsek' ? 'Kepala Sekolah' : 'Wakil Kepala Sekolah'}
+        nama={
+          guru?.Nama_Guru ||
+          (roleMode === 'Kepsek' ? setting?.Nama_Kepsek : setting?.Nama_WKS) ||
+          user?.Nama_Lengkap ||
+          roleMode
+        }
+        nip={
+          guru?.NIP ||
+          (roleMode === 'Kepsek' ? setting?.NIP_Kepsek : setting?.NIP_WKS) ||
+          user?.NISN_NIP_Terkait ||
+          ''
+        }
+        initialMode={
+          roleMode === 'Kepsek'
+            ? guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL
+              ? 'image'
+              : setting?.TTD_Kepsek_Mode === 'image' && setting?.TTD_Kepsek_Image_URL
+                ? 'image'
+                : 'barcode'
+            : guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL
+              ? 'image'
+              : setting?.TTD_WKS_Mode === 'image' && setting?.TTD_WKS_Image_URL
+                ? 'image'
+                : 'barcode'
+        }
+        initialImageUrl={
+          guru?.TTD_Image_URL ||
+          (roleMode === 'Kepsek' ? setting?.TTD_Kepsek_Image_URL : setting?.TTD_WKS_Image_URL) ||
+          ''
+        }
+        saving={signatureSaving}
+        onClose={() => setSignatureModalOpen(false)}
+        onSave={async (next) => {
+          setSignatureSaving(true);
+          try {
+            await apiFetch('/api/guru/my-signature', {
+              method: 'PUT',
+              body: JSON.stringify(next),
+            });
+            setSignatureModalOpen(false);
+            await Promise.all([loadData(), refreshMe()]);
+            setNotice('Tanda tangan digital berhasil disimpan ke database & siap digunakan di cetak laporan.');
+          } catch (err) {
+            setNotice(err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan.');
+          } finally {
+            setSignatureSaving(false);
+          }
+        }}
+      />
     </div>
   );
 };

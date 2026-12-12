@@ -10,6 +10,7 @@ import {
   FileDown,
   FileSpreadsheet,
   MessageSquare,
+  PenTool,
   Play,
   QrCode,
   Search,
@@ -35,6 +36,7 @@ import type {
 import { QrScannerBox } from '../attendance/QrScannerBox';
 import { AttendanceValidationNotice } from '../ui/AttendanceValidationNotice';
 import { SchoolBanner } from '../ui/SchoolBanner';
+import { SignatureModal } from '../ui/SignatureBuilder';
 import { TablePagination } from '../ui/TablePagination';
 import { WeeklyAttendanceChart } from '../ui/WeeklyAttendanceChart';
 
@@ -49,7 +51,9 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
   roleMode,
   onNavigate,
 }) => {
-  const { apiFetch, guru, token, user, hasPermission, runBlockingTask } = useAuth();
+  const { apiFetch, guru, token, user, hasPermission, runBlockingTask, refreshMe } = useAuth();
+  const [signatureModalOpen, setSignatureModalOpen] = useState(false);
+  const [signatureSaving, setSignatureSaving] = useState(false);
   const [summary, setSummary] = useState<{
     totalSiswa: number;
     hadirHariIni: number;
@@ -590,6 +594,8 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
             bulanLabel: selectedMonth,
             waliKelasNama: guru?.Nama_Guru || user?.Nama_Lengkap || 'Wali Kelas',
             waliKelasNip: guru?.NIP || '',
+            waliKelasTTDMode: guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL ? 'image' : 'barcode',
+            waliKelasTTDImage: guru?.TTD_Image_URL || '',
             rows: rekapRows,
           });
           setLastExportedFile(file);
@@ -2055,6 +2061,14 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                onClick={() => setSignatureModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#1E3A8A]/30 dark:border-[#D4AF37]/40 bg-[#1E3A8A]/5 dark:bg-[#D4AF37]/10 px-3.5 py-2 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:bg-[#1E3A8A]/10"
+              >
+                <PenTool className="h-4 w-4" />
+                <span>Atur TTD Barcode / Gambar</span>
+              </button>
               {roleMode === 'Walas' && hasPermission('send_whatsapp') && (
                 <button
                   type="button"
@@ -2354,6 +2368,35 @@ export const WalasGuruDashboard: React.FC<WalasGuruDashboardProps> = ({
           </form>
         </div>
       )}
+
+      <SignatureModal
+        open={signatureModalOpen}
+        title={`Tanda Tangan Digital: ${guru?.Nama_Guru || user?.Nama_Lengkap || ''}`}
+        subtitle={roleMode === 'Walas' ? `Wali Kelas (${guru?.Kelas_Wali || activeKelas || '-'})` : 'Guru Mata Pelajaran'}
+        roleLabel={roleMode === 'Walas' ? `Wali Kelas (${guru?.Kelas_Wali || activeKelas || '-'})` : 'Guru Mapel'}
+        nama={guru?.Nama_Guru || user?.Nama_Lengkap || 'Guru'}
+        nip={guru?.NIP || user?.NISN_NIP_Terkait || ''}
+        initialMode={guru?.TTD_Mode === 'image' && guru?.TTD_Image_URL ? 'image' : 'barcode'}
+        initialImageUrl={guru?.TTD_Image_URL || ''}
+        saving={signatureSaving}
+        onClose={() => setSignatureModalOpen(false)}
+        onSave={async (next) => {
+          setSignatureSaving(true);
+          try {
+            await apiFetch('/api/guru/my-signature', {
+              method: 'PUT',
+              body: JSON.stringify(next),
+            });
+            setSignatureModalOpen(false);
+            await Promise.all([loadAll(), refreshMe()]);
+            setNotice('Tanda tangan digital laporan berhasil disimpan ke database.');
+          } catch (err) {
+            setNotice(err instanceof Error ? err.message : 'Gagal menyimpan tanda tangan digital.');
+          } finally {
+            setSignatureSaving(false);
+          }
+        }}
+      />
     </div>
   );
 };

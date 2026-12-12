@@ -64,6 +64,7 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
   const [digitalClock, setDigitalClock] = useState('');
   const [platformReady, setPlatformReady] = useState<boolean | null>(null);
   const [selectedFinger, setSelectedFinger] = useState<FingerLabel>('Jempol Kanan');
+  const [reEnrollMode, setReEnrollMode] = useState(false);
 
   // GPS Telemetry
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
@@ -90,6 +91,7 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
     [siswa.Fingerprint_Template_JSON]
   );
   const isEnrolled = Boolean(siswa.Fingerprint_ID || enrolledMeta);
+  const needsEnroll = !isEnrolled || reEnrollMode;
 
   useEffect(() => {
     const updateClock = () => {
@@ -278,9 +280,10 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
 
       await refreshMe();
       onSuccess();
+      setReEnrollMode(false);
       setScanState('success');
       setStatusTitle('Sidik Jari Berhasil Terdaftar');
-      setStatusMessage(`${selectedFinger} (${fpId}) siap digunakan untuk Fingerprint Attendance.`);
+      setStatusMessage(`${selectedFinger} (${fpId}) siap digunakan untuk Fingerprint Attendance dari HP ini.`);
     } catch (err) {
       setScanState('error');
       setStatusTitle('Gagal Mendaftarkan Sidik Jari');
@@ -291,7 +294,7 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
   const handleScanAttendance = async () => {
     if (scanState === 'scanning' || scanState === 'enrolling') return;
 
-    if (!isEnrolled) {
+    if (needsEnroll) {
       await handleEnrollMyFingerprint();
       return;
     }
@@ -582,12 +585,25 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
           </button>
         </div>
 
-        {/* Finger Selection (shown when not yet enrolled) */}
-        {!isEnrolled && (
+        {/* Finger Selection (shown when not yet enrolled OR re-enrolling on this phone) */}
+        {needsEnroll ? (
           <div className="rounded-2xl border border-amber-500/30 bg-amber-950/25 p-3.5 space-y-2">
-            <p className="text-xs font-semibold text-amber-200">
-              Sidik jari Anda belum terdaftar. Pilih jari lalu tekan sensor di bawah untuk mendaftar.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-amber-200">
+                {reEnrollMode
+                  ? 'Mode Daftar Ulang / Ganti Sidik Jari di HP Ini: pilih jari lalu tekan sensor di bawah.'
+                  : 'Sidik jari Anda belum terdaftar. Pilih jari lalu tekan sensor di bawah untuk mendaftar langsung dari HP ini.'}
+              </p>
+              {reEnrollMode && (
+                <button
+                  type="button"
+                  onClick={() => setReEnrollMode(false)}
+                  className="rounded-lg border border-amber-400/40 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-900/40 transition"
+                >
+                  Batal
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {FINGER_OPTIONS.map((finger) => (
                 <button
@@ -604,6 +620,28 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2 text-[11px] text-slate-300">
+            <span>
+              Jari terdaftar:{' '}
+              <strong className="text-emerald-300">
+                {enrolledMeta?.fingerLabel || 'Sidik Jari Utama'}
+              </strong>{' '}
+              {siswa.Fingerprint_ID ? (
+                <span className="font-mono text-slate-400">({siswa.Fingerprint_ID})</span>
+              ) : null}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                handleResetScanner();
+                setReEnrollMode(true);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-[#D4AF37] hover:border-[#D4AF37]/60 transition"
+            >
+              Ganti Jari / Daftar Ulang HP Ini
+            </button>
           </div>
         )}
 
@@ -628,7 +666,7 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
               type="button"
               onClick={() => void handleScanAttendance()}
               disabled={scanState === 'scanning' || scanState === 'enrolling'}
-              aria-label={isEnrolled ? 'Scan Sidik Jari Sekarang' : 'Daftarkan Sidik Jari Saya'}
+              aria-label={needsEnroll ? 'Daftarkan Sidik Jari Saya' : 'Scan Sidik Jari Sekarang'}
               className={`relative flex h-36 w-36 flex-col items-center justify-center rounded-full border-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4AF37] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 overflow-hidden ${ringBorderClass}`}
             >
               {/* Optical scan beam sweep during active capture */}
@@ -658,9 +696,9 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
                       ? 'Verified'
                       : scanState === 'error'
                         ? 'Retry'
-                        : isEnrolled
-                          ? 'Touch Scan'
-                          : 'Enroll Finger'}
+                        : needsEnroll
+                          ? 'Enroll Finger'
+                          : 'Touch Scan'}
               </span>
             </button>
           </div>
@@ -710,7 +748,7 @@ export const FingerprintAttendance: React.FC<FingerprintAttendanceProps> = ({
                   ? 'Memindai Sensor...'
                   : scanState === 'enrolling'
                     ? 'Mendaftarkan...'
-                    : !isEnrolled
+                    : needsEnroll
                       ? `Daftarkan ${selectedFinger}`
                       : mode === 'pulang'
                         ? 'Scan Fingerprint Pulang'

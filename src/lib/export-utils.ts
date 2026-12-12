@@ -14,8 +14,60 @@ import type {
   SheetPresensi,
   SheetSettingSekolah,
   SheetSiswa,
+  SignatureMode,
   WhatsAppLog,
 } from '../types/star';
+
+function isAllClassesScope(kelas?: string): boolean {
+  const clean = (kelas || '').trim().toLowerCase();
+  return !clean || clean === 'semua kelas' || clean === 'seluruh sekolah' || clean === 'all';
+}
+
+function getSignatureImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
+  return dataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+}
+
+async function measureImageNaturalSize(dataUrl: string): Promise<{ width: number; height: number } | null> {
+  if (typeof Image === 'undefined') return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth || 1, height: img.naturalHeight || 1 });
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+async function addSignatureToPdf(
+  doc: jsPDF,
+  opts: {
+    mode: SignatureMode;
+    imageUrl?: string;
+    qrDataUrl?: string;
+    useBarcodeFallback: boolean;
+    boxCenterX: number;
+    imgAreaTopY: number;
+    maxImgW: number;
+    maxImgH: number;
+  }
+): Promise<void> {
+  if (opts.mode === 'image' && opts.imageUrl && opts.imageUrl.startsWith('data:image/')) {
+    const size = await measureImageNaturalSize(opts.imageUrl);
+    const natW = size?.width || 240;
+    const natH = size?.height || 100;
+    const ratio = Math.min(opts.maxImgW / natW, opts.maxImgH / natH);
+    const drawW = Math.max(8, natW * ratio);
+    const drawH = Math.max(6, natH * ratio);
+    const drawX = opts.boxCenterX - drawW / 2;
+    const drawY = opts.imgAreaTopY + (opts.maxImgH - drawH) / 2;
+    doc.addImage(opts.imageUrl, getSignatureImageFormat(opts.imageUrl), drawX, drawY, drawW, drawH);
+    return;
+  }
+
+  if (opts.useBarcodeFallback && opts.qrDataUrl) {
+    const qrSize = Math.min(20, opts.maxImgH);
+    doc.addImage(opts.qrDataUrl, 'PNG', opts.boxCenterX - qrSize / 2, opts.imgAreaTopY + (opts.maxImgH - qrSize) / 2, qrSize, qrSize);
+  }
+}
 
 export interface RekapRow {
   nisn: string;
@@ -66,6 +118,7 @@ export function exportRekapExcel(params: {
   const safeBulan = params.bulanLabel.replace(/\s+/g, '_');
   const fileName = `Rekap_Presensi_Kelas_${safeKelas}_Bulan_${safeBulan}.xlsx`;
 
+  const isAll = isAllClassesScope(params.kelas);
   const sheetData: Array<Array<string | number>> = [
     [params.setting.Nama_Sekolah],
     [params.setting.Alamat_Sekolah],
@@ -85,20 +138,34 @@ export function exportRekapExcel(params: {
       `${r.persentase}%`,
     ]),
     [],
-    ['Kepala Sekolah,', '', '', 'Wakil Kepala Sekolah,', '', '', 'Wali Kelas,', '', ''],
+    isAll
+      ? ['Kepala Sekolah,', '', '', '', 'Wakil Kepala Sekolah,', '', '', '', '']
+      : ['Kepala Sekolah,', '', '', 'Wakil Kepala Sekolah,', '', '', `Wali Kelas (${params.kelas}),`, '', ''],
     [],
     [],
-    [
-      params.setting.Nama_Kepsek || 'Kepala Sekolah',
-      '',
-      '',
-      params.setting.Nama_WKS || 'Wakil Kepala Sekolah',
-      '',
-      '',
-      params.waliKelasNama || 'Wali Kelas',
-      '',
-      '',
-    ],
+    isAll
+      ? [
+          params.setting.Nama_Kepsek || 'Kepala Sekolah',
+          '',
+          '',
+          '',
+          params.setting.Nama_WKS || 'Wakil Kepala Sekolah',
+          '',
+          '',
+          '',
+          '',
+        ]
+      : [
+          params.setting.Nama_Kepsek || 'Kepala Sekolah',
+          '',
+          '',
+          params.setting.Nama_WKS || 'Wakil Kepala Sekolah',
+          '',
+          '',
+          params.waliKelasNama || 'Wali Kelas',
+          '',
+          '',
+        ],
   ];
 
   const wb = XLSX.utils.book_new();
@@ -156,6 +223,8 @@ export async function exportRekapPDF(params: {
   bulanLabel: string;
   waliKelasNama: string;
   waliKelasNip?: string;
+  waliKelasTTDMode?: SignatureMode;
+  waliKelasTTDImage?: string;
   rows: RekapRow[];
 }): Promise<string> {
   const doc = new jsPDF('p', 'mm', 'a4');
@@ -168,12 +237,26 @@ export async function exportRekapPDF(params: {
   const kepsekNip = params.setting.NIP_Kepsek || '';
   const stamp = wibTodayISO();
   const useBarcode = params.setting.TTD_Barcode_Aktif !== false;
+  const isAll = isAllClassesScope(params.kelas);
+
+  const kepsekMode: SignatureMode =
+    params.setting.TTD_Kepsek_Mode === 'image' && params.setting.TTD_Kepsek_Image_URL ? 'image' : 'barcode';
+  const wksMode: SignatureMode =
+    params.setting.TTD_WKS_Mode === 'image' && params.setting.TTD_WKS_Image_URL ? 'image' : 'barcode';
+  const walasMode: SignatureMode =
+    params.waliKelasTTDMode === 'image' && params.waliKelasTTDImage ? 'image' : 'barcode';
 
   const [qrKepsek, qrWks, qrWalas] = useBarcode
     ? await Promise.all([
-        QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
-        QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
-        QRCode.toDataURL(`STAR-TTD|WALAS|${walasName}|NIP:${walasNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 }),
+        kepsekMode === 'barcode'
+          ? QRCode.toDataURL(`STAR-TTD|KEPSEK|${kepsekName}|NIP:${kepsekNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 })
+          : Promise.resolve(''),
+        wksMode === 'barcode'
+          ? QRCode.toDataURL(`STAR-TTD|WKS|${wksName}|NIP:${wksNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 })
+          : Promise.resolve(''),
+        !isAll && walasMode === 'barcode'
+          ? QRCode.toDataURL(`STAR-TTD|WALAS|${walasName}|NIP:${walasNip || '-'}|${params.kelas}|${params.bulanLabel}|${stamp}`, { width: 140, margin: 1 })
+          : Promise.resolve(''),
       ])
     : ['', '', ''];
 
@@ -235,41 +318,112 @@ export async function exportRekapPDF(params: {
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
   doc.setFont('helvetica', 'normal');
-  doc.text('Pengesahan Dokumen Resmi Digital (TTD Barcode Verifiable):', 14, sigY);
+  doc.text(
+    isAll
+      ? 'Pengesahan Dokumen Resmi Digital (Kepala Sekolah & Wakil Kepala Sekolah):'
+      : 'Pengesahan Dokumen Resmi Digital (TTD Barcode / Gambar Verifiable):',
+    14,
+    sigY
+  );
 
-  const isAll = !params.kelas || params.kelas === 'Semua Kelas' || params.kelas === 'ALL';
-  const walasTitle = isAll ? 'Wali Kelas (Semua Kelas)' : `Wali Kelas (${params.kelas})`;
-  const cols = [
-    { x: 14, roleTitle: 'Kepala Sekolah', nama: kepsekName, nip: kepsekNip, qr: qrKepsek },
-    { x: 76, roleTitle: 'Wakil Kepala Sekolah', nama: wksName, nip: wksNip, qr: qrWks },
-    { x: 138, roleTitle: walasTitle, nama: walasName, nip: walasNip, qr: qrWalas },
-  ];
+  const cols: Array<{
+    x: number;
+    w: number;
+    roleTitle: string;
+    nama: string;
+    nip: string;
+    mode: SignatureMode;
+    imageUrl?: string;
+    qr: string;
+  }> = isAll
+    ? [
+        {
+          x: 24,
+          w: 74,
+          roleTitle: 'Kepala Sekolah',
+          nama: kepsekName,
+          nip: kepsekNip,
+          mode: kepsekMode,
+          imageUrl: params.setting.TTD_Kepsek_Image_URL,
+          qr: qrKepsek,
+        },
+        {
+          x: 112,
+          w: 74,
+          roleTitle: 'Wakil Kepala Sekolah',
+          nama: wksName,
+          nip: wksNip,
+          mode: wksMode,
+          imageUrl: params.setting.TTD_WKS_Image_URL,
+          qr: qrWks,
+        },
+      ]
+    : [
+        {
+          x: 14,
+          w: 58,
+          roleTitle: 'Kepala Sekolah',
+          nama: kepsekName,
+          nip: kepsekNip,
+          mode: kepsekMode,
+          imageUrl: params.setting.TTD_Kepsek_Image_URL,
+          qr: qrKepsek,
+        },
+        {
+          x: 76,
+          w: 58,
+          roleTitle: 'Wakil Kepala Sekolah',
+          nama: wksName,
+          nip: wksNip,
+          mode: wksMode,
+          imageUrl: params.setting.TTD_WKS_Image_URL,
+          qr: qrWks,
+        },
+        {
+          x: 138,
+          w: 58,
+          roleTitle: `Wali Kelas (${params.kelas})`,
+          nama: walasName,
+          nip: walasNip,
+          mode: walasMode,
+          imageUrl: params.waliKelasTTDImage,
+          qr: qrWalas,
+        },
+      ];
 
-  cols.forEach((col) => {
+  for (const col of cols) {
+    const centerX = col.x + col.w / 2;
     doc.setDrawColor(226, 232, 240);
     doc.setFillColor(248, 250, 252);
-    doc.roundedRect(col.x, sigY + 4, 58, 42, 2, 2, 'FD');
+    doc.roundedRect(col.x, sigY + 4, col.w, 42, 2, 2, 'FD');
 
     doc.setTextColor(30, 58, 138);
     doc.setFontSize(8);
     doc.setFont('helvetica', 'bold');
-    doc.text(col.roleTitle.slice(0, 30), col.x + 29, sigY + 9.5, { align: 'center' });
+    doc.text(col.roleTitle.slice(0, 32), centerX, sigY + 9.5, { align: 'center' });
 
-    if (useBarcode && col.qr) {
-      doc.addImage(col.qr, 'PNG', col.x + 19, sigY + 11.5, 20, 20);
-    }
+    await addSignatureToPdf(doc, {
+      mode: col.mode,
+      imageUrl: col.imageUrl,
+      qrDataUrl: col.qr,
+      useBarcodeFallback: useBarcode,
+      boxCenterX: centerX,
+      imgAreaTopY: sigY + 11.5,
+      maxImgW: col.w - 14,
+      maxImgH: 20,
+    });
 
     doc.setTextColor(15, 23, 42);
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(col.nama.slice(0, 30), col.x + 29, sigY + 37, { align: 'center' });
+    doc.text(col.nama.slice(0, 32), centerX, sigY + 37, { align: 'center' });
     if (col.nip && col.nip !== '-') {
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(100, 116, 139);
       doc.setFontSize(7);
-      doc.text(`NIP. ${col.nip}`, col.x + 29, sigY + 41.5, { align: 'center' });
+      doc.text(`NIP. ${col.nip}`, centerX, sigY + 41.5, { align: 'center' });
     }
-  });
+  }
 
   const fileName = `Laporan_STAR_${params.kelas.replace(/\s+/g, '-')}_${params.bulanLabel.replace(/\s+/g, '_')}.pdf`;
   doc.save(fileName);
@@ -286,10 +440,15 @@ export async function exportSuratPanggilanPDF(params: {
   const logoInfo = await loadLogoBase64(params.setting.Logo_Sekolah_URL);
   const wksName = params.setting.Nama_WKS || 'Wakil Kepala Sekolah';
   const wksNip = params.setting.NIP_WKS || '';
-  const qrDataUrl = await QRCode.toDataURL(
-    `SURAT-PANGGILAN|${params.siswa.NISN}|WKS:${wksName}|${wibTodayISO()}`,
-    { width: 120, margin: 1 }
-  );
+  const wksMode: SignatureMode =
+    params.setting.TTD_WKS_Mode === 'image' && params.setting.TTD_WKS_Image_URL ? 'image' : 'barcode';
+  const qrDataUrl =
+    wksMode === 'barcode'
+      ? await QRCode.toDataURL(`SURAT-PANGGILAN|${params.siswa.NISN}|WKS:${wksName}|${wibTodayISO()}`, {
+          width: 120,
+          margin: 1,
+        })
+      : '';
 
   if (logoInfo) doc.addImage(logoInfo.dataUrl, logoInfo.format, 14, 10, 22, 22);
   doc.setTextColor(30, 58, 138);
@@ -335,7 +494,16 @@ export async function exportSuratPanggilanPDF(params: {
   doc.text(lines, 18, 56, { maxWidth: 174, lineHeightFactor: 1.5 });
 
   doc.text('Wakil Kepala Sekolah Bid. Kesiswaan', 128, 170);
-  doc.addImage(qrDataUrl, 'PNG', 136, 173, 22, 22);
+  await addSignatureToPdf(doc, {
+    mode: wksMode,
+    imageUrl: params.setting.TTD_WKS_Image_URL,
+    qrDataUrl,
+    useBarcodeFallback: true,
+    boxCenterX: 150,
+    imgAreaTopY: 173,
+    maxImgW: 44,
+    maxImgH: 22,
+  });
   doc.setFont('helvetica', 'bold');
   doc.text(wksName, 128, 200);
   if (wksNip && wksNip !== '-') {
@@ -856,7 +1024,7 @@ export async function exportBukuPanduanPDF(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.2.8 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
+  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.2.9 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
   doc.setDrawColor(212, 175, 55);
   doc.setLineWidth(0.8);
   doc.line(14, 33, 196, 33);
@@ -911,7 +1079,7 @@ export async function exportBukuPanduanPDF(params: {
   const safeRole = params.roleLabel
     ? `_${params.roleLabel.replace(/[^a-zA-Z0-9]+/g, '_')}`
     : '';
-  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.8_${wibTodayISO()}.pdf`;
+  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.9_${wibTodayISO()}.pdf`;
   doc.save(fileName);
   return fileName;
 }
