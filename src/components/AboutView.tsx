@@ -89,9 +89,14 @@ export const AboutView: React.FC = () => {
               />
             </div>
             <div className="text-center sm:text-left">
-              <span className="inline-block rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/50 px-3 py-1 text-xs font-bold text-[#FCD34D]">
-                Versi Aplikasi 1.2.9 - 2026
-              </span>
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <span className="inline-block rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/50 px-3 py-1 text-xs font-bold text-[#FCD34D]">
+                  Versi Aplikasi 1.3.0 - 2026
+                </span>
+                <span className="inline-block rounded-lg bg-white/10 border border-white/25 px-3 py-1 text-xs font-bold text-white">
+                  TP {settings?.Tahun_Ajaran || '2025/2026'} &middot; Semester {settings?.Semester || 'Gasal'}
+                </span>
+              </div>
               <h2 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold tracking-tight">
                 STAR — School of Tarakanita Attendance Record
               </h2>
@@ -119,8 +124,8 @@ export const AboutView: React.FC = () => {
               </p>
               <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 Perancang arsitektur sistem informasi presensi sekolah terpadu berbasis Progressive Web App (PWA),
-                sinkronisasi database Google Spreadsheet 13-Sheet (Code.gs v1.2.9), generate akun massal idempoten,
-                TTD digital barcode/gambar, ubah nomor WhatsApp orang tua mandiri, audit log aktivitas &amp; WhatsApp, validasi biometrik fingerprint, geofencing peta presisi, pelaporan digital kondisional, akses subpath <code>/star/</code> (<code>http://tarakanita.ddns.net/star/</code>), server lokal port 7410, serta otomatisasi build APK via GitHub Actions.
+                database &amp; 13-Sheet Google Spreadsheet terpisah per Tahun Ajaran &amp; Semester (Code.gs v1.3.0) dengan akun Admin lintas tahun,
+                generate akun massal idempoten, TTD digital barcode/gambar, ubah nomor WhatsApp orang tua mandiri, audit log aktivitas &amp; WhatsApp, validasi biometrik fingerprint, geofencing peta presisi, pelaporan digital kondisional, serta akses lokal &amp; IP publik port <code>7410</code> (<code>/star/</code>).
               </p>
             </div>
 
@@ -132,7 +137,7 @@ export const AboutView: React.FC = () => {
               <dl className="mt-2.5 space-y-2 text-xs">
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Versi Aplikasi</dt>
-                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.2.9 - 2026</dd>
+                  <dd className="font-mono font-bold text-slate-900 dark:text-white">1.3.0 - 2026</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Perangkat Didukung</dt>
@@ -140,11 +145,11 @@ export const AboutView: React.FC = () => {
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">Mesin Database</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet (v1.2.9) + Excel (.xlsx/.json)</dd>
+                  <dd className="font-semibold text-slate-900 dark:text-white">Google Sheets 13-Sheet Terpisah per TP/Semester (v1.3.0) + JSON/Excel</dd>
                 </div>
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-500 dark:text-slate-400">URL &amp; Port Server</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white text-right">http://tarakanita.ddns.net/star/ &middot; Port 7410 (Lokal) / 3000 (Preview)</dd>
+                  <dd className="font-semibold text-slate-900 dark:text-white text-right">Port 7410 (Lokal &amp; IP Publik: <code>http://tarakanita.ddns.net:7410/star/</code>)</dd>
                 </div>
               </dl>
             </div>
@@ -174,8 +179,8 @@ export const AboutView: React.FC = () => {
                 },
                 {
                   icon: Database,
-                  title: 'Database & Auto-Sync Terpadu (v1.2.9)',
-                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet (termasuk Users_Ortu, Fingerprint_ID, TTD_Mode/TTD_Image_URL, Log_WA, Log_Aktivitas, Role_Permissions, Auto_WA_Presensi_Ortu & Alasan_Terlambat) dengan Code.gs v1.2.9 dan preservasi angka 0 di depan NISN.',
+                  title: 'Database Terpisah Per TP/Sem & Admin Lintas Tahun (v1.3.0)',
+                  desc: 'Terhubung otomatis ke Google Spreadsheet 13-Sheet yang dipisahkan per Tahun Ajaran & Semester (*_<TA>_<Sem>) sementara akun Admin tetap aktif lintas tahun ajaran, lengkap dengan Code.gs v1.3.0 dan preservasi angka 0 di depan NISN.',
                 },
                 {
                   icon: FolderArchive,
@@ -264,7 +269,7 @@ export const AboutView: React.FC = () => {
               Dibuat &amp; dikembangkan oleh <strong>Antonius Seno Pratomo</strong>
             </span>
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-              STAR Versi 1.2.9 - 2026
+              STAR Versi 1.3.0 - 2026
             </span>
           </div>
         </div>

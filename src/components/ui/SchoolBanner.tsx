@@ -75,6 +75,9 @@ export const SchoolBanner: React.FC<SchoolBannerProps> = ({
                 <Sparkles className="h-3.5 w-3.5" />
                 STAR — School of Tarakanita Attendance Record
               </span>
+              <span className="inline-flex items-center rounded-md border border-[#D4AF37]/40 bg-white/10 px-2 py-0.5 text-[10px] font-bold text-amber-100">
+                TP {settings?.Tahun_Ajaran || '2025/2026'} &middot; Semester {settings?.Semester || 'Gasal'}
+              </span>
             </div>
             <h2 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
               {settings?.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}

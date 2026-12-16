@@ -254,7 +254,8 @@ export async function pushToAppsScript(
   sheet: string,
   payload: unknown,
   spreadsheetUrl?: string,
-  timeoutMs?: number
+  timeoutMs?: number,
+  periodKey?: string
 ): Promise<{ synced: boolean; message: string; spreadsheetUrl?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
@@ -294,6 +295,7 @@ export async function pushToAppsScript(
         sheet,
         data: payload,
         spreadsheetUrl: resolvedSheetUrl,
+        ...(periodKey ? { periodKey } : {}),
       }),
       signal: controller.signal,
     });
@@ -339,7 +341,8 @@ export async function pushToAppsScript(
 export async function pullFromAppsScript(
   appsScriptUrl: string,
   spreadsheetUrl?: string,
-  timeoutMs = 45000
+  timeoutMs = 45000,
+  periodKey?: string
 ): Promise<{ ok: boolean; data?: Record<string, unknown[]>; spreadsheetUrl?: string; error?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
@@ -366,6 +369,9 @@ export async function pullFromAppsScript(
     target.searchParams.set('action', 'getAll');
     if (resolvedSheetUrl) {
       target.searchParams.set('spreadsheetUrl', resolvedSheetUrl);
+    }
+    if (periodKey) {
+      target.searchParams.set('periodKey', periodKey);
     }
     const res = await fetch(target.toString(), {
       method: 'GET',
@@ -406,7 +412,8 @@ export async function pullFromAppsScript(
 export async function pingAppsScript(
   appsScriptUrl: string,
   spreadsheetUrl?: string,
-  timeoutMs = 12000
+  timeoutMs = 12000,
+  periodKey?: string
 ): Promise<{ ok: boolean; spreadsheetUrl?: string; version?: string; message?: string; error?: string }> {
   const check = validateAppsScriptUrl(appsScriptUrl);
   if (!check.valid || !check.url) {
@@ -433,6 +440,9 @@ export async function pingAppsScript(
     target.searchParams.set('action', 'ping');
     if (resolvedSheetUrl) {
       target.searchParams.set('spreadsheetUrl', resolvedSheetUrl);
+    }
+    if (periodKey) {
+      target.searchParams.set('periodKey', periodKey);
     }
     const res = await fetch(target.toString(), {
       method: 'GET',

@@ -358,10 +358,15 @@ export const LaporanView: React.FC<LaporanViewProps> = ({ roleMode }) => {
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <FileText className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
-              <span>Laporan Presensi &amp; Rekapitulasi Resmi</span>
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <FileText className="h-5 w-5 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                <span>Laporan Presensi &amp; Rekapitulasi Resmi</span>
+              </h2>
+              <span className="rounded-lg bg-[#1E3A8A]/10 dark:bg-[#D4AF37]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                TP {settings?.Tahun_Ajaran || '2025/2026'} &middot; Semester {settings?.Semester || 'Gasal'}
+              </span>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Filter periode bulanan, kelas, atau status kehadiran, muat ulang data, koreksi status kehadiran (Edit &amp; Dicatat_Oleh), serta unduh laporan resmi dengan logo sekolah &amp; TTD digital/gambar sesuai lingkup kelas.
             </p>

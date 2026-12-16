@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpDown,
+  Calendar,
   CalendarCheck2,
   Check,
   CheckCircle2,
@@ -224,6 +225,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
   const [activityPage, setActivityPage] = useState(1);
   const [activityPageSize, setActivityPageSize] = useState(10);
   const [setting, setSetting] = useState<SheetSettingSekolah | null>(null);
+  const [academicYearsInfo, setAcademicYearsInfo] = useState<{
+    active: { tahunAjaran: string; semester: 'Gasal' | 'Genap'; periodKey?: string };
+    list: Array<{
+      tahunAjaran: string;
+      semester: 'Gasal' | 'Genap';
+      periodKey?: string;
+      file: string;
+      active: boolean;
+    }>;
+  } | null>(null);
+  const [newTaInput, setNewTaInput] = useState('');
+  const [newSemInput, setNewSemInput] = useState<'Gasal' | 'Genap'>('Gasal');
+  const [cloneCurrentTa, setCloneCurrentTa] = useState(true);
+
+  const fetchAcademicYearsList = async () => {
+    try {
+      const res = await apiFetch<{
+        active: { tahunAjaran: string; semester: 'Gasal' | 'Genap'; periodKey?: string };
+        list: Array<{
+          tahunAjaran: string;
+          semester: 'Gasal' | 'Genap';
+          periodKey?: string;
+          file: string;
+          active: boolean;
+        }>;
+      }>('/api/academic-years');
+      setAcademicYearsInfo(res);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void fetchAcademicYearsList();
+  }, []);
+
+  const handleSwitchAcademicYear = async (tahunAjaran: string, semester: 'Gasal' | 'Genap') => {
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>('/api/academic-years/switch', {
+        method: 'POST',
+        body: JSON.stringify({ tahunAjaran, semester }),
+      });
+      setNotice({ type: 'ok', text: res.message });
+      setTimeout(() => window.location.reload(), 1000);
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal berpindah tahun ajaran.' });
+    }
+  };
+
+  const handleCreateAcademicYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTaInput.trim()) {
+      setNotice({ type: 'err', text: 'Tahun ajaran baru wajib diisi (misal: 2026/2027).' });
+      return;
+    }
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>('/api/academic-years/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          tahunAjaran: newTaInput.trim(),
+          semester: newSemInput,
+          cloneFromCurrent: cloneCurrentTa,
+        }),
+      });
+      setNotice({ type: 'ok', text: res.message });
+      setNewTaInput('');
+      await fetchAcademicYearsList();
+      setTimeout(() => window.location.reload(), 1000);
+    } catch (err) {
+      setNotice({ type: 'err', text: err instanceof Error ? err.message : 'Gagal membuat tahun ajaran baru.' });
+    }
+  };
+
   const [rolePermsDraft, setRolePermsDraft] = useState<Record<UserRole, PermissionKey[]>>(DEFAULT_ROLE_PERMISSIONS);
   const [selectedPermRole, setSelectedPermRole] = useState<UserRole>('Walas');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -4612,6 +4686,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                 />
               </div>
 
+              <div className="rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/60 dark:bg-blue-950/30 p-3 space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Tahun Ajaran Aktif
+                    </label>
+                    <input
+                      value={setting.Tahun_Ajaran || '2025/2026'}
+                      readOnly
+                      className={`w-full ${inputCls} bg-slate-100 dark:bg-slate-800/80 cursor-not-allowed`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Semester Aktif
+                    </label>
+                    <input
+                      value={setting.Semester || 'Gasal'}
+                      readOnly
+                      className={`w-full ${inputCls} bg-slate-100 dark:bg-slate-800/80 cursor-not-allowed`}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span>
+                    Database &amp; 13 Sheet Google Spreadsheet terpisah otomatis per periode.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate?.('pengaturan-sheet')}
+                    className="font-bold text-[#1E3A8A] dark:text-[#D4AF37] hover:underline"
+                  >
+                    Kelola / Ganti Tahun Ajaran &rarr;
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Alamat Sekolah (Kop Surat Laporan PDF)
@@ -5029,6 +5140,128 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
 
           {sheetSection === 'koneksi' && (
             <div className="space-y-6">
+              {/* Card Manajemen Tahun Ajaran & Semester (Database & Sheet Terpisah) */}
+              <div className={`${cardCls} space-y-4`}>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Calendar className="h-4 w-4 text-[#1E3A8A] dark:text-[#D4AF37]" />
+                      <span>Manajemen Tahun Ajaran &amp; Semester (Database &amp; Sheet Terpisah)</span>
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Setiap Tahun Ajaran &amp; Semester memisahkan database lokal (<code>.json</code>) dan 13 tab Google Spreadsheet (<code>NamaSheet_{academicYearsInfo?.active?.periodKey || `${(setting.Tahun_Ajaran || '2025/2026').replace(/[^\w]+/g, '-')}_${setting.Semester || 'Gasal'}`}</code>). Seluruh akun <strong>Admin tetap aktif</strong> di setiap tahun ajaran.
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-[#1E3A8A]/10 dark:bg-[#D4AF37]/10 px-3 py-1.5 text-xs font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                    Aktif: TP {setting.Tahun_Ajaran || '2025/2026'} · Semester {setting.Semester || 'Gasal'}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Daftar Tahun Ajaran Tersedia */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-slate-50 dark:bg-slate-900/50">
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                      Daftar Tahun Ajaran &amp; Semester Tersedia
+                    </h5>
+                    {academicYearsInfo?.list && academicYearsInfo.list.length > 0 ? (
+                      <div className="space-y-2 max-h-56 overflow-y-auto">
+                        {academicYearsInfo.list.map((item, idx) => {
+                          const pKey =
+                            item.periodKey ||
+                            `${item.tahunAjaran.replace(/[^\w]+/g, '-')}_${item.semester}`;
+                          return (
+                            <div
+                              key={idx}
+                              className={`flex items-center justify-between gap-2 rounded-xl p-3 border text-xs ${
+                                item.active
+                                  ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 dark:border-[#D4AF37] dark:bg-[#D4AF37]/10 font-bold'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-slate-900 dark:text-white font-display">
+                                  TP {item.tahunAjaran} — Sem. {item.semester}
+                                </p>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                                  File: {item.file} · Sheet: *_{pKey}
+                                </p>
+                              </div>
+                              {item.active ? (
+                                <span className="shrink-0 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 text-[10px] font-extrabold">
+                                  Aktif
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSwitchAcademicYear(item.tahunAjaran, item.semester)}
+                                  className="shrink-0 rounded-lg bg-[#1E3A8A] dark:bg-[#D4AF37] text-white dark:text-[#11295B] px-3 py-1.5 text-[11px] font-bold hover:opacity-90 transition"
+                                >
+                                  Aktifkan
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500 italic">Memuat daftar tahun ajaran...</p>
+                    )}
+                  </div>
+
+                  {/* Buat Tahun Ajaran Baru */}
+                  <form onSubmit={handleCreateAcademicYear} className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-slate-50 dark:bg-slate-900/50">
+                    <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                      Buat Tahun Ajaran &amp; Semester Baru
+                    </h5>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Tahun Ajaran Baru (Misal: 2026/2027)
+                      </label>
+                      <input
+                        value={newTaInput}
+                        onChange={(e) => setNewTaInput(e.target.value)}
+                        placeholder="2026/2027"
+                        className={`w-full ${inputCls}`}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Semester
+                      </label>
+                      <select
+                        value={newSemInput}
+                        onChange={(e) => setNewSemInput(e.target.value as 'Gasal' | 'Genap')}
+                        className={`w-full ${inputCls}`}
+                      >
+                        <option value="Gasal">Gasal</option>
+                        <option value="Genap">Genap</option>
+                      </select>
+                    </div>
+                    <div className="flex items-start gap-2 pt-1">
+                      <input
+                        type="checkbox"
+                        id="cloneCurrent"
+                        checked={cloneCurrentTa}
+                        onChange={(e) => setCloneCurrentTa(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-[#1E3A8A] focus:ring-[#1E3A8A]"
+                      />
+                      <label htmlFor="cloneCurrent" className="text-xs text-slate-600 dark:text-slate-300">
+                        Salin data Master (Siswa, Guru, Kelas, Akun) dari tahun aktif{' '}
+                        <span className="text-slate-500 dark:text-slate-400">
+                          (jika tidak dicentang, periode dimulai kosong namun seluruh akun <strong>Admin tetap disalin &amp; aktif</strong>)
+                        </span>
+                      </label>
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full rounded-xl bg-[#1E3A8A] dark:bg-[#D4AF37] text-white dark:text-[#11295B] px-4 py-2.5 text-xs font-extrabold hover:opacity-95 transition shadow-sm mt-2"
+                    >
+                      Buat &amp; Aktifkan Tahun Ajaran Baru
+                    </button>
+                  </form>
+                </div>
+              </div>
+
               {/* Banner Utama Google Spreadsheet */}
               <div className="relative overflow-hidden rounded-2xl border border-emerald-700/40 bg-gradient-to-br from-[#11295B] via-[#1E3A8A] to-emerald-800 p-6 sm:p-7 text-white shadow-lg">
                 <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -5036,7 +5269,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="inline-flex items-center gap-2 rounded-full border border-emerald-300/30 bg-emerald-500/20 px-3 py-1 text-[11px] font-bold tracking-wide text-emerald-200">
                         <FileSpreadsheet className="h-3.5 w-3.5" />
-                        <span>BASIS DATA GOOGLE SPREADSHEET · VERSI {setting.App_Script_Version || '1.2.9'}</span>
+                        <span>BASIS DATA GOOGLE SPREADSHEET · VERSI {setting.App_Script_Version || '1.3.0'}</span>
                       </div>
                       <div
                         className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold ${
@@ -5056,10 +5289,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                       </div>
                     </div>
                     <h3 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-                      Basis Data Spreadsheet — {setting.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
+                      Basis Data Spreadsheet — {setting.Nama_Sekolah || 'SMA Tarakanita Citra Raya'} (TP{' '}
+                      {setting.Tahun_Ajaran || '2025/2026'} · {setting.Semester || 'Gasal'})
                     </h3>
                     <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
-                      Seluruh data akun (Users, Users_Siswa, Users_Ortu, Users_Guru), data induk Siswa, Guru, Kelas, catatan Presensi harian (termasuk alasan keterlambatan), perizinan, pelanggaran, riwayat WhatsApp (Log_WA), log aktivitas sistem (Log_Aktivitas), serta pengaturan &amp; hak akses role tersimpan otomatis ke Google Spreadsheet 13-Sheet.
+                      Seluruh 13 tab sheet (Users, Users_Siswa, Users_Ortu, Users_Guru, Siswa, Guru, Kelas, Presensi, Izin, Setting_Sekolah, Pelanggaran, Log_WA, Log_Aktivitas) tersimpan terpisah per Tahun Ajaran &amp; Semester dengan akhiran periode aktif, sementara akun Admin tetap disinkronkan di semua tahun ajaran.
                     </p>
                     <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
                       <span className="rounded-lg bg-white/10 px-2.5 py-1 tabular-nums">
@@ -5262,10 +5496,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
               <div className={`${cardCls} space-y-3`}>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Struktur 13 Sheet Tersinkronisasi (Google Apps Script v1.2.9)
+                    Struktur 13 Sheet Tersinkronisasi Periode{' '}
+                    {academicYearsInfo?.active?.periodKey ||
+                      `${(setting.Tahun_Ajaran || '2025/2026').replace(/[^\w]+/g, '-')}_${setting.Semester || 'Gasal'}`}{' '}
+                    (Google Apps Script v1.3.0)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Seluruh kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>Fingerprint_ID</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>) di Google Sheets agar angka 0 di depan tidak terpotong.
+                    Setiap Tahun Ajaran &amp; Semester memiliki 13 tab sheet terpisah (akhiran <code>_{academicYearsInfo?.active?.periodKey || `${(setting.Tahun_Ajaran || '2025/2026').replace(/[^\w]+/g, '-')}_${setting.Semester || 'Gasal'}`}</code>). Kolom identitas (<code>NISN</code>, <code>NIP</code>, <code>Username</code>, <code>Fingerprint_ID</code>, <code>No_HP</code>, dan <code>Jam</code>) diformat sebagai teks murni (<code>@</code>).
                   </p>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 text-xs">
@@ -5283,15 +5520,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     'Pelanggaran',
                     'Log_WA',
                     'Log_Aktivitas',
-                  ].map((sheetName) => (
-                    <div
-                      key={sheetName}
-                      className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 font-mono font-semibold text-slate-800 dark:text-slate-200"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      <span className="truncate">{sheetName}</span>
-                    </div>
-                  ))}
+                  ].map((sheetName) => {
+                    const activePeriodSuffix =
+                      academicYearsInfo?.active?.periodKey ||
+                      `${(setting.Tahun_Ajaran || '2025/2026').replace(/[^\w]+/g, '-')}_${setting.Semester || 'Gasal'}`;
+                    return (
+                      <div
+                        key={sheetName}
+                        title={`${sheetName}_${activePeriodSuffix}`}
+                        className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 font-mono font-semibold text-slate-800 dark:text-slate-200"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span className="truncate">{`${sheetName}_${activePeriodSuffix}`}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -5304,10 +5547,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ activeTab, onOpe
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Script Google Apps Script (Database Spreadsheet v1.2.9)
+                        Script Google Apps Script (Database Spreadsheet v1.3.0)
                       </h4>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Kode <code>Code.gs</code> v1.2.9 (pelacakan versi &amp; <code>cekVersiUpdate</code>, kolom TTD digital, optimasi ping cepat, pembersihan <code>Log_Aktivitas</code>, sinkron cepat satu sheet, 13-Sheet termasuk <code>Users_Ortu</code>, <code>Fingerprint_ID</code>, <code>Log_WA</code>, dan cek Alpa 08:00).
+                        Kode <code>Code.gs</code> v1.3.0 mendukung pemisahan 13 tab sheet per Tahun Ajaran &amp; Semester (<code>periodKey</code>), pelestarian akun Admin lintas tahun ajaran, port lokal/publik <code>7410</code>, serta <code>cekVersiUpdate</code> &amp; cek Alpa 08:00.
                       </p>
                     </div>
                   </div>

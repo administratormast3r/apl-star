@@ -93,6 +93,7 @@ export function appendParentNotification(db: StarDatabase, notif: ParentNotifica
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'star-db.json');
+const ADMINS_FILE = path.join(DATA_DIR, 'star-admins.json');
 const SECRET_FILE = path.join(DATA_DIR, 'star-secrets.json');
 
 function cleanEnvValue(raw?: string): string {
@@ -155,6 +156,8 @@ export function wibWeekdayIndex(isoDate: string): number {
 
 const DEFAULT_SETTINGS: SheetSettingSekolah = {
   Nama_Sekolah: 'SMA Tarakanita Citra Raya',
+  Tahun_Ajaran: '2025/2026',
+  Semester: 'Gasal',
   Latitude_Sekolah: -6.249067,
   Longitude_Sekolah: 106.530594,
   Radius_Meter: 100,
@@ -293,14 +296,244 @@ function normalizeStudentAccountIdentifiers(
   return { username: u, nisnNip: ref };
 }
 
-export function getDb(): StarDatabase {
-  if (dbCache) {
+export function getPeriodKey(tahunAjaran?: string, semester?: string): string {
+  const ta = (tahunAjaran || DEFAULT_SETTINGS.Tahun_Ajaran)
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || '2025-2026';
+  const sem = (semester || DEFAULT_SETTINGS.Semester).trim() === 'Genap' ? 'Genap' : 'Gasal';
+  return `${ta}_${sem}`;
+}
+
+function getDbFileFor(tahunAjaran?: string, semester?: string): string {
+  const ta = (tahunAjaran || DEFAULT_SETTINGS.Tahun_Ajaran).trim().replace(/[\/\\]/g, '-');
+  const sem = (semester || DEFAULT_SETTINGS.Semester).trim().toLowerCase();
+  return path.join(DATA_DIR, `star-db-${ta}-${sem}.json`);
+}
+
+function readSharedAdmins(): SheetUser[] {
+  ensureDataDir();
+  if (!fs.existsSync(ADMINS_FILE)) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(ADMINS_FILE, 'utf-8'));
+    if (!Array.isArray(raw)) return [];
+    return dedupeByKey(
+      raw.filter((u): u is SheetUser => Boolean(u && typeof u === 'object' && u.Role === 'Admin' && u.Username)),
+      (u) => String(u.Username || '').trim().toLowerCase()
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeSharedAdmins(admins: SheetUser[]): void {
+  ensureDataDir();
+  const deduped = dedupeByKey(
+    admins.filter((u) => u.Role === 'Admin' && u.Username),
+    (u) => String(u.Username || '').trim().toLowerCase()
+  );
+  const tmpFile = `${ADMINS_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(deduped, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, ADMINS_FILE);
+}
+
+export function syncSharedAdminsFromActiveDb(users: SheetUser[]): void {
+  const activeAdmins = users.filter((u) => u.Role === 'Admin' && u.Username);
+  if (activeAdmins.length === 0) return;
+  const existing = readSharedAdmins();
+  const map = new Map<string, SheetUser>();
+  for (const a of existing) {
+    map.set(a.Username.trim().toLowerCase(), a);
+  }
+  for (const a of activeAdmins) {
+    map.set(a.Username.trim().toLowerCase(), { ...a });
+  }
+  writeSharedAdmins(Array.from(map.values()));
+}
+
+export function removeSharedAdminByUsername(username: string): void {
+  const target = username.trim().toLowerCase();
+  if (!target) return;
+  const existing = readSharedAdmins();
+  const filtered = existing.filter((a) => a.Username.trim().toLowerCase() !== target);
+  if (filtered.length !== existing.length) {
+    writeSharedAdmins(filtered);
+  }
+}
+
+function ensureSharedAdminsOnDb(db: StarDatabase): boolean {
+  const shared = readSharedAdmins();
+  const activeAdmins = db.Users.filter((u) => u.Role === 'Admin' && u.Username);
+  let dbMutated = false;
+
+  // If this DB has admins not yet in shared registry, persist them to shared registry
+  const sharedMap = new Map(shared.map((a) => [a.Username.trim().toLowerCase(), a]));
+  let sharedMutated = false;
+  for (const a of activeAdmins) {
+    const key = a.Username.trim().toLowerCase();
+    if (!sharedMap.has(key)) {
+      sharedMap.set(key, { ...a });
+      sharedMutated = true;
+    }
+  }
+  if (sharedMutated) {
+    writeSharedAdmins(Array.from(sharedMap.values()));
+  }
+
+  // Merge all shared admins into target DB so Admin accounts remain valid in every academic year
+  const userIdxByKey = new Map(db.Users.map((u, idx) => [u.Username.trim().toLowerCase(), idx]));
+  for (const admin of sharedMap.values()) {
+    const key = admin.Username.trim().toLowerCase();
+    const existingIdx = userIdxByKey.get(key);
+    if (existingIdx === undefined) {
+      db.Users.unshift({ ...admin });
+      userIdxByKey.set(key, 0);
+      dbMutated = true;
+    } else if (db.Users[existingIdx].Role === 'Admin') {
+      const cur = db.Users[existingIdx];
+      if (
+        cur.Password_Hash !== admin.Password_Hash ||
+        cur.Nama_Lengkap !== admin.Nama_Lengkap ||
+        cur.No_HP !== admin.No_HP ||
+        Boolean(cur.Must_Change_Password) !== Boolean(admin.Must_Change_Password)
+      ) {
+        db.Users[existingIdx] = { ...admin };
+        dbMutated = true;
+      }
+    }
+  }
+  if (dbMutated) {
+    db.Users = dedupeByKey(db.Users, (u) => String(u.Username || '').trim().toLowerCase());
+  }
+  return dbMutated;
+}
+
+export function listAvailableAcademicYears(): Array<{
+  tahunAjaran: string;
+  semester: 'Gasal' | 'Genap';
+  periodKey: string;
+  file: string;
+  active: boolean;
+}> {
+  ensureDataDir();
+  const current = getDb();
+  const results: Array<{
+    tahunAjaran: string;
+    semester: 'Gasal' | 'Genap';
+    periodKey: string;
+    file: string;
+    active: boolean;
+  }> = [];
+  const files = fs.readdirSync(DATA_DIR);
+  for (const f of files) {
+    if (f.startsWith('star-db-') && f.endsWith('.json') && f !== 'star-db.json' && f !== 'star-secrets.json') {
+      try {
+        const fullPath = path.join(DATA_DIR, f);
+        const raw = fs.readFileSync(fullPath, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<StarDatabase>;
+        const ta = parsed.Setting_Sekolah?.Tahun_Ajaran || DEFAULT_SETTINGS.Tahun_Ajaran;
+        const sem = (parsed.Setting_Sekolah?.Semester === 'Genap' ? 'Genap' : 'Gasal') as 'Gasal' | 'Genap';
+        results.push({
+          tahunAjaran: ta,
+          semester: sem,
+          periodKey: getPeriodKey(ta, sem),
+          file: f,
+          active: ta === current.Setting_Sekolah.Tahun_Ajaran && sem === current.Setting_Sekolah.Semester,
+        });
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const curTa = current.Setting_Sekolah.Tahun_Ajaran || DEFAULT_SETTINGS.Tahun_Ajaran;
+  const curSem = (current.Setting_Sekolah.Semester === 'Genap' ? 'Genap' : 'Gasal') as 'Gasal' | 'Genap';
+  if (!results.some((r) => r.tahunAjaran === curTa && r.semester === curSem)) {
+    results.unshift({
+      tahunAjaran: curTa,
+      semester: curSem,
+      periodKey: getPeriodKey(curTa, curSem),
+      file: `star-db-${curTa.replace(/[\/\\]/g, '-')}-${curSem.toLowerCase()}.json`,
+      active: true,
+    });
+  }
+  return results;
+}
+
+export function switchAcademicYearAndSemester(tahunAjaran: string, semester: 'Gasal' | 'Genap'): StarDatabase {
+  const prev = getDb();
+  syncSharedAdminsFromActiveDb(prev.Users);
+  saveDb(prev);
+  dbCache = null;
+  const db = getDb(tahunAjaran, semester);
+  db.Setting_Sekolah.Tahun_Ajaran = tahunAjaran;
+  db.Setting_Sekolah.Semester = semester;
+  if (!db.Setting_Sekolah.Apps_Script_URL?.trim() && prev.Setting_Sekolah.Apps_Script_URL?.trim()) {
+    db.Setting_Sekolah.Apps_Script_URL = prev.Setting_Sekolah.Apps_Script_URL;
+  }
+  if (!db.Setting_Sekolah.Spreadsheet_URL?.trim() && prev.Setting_Sekolah.Spreadsheet_URL?.trim()) {
+    db.Setting_Sekolah.Spreadsheet_URL = prev.Setting_Sekolah.Spreadsheet_URL;
+  }
+  ensureSharedAdminsOnDb(db);
+  saveDb(db);
+  return db;
+}
+
+export function createAcademicYearAndSemester(tahunAjaran: string, semester: 'Gasal' | 'Genap', cloneFromCurrent = true): StarDatabase {
+  const current = getDb();
+  syncSharedAdminsFromActiveDb(current.Users);
+  saveDb(current);
+  ensureDataDir();
+
+  let newDb: StarDatabase;
+  if (cloneFromCurrent) {
+    newDb = {
+      ...current,
+      Users: current.Users.map((u) => ({ ...u })),
+      Siswa: current.Siswa.map((s) => ({ ...s })),
+      Guru: current.Guru.map((g) => ({ ...g })),
+      Kelas: current.Kelas.map((k) => ({ ...k })),
+      Presensi: [],
+      Izin: [],
+      Pelanggaran: [],
+      WhatsAppLogs: [],
+      ActivityLogs: [],
+      ParentNotifications: [],
+      PushSubscriptions: (current.PushSubscriptions || []).map((p) => ({ ...p })),
+      Setting_Sekolah: {
+        ...current.Setting_Sekolah,
+        Tahun_Ajaran: tahunAjaran,
+        Semester: semester,
+        Last_Sync_At: '',
+        Last_Sync_Status: 'Belum',
+        Last_Sync_Message: `Tahun ajaran ${tahunAjaran} Semester ${semester} diinisialisasi.`,
+        Pending_Sheets_Sync: 0,
+      },
+    };
+  } else {
+    newDb = createEmptyDb();
+    newDb.Setting_Sekolah.Tahun_Ajaran = tahunAjaran;
+    newDb.Setting_Sekolah.Semester = semester;
+    newDb.Setting_Sekolah.Apps_Script_URL = current.Setting_Sekolah.Apps_Script_URL || DEFAULT_SETTINGS.Apps_Script_URL;
+    newDb.Setting_Sekolah.Spreadsheet_URL = current.Setting_Sekolah.Spreadsheet_URL || DEFAULT_SETTINGS.Spreadsheet_URL;
+    newDb.Setting_Sekolah.Auto_Sync_Interval_Min = current.Setting_Sekolah.Auto_Sync_Interval_Min ?? 5;
+    newDb.Setting_Sekolah.Last_Sync_Message = `Tahun ajaran baru ${tahunAjaran} Semester ${semester} dibuat kosong (akun Admin tetap aktif).`;
+  }
+  ensureSharedAdminsOnDb(newDb);
+  dbCache = newDb;
+  saveDb(newDb);
+  return newDb;
+}
+
+export function getDb(tahunAjaran?: string, semester?: string): StarDatabase {
+  if (dbCache && !tahunAjaran && !semester) {
     if (!dbCache.Setting_Sekolah.Spreadsheet_URL?.trim()) {
       dbCache.Setting_Sekolah.Spreadsheet_URL = DEFAULT_SETTINGS.Spreadsheet_URL;
     }
     if (!dbCache.Setting_Sekolah.Apps_Script_URL?.trim()) {
       dbCache.Setting_Sekolah.Apps_Script_URL = DEFAULT_SETTINGS.Apps_Script_URL;
     }
+    if (!dbCache.Setting_Sekolah.Tahun_Ajaran) dbCache.Setting_Sekolah.Tahun_Ajaran = DEFAULT_SETTINGS.Tahun_Ajaran;
+    if (!dbCache.Setting_Sekolah.Semester) dbCache.Setting_Sekolah.Semester = DEFAULT_SETTINGS.Semester;
     dbCache.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(dbCache.Setting_Sekolah.Logo_Sekolah_URL);
     dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
     dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
@@ -310,10 +543,20 @@ export function getDb(): StarDatabase {
     return dbCache;
   }
   ensureDataDir();
+  const isExplicitPeriod = Boolean(tahunAjaran || semester);
+  const targetFile = isExplicitPeriod
+    ? getDbFileFor(tahunAjaran, semester)
+    : (dbCache ? getDbFileFor(dbCache.Setting_Sekolah.Tahun_Ajaran, dbCache.Setting_Sekolah.Semester) : DB_FILE);
+
+  let fileToLoad = targetFile;
+  if (!isExplicitPeriod && !fs.existsSync(fileToLoad) && fs.existsSync(DB_FILE)) {
+    fileToLoad = DB_FILE;
+  }
+
   let healedOnLoad = false;
-  if (fs.existsSync(DB_FILE)) {
+  if (fs.existsSync(fileToLoad)) {
     try {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
+      const raw = fs.readFileSync(fileToLoad, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<StarDatabase>;
       const parsedSettings = { ...(parsed.Setting_Sekolah || {}) } as Record<string, unknown>;
       if ('Nama_Walas_Default' in parsedSettings || 'NIP_Walas_Default' in parsedSettings) {
@@ -367,38 +610,11 @@ export function getDb(): StarDatabase {
       const dedupedWaLogs = dedupeByKey(rawWaLogs, (w) => String(w.ID || '').trim());
       const dedupedActivityLogs = dedupeByKey(rawActivityLogs, (a) => String(a.ID || '').trim()).slice(0, MAX_ACTIVITY_LOGS);
 
-      if (
-        dedupedUsers.length !== rawUsers.length ||
-        dedupedSiswa.length !== rawSiswa.length ||
-        dedupedGuru.length !== rawGuru.length ||
-        dedupedKelas.length !== rawKelas.length ||
-        dedupedPresensi.length !== rawPresensi.length ||
-        dedupedIzin.length !== rawIzin.length ||
-        dedupedPelanggaran.length !== rawPelanggaran.length ||
-        dedupedWaLogs.length !== rawWaLogs.length ||
-        dedupedActivityLogs.length !== rawActivityLogs.length
-      ) {
-        healedOnLoad = true;
-      }
-
       const typedSettings = parsedSettings as Partial<SheetSettingSekolah>;
-      if (
-        typedSettings.Nama_Sekolah === 'SMA Tarakanita' &&
-        String(typedSettings.Alamat_Sekolah || '').includes('Pulo Raya')
-      ) {
-        typedSettings.Nama_Sekolah = DEFAULT_SETTINGS.Nama_Sekolah;
-        typedSettings.Alamat_Sekolah = DEFAULT_SETTINGS.Alamat_Sekolah;
-        typedSettings.Latitude_Sekolah = DEFAULT_SETTINGS.Latitude_Sekolah;
-        typedSettings.Longitude_Sekolah = DEFAULT_SETTINGS.Longitude_Sekolah;
-        typedSettings.Radius_Meter = DEFAULT_SETTINGS.Radius_Meter;
-        typedSettings.Jam_Batas_Terlambat = DEFAULT_SETTINGS.Jam_Batas_Terlambat;
-        typedSettings.Jam_Pulang_Min = DEFAULT_SETTINGS.Jam_Pulang_Min;
-        healedOnLoad = true;
-      }
+      const ta = tahunAjaran || typedSettings.Tahun_Ajaran || DEFAULT_SETTINGS.Tahun_Ajaran;
+      const sem = (semester || typedSettings.Semester || DEFAULT_SETTINGS.Semester) as 'Gasal' | 'Genap';
+
       const nextLogoUrl = resolveSchoolLogoUrl(typedSettings.Logo_Sekolah_URL);
-      if (nextLogoUrl !== typedSettings.Logo_Sekolah_URL) {
-        healedOnLoad = true;
-      }
       dbCache = {
         Users: dedupedUsers,
         Siswa: dedupedSiswa,
@@ -409,6 +625,8 @@ export function getDb(): StarDatabase {
         Setting_Sekolah: {
           ...DEFAULT_SETTINGS,
           ...typedSettings,
+          Tahun_Ajaran: ta,
+          Semester: sem,
           Logo_Sekolah_URL: nextLogoUrl,
           Spreadsheet_URL: typedSettings.Spreadsheet_URL?.trim() || DEFAULT_SETTINGS.Spreadsheet_URL,
           Apps_Script_URL: typedSettings.Apps_Script_URL?.trim() || DEFAULT_SETTINGS.Apps_Script_URL,
@@ -427,20 +645,28 @@ export function getDb(): StarDatabase {
       }
     } catch {
       dbCache = createEmptyDb();
+      dbCache.Setting_Sekolah.Tahun_Ajaran = tahunAjaran || DEFAULT_SETTINGS.Tahun_Ajaran;
+      dbCache.Setting_Sekolah.Semester = (semester || DEFAULT_SETTINGS.Semester) as 'Gasal' | 'Genap';
     }
   } else {
     dbCache = createEmptyDb();
+    dbCache.Setting_Sekolah.Tahun_Ajaran = tahunAjaran || DEFAULT_SETTINGS.Tahun_Ajaran;
+    dbCache.Setting_Sekolah.Semester = (semester || DEFAULT_SETTINGS.Semester) as 'Gasal' | 'Genap';
   }
-  dbCache.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(dbCache.Setting_Sekolah.Logo_Sekolah_URL);
-  dbCache.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
-  dbCache.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
-  dbCache.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
-  dbCache.Setting_Sekolah.Jwt_Configured = true;
-  dbCache.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
+  const curDb = dbCache!;
+  if (ensureSharedAdminsOnDb(curDb)) {
+    healedOnLoad = true;
+  }
+  curDb.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(curDb.Setting_Sekolah.Logo_Sekolah_URL);
+  curDb.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
+  curDb.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
+  curDb.Setting_Sekolah.Admin_Passcode_Mode = getAdminPasscodeMode();
+  curDb.Setting_Sekolah.Jwt_Configured = true;
+  curDb.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
   if (healedOnLoad) {
-    saveDb(dbCache);
+    saveDb(curDb);
   }
-  return dbCache;
+  return curDb;
 }
 
 export function syncDerivedKelas(db: StarDatabase): void {
@@ -584,6 +810,10 @@ export function saveDb(nextDb?: StarDatabase): void {
   if (!target.Setting_Sekolah.Apps_Script_URL?.trim()) {
     target.Setting_Sekolah.Apps_Script_URL = DEFAULT_SETTINGS.Apps_Script_URL;
   }
+  if (!target.Setting_Sekolah.Tahun_Ajaran) target.Setting_Sekolah.Tahun_Ajaran = DEFAULT_SETTINGS.Tahun_Ajaran;
+  if (!target.Setting_Sekolah.Semester) target.Setting_Sekolah.Semester = DEFAULT_SETTINGS.Semester;
+  syncSharedAdminsFromActiveDb(target.Users);
+  ensureSharedAdminsOnDb(target);
   target.Setting_Sekolah.Logo_Sekolah_URL = resolveSchoolLogoUrl(target.Setting_Sekolah.Logo_Sekolah_URL);
   target.Setting_Sekolah.Fonnte_Configured = Boolean(getFonnteToken());
   target.Setting_Sekolah.Admin_Passcode_Configured = hasAdminPasscode();
@@ -591,9 +821,15 @@ export function saveDb(nextDb?: StarDatabase): void {
   target.Setting_Sekolah.Jwt_Configured = true;
   target.Setting_Sekolah.Jwt_Mode = getJwtSecretMode();
   dbCache = target;
-  const tmpFile = `${DB_FILE}.tmp`;
+
+  const filename = getDbFileFor(target.Setting_Sekolah.Tahun_Ajaran, target.Setting_Sekolah.Semester);
+  const tmpFile = `${filename}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(target), 'utf-8');
-  fs.renameSync(tmpFile, DB_FILE);
+  fs.renameSync(tmpFile, filename);
+
+  const defaultTmp = `${DB_FILE}.tmp`;
+  fs.writeFileSync(defaultTmp, JSON.stringify(target), 'utf-8');
+  fs.renameSync(defaultTmp, DB_FILE);
 }
 
 function readSecrets(): ServerSecretStore {
@@ -1765,6 +2001,8 @@ export function resetSchoolDataKeepUsers(): {
     ActivityLogs: [],
     Setting_Sekolah: {
       ...DEFAULT_SETTINGS,
+      Tahun_Ajaran: current.Setting_Sekolah.Tahun_Ajaran || DEFAULT_SETTINGS.Tahun_Ajaran,
+      Semester: current.Setting_Sekolah.Semester || DEFAULT_SETTINGS.Semester,
       Spreadsheet_URL: current.Setting_Sekolah.Spreadsheet_URL || DEFAULT_SPREADSHEET_URL,
       Apps_Script_URL: current.Setting_Sekolah.Apps_Script_URL || DEFAULT_APPS_SCRIPT_URL,
       Fonnte_Configured: Boolean(getFonnteToken()),
@@ -1777,9 +2015,10 @@ export function resetSchoolDataKeepUsers(): {
       Role_Permissions: cloneDefaultPermissions(),
     },
   };
+  ensureSharedAdminsOnDb(resetDb);
   saveDb(resetDb);
   return {
-    preservedUsers: preservedAdmins.length,
+    preservedUsers: resetDb.Users.filter((u) => u.Role === 'Admin').length,
     deletedUsers,
     settings: resetDb.Setting_Sekolah,
   };

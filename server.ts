@@ -37,6 +37,7 @@ import { registerWebAuthnRoutes } from './server/webauthnRoutes.ts';
 import {
   appendActivityLog,
   appendParentNotification,
+  createAcademicYearAndSemester,
   DEFAULT_APPS_SCRIPT_URL,
   DEFAULT_SPREADSHEET_URL,
   getAdminPasscodeMode,
@@ -45,10 +46,13 @@ import {
   getJwtSecret,
   getJwtSecretMode,
   getOrCreateVapidKeys,
+  getPeriodKey,
   getSettingSekolahForSheetsSync,
   hasAdminPasscode,
   hydrateDatabaseFromSheets,
+  listAvailableAcademicYears,
   normalizeGuruNip,
+  removeSharedAdminByUsername,
   resetAdminPasscodeDefault,
   resetSchoolDataKeepUsers,
   restoreDatabaseFromBackup,
@@ -58,6 +62,7 @@ import {
   setAdminPasscode,
   setFonnteToken,
   setJwtSecret,
+  switchAcademicYearAndSemester,
   syncDerivedKelas,
   syncDerivedPejabatFromGuru,
   toPublicUser,
@@ -420,6 +425,7 @@ interface QueuedPushJob {
   action: string;
   sheet: string;
   payload: unknown;
+  periodKey?: string;
 }
 
 const sheetsPushQueue: QueuedPushJob[] = [];
@@ -486,6 +492,8 @@ async function processSheetsPushQueue(): Promise<void> {
       const db = getDb();
       const scriptUrl = db.Setting_Sekolah.Apps_Script_URL;
       const sheetUrl = db.Setting_Sekolah.Spreadsheet_URL;
+      const activePeriodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
+      const targetPeriodKey = job.periodKey || activePeriodKey;
       if (!scriptUrl) {
         db.Setting_Sekolah.Last_Sync_Status = 'Gagal';
         db.Setting_Sekolah.Spreadsheet_Online = false;
@@ -495,7 +503,15 @@ async function processSheetsPushQueue(): Promise<void> {
         continue;
       }
 
-      const res = await pushToAppsScript(scriptUrl, job.action, job.sheet, job.payload, sheetUrl);
+      const res = await pushToAppsScript(
+        scriptUrl,
+        job.action,
+        job.sheet,
+        job.payload,
+        sheetUrl,
+        undefined,
+        targetPeriodKey
+      );
       const latest = getDb();
       const nowIso = new Date().toISOString();
       latest.Setting_Sekolah.Last_Sync_At = nowIso;
@@ -526,6 +542,7 @@ async function processSheetsPushQueue(): Promise<void> {
             action: 'syncAll',
             sheet: 'ALL',
             payload: buildFullSheetsPayload(latest),
+            periodKey: getPeriodKey(latest.Setting_Sekolah.Tahun_Ajaran, latest.Setting_Sekolah.Semester),
           });
           latest.Setting_Sekolah.Pending_Sheets_Sync = sheetsPushQueue.length;
         } else if (isFullAll13Job) {
@@ -572,7 +589,12 @@ function trackSheetsPush(
   let nextAction = action;
   let nextPayload = payload;
 
-  // Merge pending syncAll / ensureAndSyncAll jobs so earlier queued sheets are never discarded
+  const currentPeriodKey = getPeriodKey(
+    currentDb.Setting_Sekolah.Tahun_Ajaran,
+    currentDb.Setting_Sekolah.Semester
+  );
+
+  // Merge pending syncAll / ensureAndSyncAll jobs (only within the same academic period)
   if (
     (action === 'syncAll' || action === 'ensureAndSyncAll') &&
     sheet === 'ALL' &&
@@ -583,6 +605,7 @@ function trackSheetsPush(
     const mergedPayload: Record<string, unknown> = {};
     for (let i = 0; i < sheetsPushQueue.length; i++) {
       const q = sheetsPushQueue[i];
+      if ((q.periodKey || currentPeriodKey) !== currentPeriodKey) continue;
       if (
         (q.action === 'syncAll' || q.action === 'ensureAndSyncAll') &&
         q.sheet === 'ALL' &&
@@ -598,6 +621,7 @@ function trackSheetsPush(
     const coveredSheets = new Set(Object.keys(mergedPayload));
     for (let i = sheetsPushQueue.length - 1; i >= 0; i--) {
       const q = sheetsPushQueue[i];
+      if ((q.periodKey || currentPeriodKey) !== currentPeriodKey) continue;
       if (
         ((q.action === 'syncAll' || q.action === 'ensureAndSyncAll') && q.sheet === 'ALL') ||
         coveredSheets.has(q.sheet)
@@ -608,7 +632,7 @@ function trackSheetsPush(
     nextPayload = mergedPayload;
   }
 
-  sheetsPushQueue.push({ action: nextAction, sheet, payload: nextPayload });
+  sheetsPushQueue.push({ action: nextAction, sheet, payload: nextPayload, periodKey: currentPeriodKey });
   currentDb.Setting_Sekolah.Pending_Sheets_Sync = sheetsPushQueue.length + (sheetsPushWorkerRunning ? 1 : 0);
   saveDb(currentDb);
   broadcastDbStatus();
@@ -640,7 +664,8 @@ async function performConnectivityCheck(): Promise<{ online: boolean; message: s
       return { online: false, message: 'URL Apps Script belum diatur.', checkedAt };
     }
 
-    const res = await pingAppsScript(scriptUrl, sheetUrl, 12000);
+    const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
+    const res = await pingAppsScript(scriptUrl, sheetUrl, 12000, periodKey);
     const latest = getDb();
     latest.Setting_Sekolah.Last_Connectivity_Check_At = checkedAt;
     latest.Setting_Sekolah.Spreadsheet_Online = res.ok;
@@ -749,7 +774,7 @@ async function startServer() {
   app.set('trust proxy', true);
   app.use(express.json({ limit: '10mb' }));
 
-  // Support both root (`/`) and subpath (`/star/`, e.g. http://tarakanita.ddns.net/star/)
+  // Support both root (`/`) and subpath (`/star/`, e.g. http://tarakanita.ddns.net:7410/star/)
   const configuredBase = (process.env.APP_BASE_PATH || '/star').trim().replace(/\/+$/, '');
   const basePrefixes = Array.from(new Set(['/star', configuredBase].filter((p) => p && p !== '/')));
   app.use((req, res, next) => {
@@ -777,6 +802,10 @@ async function startServer() {
     res.json({
       status: 'ok',
       service: 'STAR - School of Tarakanita Attendance Record',
+      port: PORT,
+      tahunAjaran: db.Setting_Sekolah.Tahun_Ajaran,
+      semester: db.Setting_Sekolah.Semester,
+      periodKey: getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester),
       appsScriptConfigured: Boolean(db.Setting_Sekolah.Apps_Script_URL),
       fonnteConfigured: Boolean(getFonnteToken()),
       jwtConfigured: true,
@@ -789,7 +818,7 @@ async function startServer() {
   app.get('/api/docs', (_req, res) => {
     res.json({
       title: 'STAR Attendance REST API (JWT Protected)',
-      version: '1.2.9',
+      version: '1.3.0',
       authScheme: 'Authorization: Bearer <JWT_TOKEN>',
       endpoints: [
         { method: 'GET', path: '/api/auth/status', auth: 'Public', desc: 'Cek status inisialisasi admin pertama kali & koneksi database.' },
@@ -815,10 +844,11 @@ async function startServer() {
         { method: 'POST', path: '/api/notifications/whatsapp', auth: 'Bearer JWT', desc: 'Proxy aman pengiriman pesan WhatsApp melalui Fonnte API & sinkron sheet Log_WA.' },
         { method: 'GET/DELETE', path: '/api/activity-logs', auth: 'Bearer JWT (Admin/Kepsek/WKS)', desc: 'Riwayat log audit aktivitas & bersihkan seluruh Log Aktivitas (khusus Admin).' },
         { method: 'POST', path: '/api/cron/check-alpa', auth: 'Bearer JWT (Admin/WKS)', desc: 'Pengecekan otomatis jam 08:00 untuk siswa yang belum hadir + kirim WA Alpa.' },
-        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.2.9 (13 Sheet).' },
+        { method: 'POST', path: '/api/sheets/sync', auth: 'Bearer JWT (Admin/Kepsek/Walas)', desc: 'Sinkronisasi 2-arah penuh dengan Google Apps Script v1.3.0 (13 Sheet terpisah per Tahun Ajaran & Semester).' },
+        { method: 'GET/POST', path: '/api/academic-years & /switch & /create', auth: 'Bearer JWT (Admin)', desc: 'Kelola, pindah & buat periode Tahun Ajaran & Semester terpisah dengan akun Admin tetap aktif lintas tahun.' },
         { method: 'GET/POST', path: '/api/backup & /api/restore', auth: 'Bearer JWT (Admin)', desc: 'Cadangkan & pulihkan 13-Sheet database (.json/.xlsx).' },
         { method: 'POST', path: '/api/admin/seed-sample', auth: 'Bearer JWT (Admin)', desc: 'Muat data percobaan Siswa, Guru, Kelas, Presensi, Izin & Pelanggaran tanpa membuat akun login.' },
-        { method: 'POST', path: '/api/admin/reset-data', auth: 'Bearer JWT (Admin)', desc: 'Reset seluruh data ke 0/default dan hapus semua akun selain Admin.' },
+        { method: 'POST', path: '/api/admin/reset-data', auth: 'Bearer JWT (Admin)', desc: 'Reset seluruh data ke 0/default dan hapus semua akun selain Admin (akun Admin tetap aktif).' },
       ],
     });
   });
@@ -841,10 +871,12 @@ async function startServer() {
     if (!activePullPromise) {
       activePullPromise = (async () => {
         try {
+          const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
           const pulled = await pullFromAppsScript(
             db.Setting_Sekolah.Apps_Script_URL,
             db.Setting_Sekolah.Spreadsheet_URL,
-            options?.timeoutMs ?? 15000
+            options?.timeoutMs ?? 15000,
+            periodKey
           );
           const nowIso = new Date().toISOString();
           if (pulled.ok && pulled.data) {
@@ -909,6 +941,9 @@ async function startServer() {
       needsBootstrap: !hasAdmin,
       hasUsers: db.Users.length > 0,
       schoolName: db.Setting_Sekolah.Nama_Sekolah,
+      tahunAjaran: db.Setting_Sekolah.Tahun_Ajaran || '2025/2026',
+      semester: db.Setting_Sekolah.Semester || 'Gasal',
+      periodKey: getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester),
       databaseConnected: Boolean(db.Setting_Sekolah.Apps_Script_URL?.trim()),
       logoUrl: db.Setting_Sekolah.Logo_Sekolah_URL,
       bannerUrl: db.Setting_Sekolah.Banner_Sekolah_URL,
@@ -1099,6 +1134,9 @@ async function startServer() {
   function buildLoginDbSummary(db: StarDatabase) {
     return {
       Nama_Sekolah: db.Setting_Sekolah.Nama_Sekolah,
+      Tahun_Ajaran: db.Setting_Sekolah.Tahun_Ajaran || '2025/2026',
+      Semester: db.Setting_Sekolah.Semester || 'Gasal',
+      periodKey: getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester),
       Apps_Script_URL: db.Setting_Sekolah.Apps_Script_URL || '',
       Spreadsheet_URL: db.Setting_Sekolah.Spreadsheet_URL || '',
       Auto_Sync_Interval_Min: db.Setting_Sekolah.Auto_Sync_Interval_Min ?? 5,
@@ -1265,7 +1303,8 @@ async function startServer() {
       return;
     }
 
-    const ping = await pingAppsScript(targetScript, targetSheet || undefined, 15000);
+    const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
+    const ping = await pingAppsScript(targetScript, targetSheet || undefined, 15000, periodKey);
     const latest = getDb();
     const checkedAt = new Date().toISOString();
     if (targetScript === latest.Setting_Sekolah.Apps_Script_URL) {
@@ -1307,9 +1346,12 @@ async function startServer() {
     }
 
     if (direction === 'pull') {
+      const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
       const pulled = await pullFromAppsScript(
         db.Setting_Sekolah.Apps_Script_URL,
-        db.Setting_Sekolah.Spreadsheet_URL
+        db.Setting_Sekolah.Spreadsheet_URL,
+        45000,
+        periodKey
       );
       const nowIso = new Date().toISOString();
       db.Setting_Sekolah.Last_Sync_At = nowIso;
@@ -2055,12 +2097,15 @@ async function startServer() {
       return;
     }
     const db = getDb();
-    const before = db.Users.length;
-    db.Users = db.Users.filter((u) => u.Username.toLowerCase() !== target.toLowerCase());
-    if (db.Users.length === before) {
+    const targetUser = db.Users.find((u) => u.Username.toLowerCase() === target.toLowerCase());
+    if (!targetUser) {
       res.status(404).json({ error: 'User tidak ditemukan.' });
       return;
     }
+    if (targetUser.Role === 'Admin') {
+      removeSharedAdminByUsername(targetUser.Username);
+    }
+    db.Users = db.Users.filter((u) => u.Username.toLowerCase() !== target.toLowerCase());
     saveDb(db);
     pushUsersToSheets(db);
     recordActivity(db, actorFromReq(req), 'Master', 'Hapus Akun User', `Menghapus akun ${target}.`);
@@ -2104,6 +2149,10 @@ async function startServer() {
     const currentAdmin = (req.authUser?.username || '').toLowerCase();
     const targetSet = new Set(usernames.map((u) => String(u).trim().toLowerCase()).filter((u) => u !== currentAdmin));
     const db = getDb();
+    const removedAdmins = db.Users.filter((u) => targetSet.has(u.Username.toLowerCase()) && u.Role === 'Admin');
+    for (const adm of removedAdmins) {
+      removeSharedAdminByUsername(adm.Username);
+    }
     const before = db.Users.length;
     db.Users = db.Users.filter((u) => !targetSet.has(u.Username.toLowerCase()));
     const deleted = before - db.Users.length;
@@ -4616,9 +4665,49 @@ async function startServer() {
       Boolean(nextWksImg)
     );
 
+    let nextSpreadsheetUrl = db.Setting_Sekolah.Spreadsheet_URL || '';
+    if (body.Spreadsheet_URL !== undefined) {
+      const rawSheet = String(body.Spreadsheet_URL || '').trim();
+      if (!rawSheet) {
+        nextSpreadsheetUrl = '';
+      } else {
+        const checkSheet = await resolveSafeRemoteUrl(rawSheet, 'spreadsheet');
+        if (!checkSheet.ok || !checkSheet.resolvedUrl) {
+          res.status(400).json({ error: checkSheet.error || 'Link Google Spreadsheet tidak valid.' });
+          return;
+        }
+        nextSpreadsheetUrl = checkSheet.resolvedUrl;
+      }
+    }
+
+    let nextAppsScriptUrl = db.Setting_Sekolah.Apps_Script_URL || '';
+    if (body.Apps_Script_URL !== undefined) {
+      const rawScript = String(body.Apps_Script_URL || '').trim();
+      if (!rawScript) {
+        nextAppsScriptUrl = '';
+      } else {
+        const checkScript = await resolveSafeRemoteUrl(rawScript, 'appsScript');
+        if (!checkScript.ok || !checkScript.resolvedUrl) {
+          res.status(400).json({ error: checkScript.error || 'URL Google Apps Script tidak valid.' });
+          return;
+        }
+        nextAppsScriptUrl = checkScript.resolvedUrl;
+      }
+    }
+
     db.Setting_Sekolah = {
       ...db.Setting_Sekolah,
       Nama_Sekolah: body.Nama_Sekolah ?? db.Setting_Sekolah.Nama_Sekolah,
+      Tahun_Ajaran:
+        typeof body.Tahun_Ajaran === 'string' && body.Tahun_Ajaran.trim()
+          ? body.Tahun_Ajaran.trim()
+          : db.Setting_Sekolah.Tahun_Ajaran,
+      Semester:
+        body.Semester === 'Gasal' || body.Semester === 'Genap'
+          ? body.Semester
+          : db.Setting_Sekolah.Semester,
+      Spreadsheet_URL: nextSpreadsheetUrl,
+      Apps_Script_URL: nextAppsScriptUrl,
       Latitude_Sekolah:
         typeof body.Latitude_Sekolah === 'number'
           ? body.Latitude_Sekolah
@@ -4693,9 +4782,93 @@ async function startServer() {
       actorFromReq(req),
       'Pengaturan',
       'Update Pengaturan Sekolah',
-      `Memperbarui pengaturan ${db.Setting_Sekolah.Nama_Sekolah} (Radius ${db.Setting_Sekolah.Radius_Meter}m, Terlambat ${db.Setting_Sekolah.Jam_Batas_Terlambat}, Pulang ${db.Setting_Sekolah.Jam_Pulang_Min}, Auto-Sync ${db.Setting_Sekolah.Auto_Sync_Interval_Min}m).`
+      `Memperbarui pengaturan ${db.Setting_Sekolah.Nama_Sekolah} (TP ${db.Setting_Sekolah.Tahun_Ajaran} Semester ${db.Setting_Sekolah.Semester}).`
     );
     res.json(sanitizeSettingsForRole(getDb().Setting_Sekolah, 'Admin'));
+  });
+
+  // ACADEMIC YEARS & SEMESTERS (Separated local DB + separated Google Sheets per academic year & semester)
+  app.get('/api/academic-years', (_req, res) => {
+    const list = listAvailableAcademicYears();
+    const current = getDb();
+    res.json({
+      active: {
+        tahunAjaran: current.Setting_Sekolah.Tahun_Ajaran,
+        semester: current.Setting_Sekolah.Semester,
+        periodKey: getPeriodKey(current.Setting_Sekolah.Tahun_Ajaran, current.Setting_Sekolah.Semester),
+      },
+      list,
+    });
+  });
+
+  app.post('/api/academic-years/switch', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
+    const { tahunAjaran, semester } = req.body as { tahunAjaran?: string; semester?: 'Gasal' | 'Genap' };
+    if (!tahunAjaran || !semester || (semester !== 'Gasal' && semester !== 'Genap')) {
+      res.status(400).json({ error: 'Tahun ajaran dan semester (Gasal/Genap) wajib diisi dengan benar.' });
+      return;
+    }
+    clearSheetsRetryTimer();
+    needsFullReconcileAfterFailure = false;
+    lastPullSuccessAt = 0;
+    const db = switchAcademicYearAndSemester(tahunAjaran.trim(), semester);
+    const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
+    broadcastDbStatus();
+    recordActivity(
+      db,
+      actorFromReq(req),
+      'Pengaturan',
+      'Switch Tahun Ajaran',
+      `Berpindah ke Tahun Ajaran ${tahunAjaran} Semester ${semester} (Sheet: *_${periodKey}, Admin tetap aktif).`
+    );
+    res.json({
+      ok: true,
+      message: `Berhasil berpindah ke Tahun Ajaran ${tahunAjaran} Semester ${semester}. Akun Admin tetap aktif dan sheet Google Spreadsheet dipisahkan (*_${periodKey}).`,
+      active: {
+        tahunAjaran: db.Setting_Sekolah.Tahun_Ajaran,
+        semester: db.Setting_Sekolah.Semester,
+        periodKey,
+      },
+      settings: sanitizeSettingsForRole(db.Setting_Sekolah, req.authUser?.role || 'Admin'),
+    });
+  });
+
+  app.post('/api/academic-years/create', requireRoles('Admin'), (req: AuthenticatedRequest, res) => {
+    const { tahunAjaran, semester, cloneFromCurrent } = req.body as {
+      tahunAjaran?: string;
+      semester?: 'Gasal' | 'Genap';
+      cloneFromCurrent?: boolean;
+    };
+    if (!tahunAjaran || !semester || (semester !== 'Gasal' && semester !== 'Genap')) {
+      res.status(400).json({ error: 'Tahun ajaran baru dan semester (Gasal/Genap) wajib diisi.' });
+      return;
+    }
+    clearSheetsRetryTimer();
+    needsFullReconcileAfterFailure = false;
+    lastPullSuccessAt = 0;
+    const db = createAcademicYearAndSemester(tahunAjaran.trim(), semester, cloneFromCurrent !== false);
+    const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
+    broadcastDbStatus();
+    if (db.Setting_Sekolah.Apps_Script_URL) {
+      trackSheetsPush('ensureAndSyncAll', 'ALL', buildFullSheetsPayload(db));
+    }
+    recordActivity(
+      db,
+      actorFromReq(req),
+      'Pengaturan',
+      'Buat Tahun Ajaran Baru',
+      `Membuat dan mengaktifkan database & 13 sheet terpisah Tahun Ajaran ${tahunAjaran} Semester ${semester} (*_${periodKey}). Akun Admin tetap dipertahankan.`
+    );
+    res.json({
+      ok: true,
+      message: `Tahun Ajaran ${tahunAjaran} Semester ${semester} berhasil dibuat dengan sheet terpisah (*_${periodKey}) dan akun Admin tetap aktif.`,
+      active: {
+        tahunAjaran: db.Setting_Sekolah.Tahun_Ajaran,
+        semester: db.Setting_Sekolah.Semester,
+        periodKey,
+      },
+      list: listAvailableAcademicYears(),
+      settings: sanitizeSettingsForRole(db.Setting_Sekolah, req.authUser?.role || 'Admin'),
+    });
   });
 
   app.get('/api/role-permissions', (_req, res) => {
@@ -5065,7 +5238,7 @@ async function startServer() {
     db.ActivityLogs = [];
     saveDb(db);
     if (db.Setting_Sekolah.Apps_Script_URL) {
-      // syncAll with Log_Aktivitas: [] works across v1.2.7–v1.2.9 Apps Script deployments
+      // syncAll with Log_Aktivitas: [] works across v1.2.7–v1.3.0 Apps Script deployments
       trackSheetsPush('syncAll', 'ALL', { Log_Aktivitas: [] });
     }
     res.json({
@@ -5170,6 +5343,7 @@ async function startServer() {
   async function performFullPush(actionName: 'syncAll' | 'ensureAndSyncAll') {
     const db = getDb();
     syncDerivedKelas(db);
+    const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
     const pushed = await pushToAppsScript(
       db.Setting_Sekolah.Apps_Script_URL,
       actionName,
@@ -5191,7 +5365,9 @@ async function startServer() {
         Log_WA: db.WhatsAppLogs,
         Log_Aktivitas: db.ActivityLogs,
       },
-      db.Setting_Sekolah.Spreadsheet_URL
+      db.Setting_Sekolah.Spreadsheet_URL,
+      undefined,
+      periodKey
     );
     const nowIso = new Date().toISOString();
     const latest = getDb();
@@ -5221,9 +5397,12 @@ async function startServer() {
     }
 
     if (direction === 'pull') {
+      const periodKey = getPeriodKey(db.Setting_Sekolah.Tahun_Ajaran, db.Setting_Sekolah.Semester);
       const pulled = await pullFromAppsScript(
         db.Setting_Sekolah.Apps_Script_URL,
-        db.Setting_Sekolah.Spreadsheet_URL
+        db.Setting_Sekolah.Spreadsheet_URL,
+        45000,
+        periodKey
       );
       const nowIso = new Date().toISOString();
       db.Setting_Sekolah.Last_Sync_At = nowIso;
@@ -5424,7 +5603,9 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`STAR Attendance server listening on http://localhost:${PORT} (supports / and /star/)`);
+    console.log(
+      `STAR Attendance server listening on 0.0.0.0:${PORT} -> Lokal: http://localhost:${PORT}/star/ | IP Publik/LAN: http://<IP-Publik>:${PORT}/star/`
+    );
     triggerBootPullIfNeeded();
   });
 }

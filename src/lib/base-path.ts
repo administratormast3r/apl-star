@@ -1,7 +1,7 @@
 /**
  * Runtime subpath & asset helper so STAR works seamlessly at root (`/`)
- * as well as under a reverse-proxy subpath such as `/star/`
- * (e.g. http://tarakanita.ddns.net/star/ -> localhost:7410).
+ * as well as under a reverse-proxy or direct port subpath such as `/star/`
+ * (e.g. http://tarakanita.ddns.net:7410/star/ -> 0.0.0.0:7410).
  */
 export const DEFAULT_LOGO_PATH = '/assets/tarakanita-logo.png';
 export const DEFAULT_BANNER_PATH = '/src/assets/images/school_banner_tarakanita_1796395716030.jpg';

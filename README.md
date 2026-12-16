@@ -1,26 +1,24 @@
-# STAR — School of Tarakanita Attendance Record (v1.2.9)
+# STAR — School of Tarakanita Attendance Record (v1.3.0)
 
-> **"Kedisiplinan yang Terdata dengan Presisi"** — Sistem Presensi Siswa berbasis Progressive Web App (PWA) & Native Android APK dengan Database Terpusat Lintas Perangkat, Sinkronisasi 13-Sheet Google Spreadsheet Real-Time, GPS Geofencing, QR Code, Biometrik Fingerprint/WebAuthn, Tanda Tangan Digital Barcode/Gambar, Push Notification Orang Tua, dan Notifikasi WhatsApp Fonnte.
+> **"Kedisiplinan yang Terdata dengan Presisi"** — Sistem Presensi Siswa berbasis Progressive Web App (PWA) & Native Android APK dengan Database Terpisah Per Tahun Ajaran & Semester (`Gasal` / `Genap`), Akun Admin Lintas Tahun Ajaran, Sinkronisasi 13-Sheet Terpisah Google Spreadsheet Real-Time, GPS Geofencing, QR Code, Biometrik Fingerprint/WebAuthn, Tanda Tangan Digital Barcode/Gambar, Push Notification Orang Tua, dan Notifikasi WhatsApp Fonnte.
 
 ---
 
-## 1. Alamat Akses & Arsitektur Database Terpusat
+## 1. Alamat Akses & Arsitektur Database Terpusat (Port 7410)
 
-STAR mendukung akses multi-perangkat secara bersamaan dengan konfigurasi database yang tersimpan terpusat di server lokal:
+STAR berjalan pada port **`7410`** baik untuk akses **server lokal (LAN)** maupun **IP Publik / DDNS** (diikat ke `0.0.0.0:7410`):
 
 | Lingkungan | URL Akses | Port Default |
 |---|---|---|
-| **Publik Sekolah (Subpath `/star/`)** | `http://tarakanita.ddns.net/star/` | `7410` (di balik Reverse Proxy) |
-| **Server Lokal / LAN Sekolah** | `http://localhost:7410/` atau `http://<IP-Server>:7410/star/` | `7410` |
+| **IP Publik / DDNS Sekolah** | `http://<IP-Publik>:7410/star/` atau `http://tarakanita.ddns.net:7410/star/` | `7410` |
+| **Server Lokal / LAN Sekolah** | `http://localhost:7410/star/` atau `http://<IP-Lokal>:7410/star/` | `7410` |
 | **Preview Cloud** | URL preview cloud | `3000` (otomatis via env cloud) |
 
-### Pembaruan Utama v1.2.9:
-- **Registrasi & Pembaruan Fingerprint Mandiri Lewat HP Siswa:** Siswa dapat mendaftarkan maupun mengganti/daftar ulang sidik jari (`Fingerprint_ID` & `Fingerprint_Template_JSON`) langsung melalui HP masing-masing dari panel **Fingerprint Attendance** di Dashboard.
-- **Ubah Nomor WhatsApp Orang Tua Mandiri:** Akun **Siswa** dan **Orang Tua (`Ortu`)** dapat memperbarui `No. WhatsApp Orang Tua` secara mandiri lewat menu **Profil** maupun modal **Profil Saya**, langsung tersimpan ke data Siswa (`No_HP_Ortu`) dan akun terkait (`Users`, `Users_Siswa`, `Users_Ortu`) serta tersinkron ke Google Sheets.
-- **Tanda Tangan Digital Barcode / Upload Gambar TTD & Laporan Kondisional:** Setiap **Guru, Wali Kelas, Kepala Sekolah, dan WKS** memiliki pembuat TTD QR Barcode maupun unggah gambar TTD beserta pratinjau langsung. Saat mencetak laporan PDF untuk **Semua Kelas / Seluruh Sekolah**, kolom TTD Wali Kelas disembunyikan; saat mencetak **per satu kelas**, TTD Wali Kelas kelas tersebut tampil otomatis.
-- **Tampilan Ringkas & Produktif:** Panel **Grafik Kehadiran Mingguan** di Dashboard Admin/Pimpinan/Guru mendukung fitur *minimize* dan kini **ter-minimize secara default**; tabel referensi jabatan di halaman **Data Guru** juga dapat di-minimize.
-- **Login Cepat Admin (Impersonasi) & Pengaturan Database Tersembunyi:** Admin dapat masuk (*login*) langsung ke akun pengguna lain lewat tombol **Login** pada tabel akun. Di layar Login, tersedia modal **Pengaturan Database Tersembunyi** (akses lewat **5x ketuk** teks status/footer atau `Ctrl/Cmd + Shift + D` + verifikasi Passcode Admin).
-- **Database Terpusat, Pull Saat Login & Status Online 1 Menit:** Konektivitas ke Google Spreadsheet dipantau setiap **1 menit** melalui endpoint cepat `ping` (`Code.gs v1.2.9`) dan disiarkan real-time melalui SSE (`/api/system/events`). Setiap perubahan di seluruh fitur langsung dikirim (*push*) ke database & Google Sheets.
+### Pembaruan Utama v1.3.0:
+- **Database & 13-Sheet Terpisah Per Tahun Ajaran & Semester (`Gasal` / `Genap`):** Setiap periode memiliki berkas database lokal tersendiri (`.data/star-db-<TA>-<sem>.json`) sekaligus **13 tab sheet terpisah** di Google Spreadsheet (`Users_<TA>_<Sem>`, `Siswa_<TA>_<Sem>`, `Presensi_<TA>_<Sem>`, dst.). Admin dapat membuat atau berpindah Tahun Ajaran & Semester kapan saja lewat **Pengaturan &rarr; Database &amp; Fonnte**.
+- **Akun Admin Tetap Aktif di Setiap Tahun Ajaran:** Seluruh akun berperan `Admin` disimpan terpusat di registri bersama (`.data/star-admins.json`) dan otomatis dipertahankan serta disinkronkan di setiap Tahun Ajaran &amp; Semester (termasuk saat membuat tahun ajaran baru kosong maupun reset data).
+- **Port Lokal & IP Publik `7410`:** Server lokal dan akses IP Publik/DDNS menggunakan port default `7410` (`http://<IP-Publik>:7410/star/`).
+- **Fitur Lengkap v1.2.9 Tetap Tersedia:** Registrasi Fingerprint mandiri via HP, edit No. WA Ortu mandiri, TTD digital Barcode/Gambar laporan kondisional, Login Cepat Admin, Pengaturan Database Tersembunyi (`5x ketuk` / `Ctrl+Shift+D`), serta status Online/Offline tiap 1 menit.
 
 ---
 
@@ -44,7 +42,7 @@ STAR mendukung akses multi-perangkat secara bersamaan dengan konfigurasi databas
 # 1. Pasang dependensi
 npm install
 
-# 2. Mode Production (disarankan untuk http://tarakanita.ddns.net/star/)
+# 2. Mode Production (lokal & IP Publik port 7410: http://<IP-Publik>:7410/star/ atau http://tarakanita.ddns.net:7410/star/)
 npm run build
 npm run start:local
 
@@ -54,9 +52,9 @@ npm run dev:local
 
 ---
 
-## 3. Konfigurasi Reverse Proxy `http://tarakanita.ddns.net/star/`
+## 3. Akses Port 7410 (Langsung & Reverse Proxy)
 
-Agar `http://tarakanita.ddns.net/star/` mengarah mulus ke aplikasi STAR yang berjalan pada port **7410**, gunakan salah satu konfigurasi berikut:
+STAR mendengar langsung di `0.0.0.0:7410`, sehingga akses langsung lewat **`http://<IP-Publik>:7410/star/`** maupun **`http://<IP-Lokal>:7410/star/`** langsung aktif (pastikan port **7410/TCP** diteruskan / *port-forwarding* pada router/firewall sekolah). Jika tetap memakai Reverse Proxy di port `80` maupun `7410`:
 
 ### Nginx
 ```nginx
@@ -92,18 +90,18 @@ ProxyPass /star/ http://127.0.0.1:7410/star/
 ProxyPassReverse /star/ http://127.0.0.1:7410/star/
 ```
 
-> **Tip Keamanan & Biometrik:** Jika ingin sensor WebAuthn (`FaceID`/`TouchID`) berjalan di domain publik, aktifkan SSL/HTTPS (Let's Encrypt / Cloudflare Tunnel). Saat berjalan pada HTTP LAN/DDNS biasa, registrasi dan presensi sidik jari dari HP siswa tetap berjalan mulus melalui **Mode Sensor Sekolah**, **USB Fingerprint Reader**, dan **Scan QR Barcode** menggunakan zona waktu **WIB (`Asia/Jakarta`)**.
+> **Tip Keamanan & Biometrik:** Jika ingin sensor WebAuthn (`FaceID`/`TouchID`) berjalan di domain publik, aktifkan SSL/HTTPS (Let's Encrypt / Cloudflare Tunnel). Saat berjalan pada HTTP LAN/IP Publik port `7410`, registrasi dan presensi sidik jari dari HP siswa tetap berjalan mulus melalui **Mode Sensor Sekolah**, **USB Fingerprint Reader**, dan **Scan QR Barcode** menggunakan zona waktu **WIB (`Asia/Jakarta`)**.
 
 ---
 
 ## 4. Panduan Lengkap Seluruh Role (7 Peran RBAC)
 
-Semua peran mengakses portal yang sama di **`http://tarakanita.ddns.net/star/`** (atau via PWA / Android APK), langsung terhubung ke database server tanpa setup ulang:
+Semua peran mengakses portal yang sama di **`http://<IP-Publik>:7410/star/`** / **`http://tarakanita.ddns.net:7410/star/`** (atau via PWA / Android APK), langsung terhubung ke database tahun ajaran & semester yang aktif:
 
 1. **Admin / Operator TU**
    - Kelola master **Data Siswa** (import Excel dengan preservasi angka `0` di depan NISN, registrasi/reset `Fingerprint_ID`), **Data Guru** (banner referensi jabatan dapat di-minimize + atur TTD Barcode/Gambar setiap guru), dan **Data Kelas**.
    - **Generate Massal Akun** idempoten (memisahkan akun Siswa di `Users_Siswa`, Orang Tua di `Users_Ortu`, dan Guru di `Users_Guru`, password awal = username) serta tombol **Login** cepat khusus Admin untuk masuk ke akun tertentu tanpa mengetik ulang sandi.
-   - Atur titik GPS geofencing (default SMA Tarakanita Citra Raya: radius `100m`, batas terlambat `06:55`, pulang `14:35`), Logo/Banner, TTD Digital **Kepala Sekolah & WKS** (Barcode QR atau Upload Gambar TTD + Pratinjau), hak akses 7 role, Sinkronisasi 13-Sheet (`Code.gs v1.2.9` + status **Online/Offline 1 menit**), **Bersihkan Log Aktivitas**, WhatsApp Fonnte, Backup/Restore, Muat Data Percobaan, dan Reset Data.
+   - Atur titik GPS geofencing (default SMA Tarakanita Citra Raya: radius `100m`, batas terlambat `06:55`, pulang `14:35`), Logo/Banner, TTD Digital **Kepala Sekolah & WKS** (Barcode QR atau Upload Gambar TTD + Pratinjau), hak akses 7 role, Manajemen **Tahun Ajaran & Semester Terpisah**, Sinkronisasi 13-Sheet (`Code.gs v1.3.0` + status **Online/Offline 1 menit**), **Bersihkan Log Aktivitas**, WhatsApp Fonnte, Backup/Restore, Muat Data Percobaan, dan Reset Data.
    - Pantau **Grafik Kehadiran Mingguan** (bisa di-*minimize*, default *minimize*) serta cetak Laporan PDF/Excel (saat memilih *Semua Kelas* kolom TTD Wali Kelas otomatis disembunyikan; saat memilih satu kelas, TTD Wali Kelas tampil otomatis).
 2. **Kepala Sekolah (`Kepsek`)**
    - Pantau dashboard eksekutif, **Grafik Kehadiran Mingguan** (dapat dibuka/*minimize*), grafik kehadiran per tingkat (`X`, `XI`, `XII`), status sinkronisasi real-time, serta daftar siswa bermasalah + alasan keterlambatan.
@@ -128,11 +126,11 @@ Semua peran mengakses portal yang sama di **`http://tarakanita.ddns.net/star/`**
 
 ---
 
-## 5. Integrasi Google Apps Script (`Code.gs v1.2.9`)
+## 5. Integrasi Google Apps Script (`Code.gs v1.3.0`)
 
 File skrip resmi tersedia di `docs/google-apps-script/Code.gs` (dan dapat disalin langsung dari menu **Database & Fonnte** atau **Buku Panduan** untuk role Admin):
 1. Buka Google Spreadsheet sekolah -> **Extensions -> Apps Script**.
-2. Tempel seluruh isi `docs/google-apps-script/Code.gs` (**v1.2.9** — mendukung pelacakan versi terpasang, fungsi `cekVersiUpdate()` / `action=update` untuk pembaruan header 13-Sheet tanpa menghapus data, kolom TTD digital `Guru` & `Setting_Sekolah`, fast-path `ping/version`, dan pembersihan sheet `Log_Aktivitas`).
+2. Tempel seluruh isi `docs/google-apps-script/Code.gs` (**v1.3.0** — mendukung pemisahan 13 tab sheet otomatis per Tahun Ajaran & Semester `*_<TA>_<Sem>`, kolom `Tahun_Ajaran` & `Semester` di `Setting_Sekolah`, pelestarian Admin lintas tahun, serta port `7410`).
 3. Jalankan fungsi `setupSheets()` atau `cekVersiUpdate()` untuk membentuk/memperbarui **13 Sheet** dengan format teks polos (`@`) pada kolom ID, NISN, NIP, No_HP, dan Jam.
 4. **Deploy -> New deployment** (atau **Manage deployments -> Edit -> New version**) -> **Web app** (*Execute as: Me*, *Who has access: Anyone*).
 5. Opsional: Tambahkan Trigger harian pukul `08:00 - 09:00` pada fungsi `cekAlpaOtomatis` untuk pengecekan Alpa otomatis.
@@ -142,5 +140,5 @@ File skrip resmi tersedia di `docs/google-apps-script/Code.gs` (dan dapat disali
 ## 6. Otomatisasi Build Android APK (GitHub Actions)
 
 Workflow `.github/workflows/build-apk.yml` otomatis mengompilasi aplikasi web dan membungkusnya menjadi APK Android via Capacitor (`Node.js 24`, `Java 21 Temurin`, `Android SDK`):
-- Setiap `git push` otomatis memicu build APK dan mengunggah hasilnya di tab **Actions -> Artifacts: `STAR-Attendance-APK`** (`STAR-Attendance-v1.2.9.apk`).
-- Push tag versi (misal `git tag v1.2.9 && git push origin v1.2.9`) otomatis membuat GitHub Release dengan file `.apk` siap pasang.
+- Setiap `git push` otomatis memicu build APK dan mengunggah hasilnya di tab **Actions -> Artifacts: `STAR-Attendance-APK`** (`STAR-Attendance-v1.3.0.apk`).
+- Push tag versi (misal `git tag v1.3.0 && git push origin v1.3.0`) otomatis membuat GitHub Release dengan file `.apk` siap pasang.

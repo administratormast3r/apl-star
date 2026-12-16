@@ -822,8 +822,12 @@ export const AppShell: React.FC = () => {
               <h1 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                 {activeNavObj?.label || 'Dashboard'}
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {roleDisplayName[user.Role]} &middot; {settings?.Nama_Sekolah || 'SMA Tarakanita Citra Raya'}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5">
+                <span>{roleDisplayName[user.Role]}</span>
+                <span>&middot;</span>
+                <span className="font-bold text-[#1E3A8A] dark:text-[#D4AF37] bg-amber-100/60 dark:bg-amber-950/40 px-1.5 py-0.5 rounded text-[10px]">
+                  TP {settings?.Tahun_Ajaran || '2025/2026'} ({settings?.Semester || 'Gasal'})
+                </span>
               </p>
             </div>
           </div>

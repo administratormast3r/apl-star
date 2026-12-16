@@ -1,11 +1,18 @@
 export const FULL_GOOGLE_APPS_SCRIPT = `/**
  * STAR - School of Tarakanita Attendance Record
  * Google Apps Script REST API & 08:00 Alpa Auto-Trigger
- * Versi 1.2.9 - 2026 | Developer: Antonius Seno Pratomo
+ * Versi 1.3.0 - 2026 | Developer: Antonius Seno Pratomo
  *
  * =========================================================================
  * CATATAN PERUBAHAN (VERSION HISTORY)
  * =========================================================================
+ * [Versi 1.3.0 - 2026] (Database Terpisah Per Tahun Ajaran & Semester, Admin Lintas Tahun, Port 7410)
+ * - Memisahkan 13 tab sheet Google Spreadsheet per Tahun Ajaran & Semester (misal: Siswa_2025-2026_Gasal)
+ *   berdasarkan parameter periodKey pada doGet() dan doPost().
+ * - Menambahkan kolom 'Tahun_Ajaran' & 'Semester' pada Setting_Sekolah.
+ * - Menyimpan periodKey aktif di PropertiesService (STAR_ACTIVE_PERIOD_KEY) untuk trigger cekAlpaOtomatis().
+ * - Menyelaraskan APP_PUBLIC_URL ke 'http://tarakanita.ddns.net:7410/star/' (port lokal & IP publik 7410).
+ *
  * [Versi 1.2.9 - 2026] (TTD Digital, Edit WA Ortu Mandiri, Chart Minimize & Version Update)
  * - Menambahkan pelacakan versi skema terpasang (STAR_SCRIPT_VERSION) di PropertiesService
  *   serta fungsi cekVersiUpdate() & action=update / upgradeSchema untuk pembaruan otomatis
@@ -100,10 +107,10 @@ export const FULL_GOOGLE_APPS_SCRIPT = `/**
  * =========================================================================
  */
 
-const SCRIPT_VERSION = '1.2.9';
-const SCRIPT_RELEASE_DATE = '2026-06-15';
-const SCRIPT_UPDATE_NOTES = 'TTD Digital Guru/KS/WKS, Ubah No. WA Ortu Mandiri, Grafik Mingguan Minimize Default, serta pelacakan versi & upgrade skema 13-Sheet otomatis.';
-const APP_PUBLIC_URL = 'http://tarakanita.ddns.net/star/';
+const SCRIPT_VERSION = '1.3.0';
+const SCRIPT_RELEASE_DATE = '2026-07-01';
+const SCRIPT_UPDATE_NOTES = 'Pemisahan 13-Sheet otomatis per Tahun Ajaran & Semester (*_<TA>_<Sem>), pelestarian akun Admin lintas tahun, serta sinkronisasi port lokal & IP publik 7410.';
+const APP_PUBLIC_URL = 'http://tarakanita.ddns.net:7410/star/';
 const LOCAL_SERVER_PORT = 7410;
 // Opsional: Tempel link Google Spreadsheet di sini jika script berdiri sendiri (standalone)
 const SPREADSHEET_URL = 'https://docs.google.com/spreadsheets/d/1RJcojluXPYztnl31E7_9URke-flh9xj3q2vPTuol9kA/edit?usp=sharing';
@@ -120,6 +127,8 @@ const SHEET_SCHEMA = {
   Izin: ['ID', 'Tanggal', 'NISN', 'Nama', 'Kelas', 'Jenis', 'Alasan', 'Bukti_Foto_URL', 'Status_Approve', 'Diapprove_Oleh', 'Durasi_Hari', 'Tipe_Pemohon'],
   Setting_Sekolah: [
     'Nama_Sekolah',
+    'Tahun_Ajaran',
+    'Semester',
     'Alamat_Sekolah',
     'Latitude_Sekolah',
     'Longitude_Sekolah',
@@ -243,12 +252,38 @@ function getTargetSpreadsheet(spreadsheetUrlOrId) {
   return created;
 }
 
-function ensureSingleSheet(ss, name, forceFormatAll) {
+function sanitizePeriodKey(rawKey) {
+  if (!rawKey) return '';
+  return String(rawKey).trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+function getEffectivePeriodKey(rawKey) {
+  const clean = sanitizePeriodKey(rawKey);
+  if (clean) return clean;
+  const props = PropertiesService.getScriptProperties();
+  return sanitizePeriodKey(props.getProperty('STAR_ACTIVE_PERIOD_KEY') || '');
+}
+
+function saveActivePeriodKey(rawKey) {
+  const clean = sanitizePeriodKey(rawKey);
+  if (clean) {
+    PropertiesService.getScriptProperties().setProperty('STAR_ACTIVE_PERIOD_KEY', clean);
+  }
+}
+
+function resolveSheetName(baseName, periodKey) {
+  const cleanKey = sanitizePeriodKey(periodKey);
+  if (!cleanKey) return baseName;
+  return (baseName + '_' + cleanKey).slice(0, 99);
+}
+
+function ensureSingleSheet(ss, name, forceFormatAll, periodKey) {
   if (!SHEET_SCHEMA[name]) return null;
-  let sheet = ss.getSheetByName(name);
+  const targetName = resolveSheetName(name, periodKey);
+  let sheet = ss.getSheetByName(targetName);
   let createdOrUpdated = false;
   if (!sheet) {
-    sheet = ss.insertSheet(name);
+    sheet = ss.insertSheet(targetName);
     createdOrUpdated = true;
   }
   const headers = SHEET_SCHEMA[name];
@@ -272,14 +307,16 @@ function ensureSingleSheet(ss, name, forceFormatAll) {
   return sheet;
 }
 
-function setupSheets(spreadsheetUrlOrId, forceFormatAll) {
+function setupSheets(spreadsheetUrlOrId, forceFormatAll, periodKey) {
   const ss = getTargetSpreadsheet(spreadsheetUrlOrId);
   if (!ss) {
     throw new Error('Tidak dapat mengakses atau membuat Google Spreadsheet.');
   }
+  const activeKey = getEffectivePeriodKey(periodKey);
+  if (periodKey) saveActivePeriodKey(periodKey);
   const shouldFormatAll = forceFormatAll !== false;
   Object.keys(SHEET_SCHEMA).forEach(function (name) {
-    ensureSingleSheet(ss, name, shouldFormatAll);
+    ensureSingleSheet(ss, name, shouldFormatAll, activeKey);
   });
   const props = PropertiesService.getScriptProperties();
   props.setProperty('STAR_SCRIPT_VERSION', SCRIPT_VERSION);
@@ -288,16 +325,18 @@ function setupSheets(spreadsheetUrlOrId, forceFormatAll) {
 }
 
 // Jalankan fungsi ini kapan saja dari editor Apps Script saat memperbarui ke versi terbaru
-function cekVersiUpdate(spreadsheetUrlOrId) {
+function cekVersiUpdate(spreadsheetUrlOrId, periodKey) {
   const props = PropertiesService.getScriptProperties();
   const previousVersion = props.getProperty('STAR_SCRIPT_VERSION') || '1.0.0';
-  const ss = setupSheets(spreadsheetUrlOrId || '', true);
+  const activeKey = getEffectivePeriodKey(periodKey);
+  const ss = setupSheets(spreadsheetUrlOrId || '', true, activeKey);
   const info = {
     status: 'ok',
     version: SCRIPT_VERSION,
     releaseDate: SCRIPT_RELEASE_DATE,
     previousVersion: previousVersion,
     upgraded: previousVersion !== SCRIPT_VERSION,
+    periodKey: activeKey,
     schemaSheetCount: Object.keys(SHEET_SCHEMA).length,
     updateNotes: SCRIPT_UPDATE_NOTES,
     spreadsheetUrl: ss.getUrl(),
@@ -307,7 +346,7 @@ function cekVersiUpdate(spreadsheetUrlOrId) {
   return info;
 }
 
-function getVersionMetadata(ss) {
+function getVersionMetadata(ss, periodKey) {
   const props = PropertiesService.getScriptProperties();
   const installedVersion = props.getProperty('STAR_SCRIPT_VERSION') || '';
   return {
@@ -317,14 +356,19 @@ function getVersionMetadata(ss) {
     updateAvailable: Boolean(installedVersion && installedVersion !== SCRIPT_VERSION),
     updateNotes: SCRIPT_UPDATE_NOTES,
     schemaSheetCount: Object.keys(SHEET_SCHEMA).length,
+    periodKey: getEffectivePeriodKey(periodKey),
     appUrl: APP_PUBLIC_URL,
     localPort: LOCAL_SERVER_PORT,
     spreadsheetUrl: ss ? ss.getUrl() : ''
   };
 }
 
-function sheetToObjects(ss, sheetName) {
-  const sheet = ss.getSheetByName(sheetName);
+function sheetToObjects(ss, sheetName, periodKey) {
+  const targetName = resolveSheetName(sheetName, periodKey);
+  let sheet = ss.getSheetByName(targetName);
+  if (!sheet && (!periodKey || periodKey === '2025-2026_Gasal')) {
+    sheet = ss.getSheetByName(sheetName);
+  }
   if (!sheet || sheet.getLastRow() < 2) return [];
   const range = sheet.getDataRange();
   const values = range.getValues();
@@ -344,9 +388,9 @@ function sheetToObjects(ss, sheetName) {
   });
 }
 
-function upsertRow(ss, sheetName, keyField, dataObj) {
+function upsertRow(ss, sheetName, keyField, dataObj, periodKey) {
   if (!SHEET_SCHEMA[sheetName]) return;
-  const sheet = ensureSingleSheet(ss, sheetName, false);
+  const sheet = ensureSingleSheet(ss, sheetName, false, periodKey);
   const headers = SHEET_SCHEMA[sheetName];
   const range = sheet.getDataRange();
   const values = range.getValues();
@@ -372,9 +416,10 @@ function upsertRow(ss, sheetName, keyField, dataObj) {
   sheet.getRange(nextRow, 1, 1, headers.length).setValues([rowArray]);
 }
 
-function replaceSheetRows(ss, sheetName, rawRows) {
+function replaceSheetRows(ss, sheetName, rawRows, periodKey) {
   if (!SHEET_SCHEMA[sheetName]) return;
-  let s = ss.getSheetByName(sheetName) || ss.insertSheet(sheetName);
+  const targetName = resolveSheetName(sheetName, periodKey);
+  let s = ss.getSheetByName(targetName) || ss.insertSheet(targetName);
   s.clearContents();
   const headers = SHEET_SCHEMA[sheetName];
   s.appendRow(headers);
@@ -394,6 +439,9 @@ function doGet(e) {
   try {
     const spreadsheetUrl = (e && e.parameter && e.parameter.spreadsheetUrl) || '';
     const action = (e && e.parameter && e.parameter.action) || 'getAll';
+    const rawPeriodKey = (e && e.parameter && e.parameter.periodKey) || '';
+    if (rawPeriodKey) saveActivePeriodKey(rawPeriodKey);
+    const periodKey = getEffectivePeriodKey(rawPeriodKey);
 
     // Fast-path ping / version: langsung cek spreadsheet target tanpa loop 13 sheet
     if (action === 'ping' || action === 'version') {
@@ -401,7 +449,7 @@ function doGet(e) {
       if (!ssFast) {
         throw new Error('Tidak dapat mengakses Google Spreadsheet.');
       }
-      const metaFast = getVersionMetadata(ssFast);
+      const metaFast = getVersionMetadata(ssFast, periodKey);
       return ContentService
         .createTextOutput(JSON.stringify({
           status: 'ok',
@@ -411,6 +459,7 @@ function doGet(e) {
           updateAvailable: metaFast.updateAvailable,
           updateNotes: metaFast.updateNotes,
           schemaSheetCount: metaFast.schemaSheetCount,
+          periodKey: metaFast.periodKey,
           appUrl: metaFast.appUrl,
           localPort: metaFast.localPort,
           spreadsheetUrl: metaFast.spreadsheetUrl,
@@ -421,25 +470,37 @@ function doGet(e) {
     }
 
     if (action === 'update' || action === 'upgradeSchema') {
-      const updateResult = cekVersiUpdate(spreadsheetUrl);
+      const updateResult = cekVersiUpdate(spreadsheetUrl, periodKey);
       return ContentService
         .createTextOutput(JSON.stringify(updateResult))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
     const ss = action === 'setup'
-      ? setupSheets(spreadsheetUrl, true)
+      ? setupSheets(spreadsheetUrl, true, periodKey)
       : getTargetSpreadsheet(spreadsheetUrl);
 
     if (action === 'getAll') {
       const payload = {};
       Object.keys(SHEET_SCHEMA).forEach(function (name) {
-        if (!ss.getSheetByName(name)) {
-          ensureSingleSheet(ss, name, false);
+        const targetSheetName = resolveSheetName(name, periodKey);
+        if (!ss.getSheetByName(targetSheetName)) {
+          if ((!periodKey || periodKey === '2025-2026_Gasal') && ss.getSheetByName(name)) {
+            payload[name] = sheetToObjects(ss, name, '');
+            return;
+          }
+          ensureSingleSheet(ss, name, false, periodKey);
         }
-        payload[name] = sheetToObjects(ss, name);
+        payload[name] = sheetToObjects(ss, name, periodKey);
       });
-      const metaAll = getVersionMetadata(ss);
+      // Pastikan akun Admin tetap terbawa meskipun sheet Users periode baru masih kosong
+      if (periodKey && Array.isArray(payload.Users) && !payload.Users.some(function (u) { return u.Role === 'Admin'; })) {
+        const legacyAdmins = sheetToObjects(ss, 'Users', '').filter(function (u) { return u.Role === 'Admin'; });
+        if (legacyAdmins.length > 0) {
+          payload.Users = legacyAdmins.concat(payload.Users);
+        }
+      }
+      const metaAll = getVersionMetadata(ss, periodKey);
       return ContentService
         .createTextOutput(JSON.stringify({
           status: 'ok',
@@ -448,6 +509,7 @@ function doGet(e) {
           installedVersion: metaAll.installedVersion,
           updateAvailable: metaAll.updateAvailable,
           updateNotes: metaAll.updateNotes,
+          periodKey: metaAll.periodKey,
           appUrl: metaAll.appUrl,
           localPort: metaAll.localPort,
           spreadsheetUrl: metaAll.spreadsheetUrl,
@@ -457,7 +519,7 @@ function doGet(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    const metaOther = getVersionMetadata(ss);
+    const metaOther = getVersionMetadata(ss, periodKey);
     return ContentService
       .createTextOutput(JSON.stringify({
         status: 'ok',
@@ -466,6 +528,7 @@ function doGet(e) {
         installedVersion: metaOther.installedVersion,
         updateAvailable: metaOther.updateAvailable,
         updateNotes: metaOther.updateNotes,
+        periodKey: metaOther.periodKey,
         appUrl: metaOther.appUrl,
         localPort: metaOther.localPort,
         spreadsheetUrl: metaOther.spreadsheetUrl,
@@ -486,6 +549,9 @@ function doPost(e) {
     const action = body.action;
     const sheet = body.sheet;
     const data = body.data;
+    const rawPeriodKey = body.periodKey || '';
+    if (rawPeriodKey) saveActivePeriodKey(rawPeriodKey);
+    const periodKey = getEffectivePeriodKey(rawPeriodKey);
     const spreadsheetUrl =
       body.spreadsheetUrl ||
       (data && data.Setting_Sekolah && data.Setting_Sekolah.Spreadsheet_URL) ||
@@ -493,14 +559,14 @@ function doPost(e) {
       '';
 
     if (action === 'upgradeSchema') {
-      const upgradeRes = cekVersiUpdate(spreadsheetUrl);
+      const upgradeRes = cekVersiUpdate(spreadsheetUrl, periodKey);
       return ContentService
         .createTextOutput(JSON.stringify(upgradeRes))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
     const ss = action === 'ensureAndSyncAll'
-      ? setupSheets(spreadsheetUrl, true)
+      ? setupSheets(spreadsheetUrl, true, periodKey)
       : getTargetSpreadsheet(spreadsheetUrl);
 
     const keyMap = {
@@ -522,22 +588,22 @@ function doPost(e) {
     if ((action === 'syncAll' || action === 'ensureAndSyncAll') && data) {
       Object.keys(SHEET_SCHEMA).forEach(function (name) {
         if (data[name] !== undefined) {
-          replaceSheetRows(ss, name, data[name]);
+          replaceSheetRows(ss, name, data[name], periodKey);
         }
       });
     } else if (action === 'clearSheet' && sheet && SHEET_SCHEMA[sheet]) {
-      replaceSheetRows(ss, sheet, []);
+      replaceSheetRows(ss, sheet, [], periodKey);
     } else if (action === 'bulkUpsert' && sheet && data) {
-      ensureSingleSheet(ss, sheet, false);
+      ensureSingleSheet(ss, sheet, false, periodKey);
       const list = Array.isArray(data) ? data : [data];
       list.forEach(function (item) {
         const keyCol = sheet === 'Guru' && (!item || !item.NIP) ? 'Nama_Guru' : (keyMap[sheet] || 'ID');
-        upsertRow(ss, sheet, keyCol, item);
+        upsertRow(ss, sheet, keyCol, item, periodKey);
       });
     } else if (action === 'upsert' && sheet && data) {
-      ensureSingleSheet(ss, sheet, false);
+      ensureSingleSheet(ss, sheet, false, periodKey);
       const keyCol = sheet === 'Guru' && (!data || !data.NIP) ? 'Nama_Guru' : (keyMap[sheet] || 'ID');
-      upsertRow(ss, sheet, keyCol, data);
+      upsertRow(ss, sheet, keyCol, data, periodKey);
     }
 
     return ContentService
@@ -545,6 +611,7 @@ function doPost(e) {
         status: 'ok',
         version: SCRIPT_VERSION,
         releaseDate: SCRIPT_RELEASE_DATE,
+        periodKey: periodKey,
         spreadsheetUrl: ss.getUrl(),
         timestamp: new Date().toISOString()
       }))
@@ -582,11 +649,12 @@ function kirimFonnteWA(token, targetHp, pesan) {
 
 // Pasang di Triggers -> Time-driven -> Day timer -> 08:00 - 09:00
 function cekAlpaOtomatis() {
-  const ss = setupSheets();
+  const periodKey = getEffectivePeriodKey('');
+  const ss = setupSheets('', false, periodKey);
   const today = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
   const nowIso = new Date().toISOString();
   const token = PropertiesService.getScriptProperties().getProperty('FONNTE_TOKEN') || '';
-  const settingRows = sheetToObjects(ss, 'Setting_Sekolah');
+  const settingRows = sheetToObjects(ss, 'Setting_Sekolah', periodKey);
   const setting = settingRows && settingRows.length > 0 ? settingRows[0] : null;
   const autoWaEnabled = setting
     ? setting.Auto_WA_Presensi_Ortu === true ||
@@ -594,8 +662,8 @@ function cekAlpaOtomatis() {
       String(setting.Auto_WA_Presensi_Ortu) === '1'
     : false;
 
-  const siswaList = sheetToObjects(ss, 'Siswa');
-  const presensiToday = sheetToObjects(ss, 'Presensi').filter(function (p) {
+  const siswaList = sheetToObjects(ss, 'Siswa', periodKey);
+  const presensiToday = sheetToObjects(ss, 'Presensi', periodKey).filter(function (p) {
     return String(p.Tanggal).slice(0, 10) === today;
   });
 
@@ -620,7 +688,7 @@ function cekAlpaOtomatis() {
         Status: 'Alpa',
         Metode: 'Auto Trigger 08:00',
         Dicatat_Oleh: 'Auto Trigger 08:00'
-      });
+      }, periodKey);
       upsertRow(ss, 'Pelanggaran', 'ID', {
         ID: 'PLG-GAS-' + today + '-' + nisnStr,
         Tanggal: today,
@@ -630,7 +698,7 @@ function cekAlpaOtomatis() {
         Jenis_Pelanggaran: 'Alpa',
         Keterangan: 'Belum tercatat hadir melewati pukul 08:00 (Apps Script Trigger).',
         Tindak_Lanjut: autoWaEnabled ? 'WA Otomatis ke Orang Tua' : 'Tercatat Alpa Sistem'
-      });
+      }, periodKey);
       if (s.No_HP_Ortu && autoWaEnabled) {
         const msg = 'Halo Bapak/Ibu, Ananda ' + s.Nama + ' pada hari ini belum tercatat hadir. Mohon konfirmasi ke wali kelas atau pantau di ' + APP_PUBLIC_URL + ' . Terima kasih - STAR';
         const waRes = kirimFonnteWA(token, s.No_HP_Ortu, msg);
@@ -644,7 +712,7 @@ function cekAlpaOtomatis() {
           Pesan: msg,
           Status: waRes.status,
           Detail: waRes.detail
-        });
+        }, periodKey);
       }
     }
   });
@@ -657,7 +725,7 @@ function cekAlpaOtomatis() {
     Role: 'System',
     Kategori: 'Presensi',
     Aksi: 'Auto Check Alpa 08:00',
-    Detail: 'Pengecekan otomatis selesai pada ' + today + ': ' + alpaCount + ' siswa ditandai Alpa (' + waSentCount + ' notif WA dikirim, Auto-WA: ' + (autoWaEnabled ? 'Aktif' : 'Nonaktif') + ').'
-  });
+    Detail: 'Pengecekan otomatis selesai pada ' + today + (periodKey ? ' [' + periodKey + ']' : '') + ': ' + alpaCount + ' siswa ditandai Alpa (' + waSentCount + ' notif WA dikirim, Auto-WA: ' + (autoWaEnabled ? 'Aktif' : 'Nonaktif') + ').'
+  }, periodKey);
 }
 `;

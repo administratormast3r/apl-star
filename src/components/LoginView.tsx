@@ -28,6 +28,9 @@ import { DEFAULT_LOGO_PATH, resolveAssetImageUrl, withBasePath } from '../lib/ba
 
 interface LoginDbSummary {
   Nama_Sekolah: string;
+  Tahun_Ajaran?: string;
+  Semester?: 'Gasal' | 'Genap';
+  periodKey?: string;
   Apps_Script_URL: string;
   Spreadsheet_URL: string;
   Auto_Sync_Interval_Min: number;
@@ -529,6 +532,11 @@ export const LoginView: React.FC = () => {
                       ? 'Database sekolah sudah terhubung. Buat akun Operator / Admin pertama untuk memulai.'
                       : 'Gunakan username & password atau login cepat dengan FaceID / TouchID.'}
                   </p>
+                  <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A]/10 dark:bg-[#D4AF37]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A] dark:text-[#D4AF37]">
+                    <span>TP {authStatus?.tahunAjaran || '2025/2026'}</span>
+                    <span>&middot;</span>
+                    <span>Semester {authStatus?.semester || 'Gasal'}</span>
+                  </div>
                 </div>
               </div>
 
@@ -689,7 +697,7 @@ export const LoginView: React.FC = () => {
 
       <footer className="px-6 py-4 text-center text-xs text-slate-300 border-t border-white/10">
         <span onClick={handleSecretTapTrigger} className="select-none">
-          STAR — School of Tarakanita Attendance Record &middot; v1.2.9 - 2026 &middot; Antonius Seno Pratomo
+          STAR — School of Tarakanita Attendance Record &middot; v1.3.0 - 2026 &middot; Antonius Seno Pratomo
         </span>
       </footer>
 
@@ -741,9 +749,15 @@ export const LoginView: React.FC = () => {
                   {dbSummary && (
                     <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {dbSummary.Nama_Sekolah}
-                        </span>
+                        <div>
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {dbSummary.Nama_Sekolah}
+                          </span>
+                          <p className="text-[11px] font-semibold text-[#1E3A8A] dark:text-[#D4AF37]">
+                            TP {dbSummary.Tahun_Ajaran || '2025/2026'} &middot; Semester {dbSummary.Semester || 'Gasal'}
+                            {dbSummary.periodKey ? ` (Sheet: *_${dbSummary.periodKey})` : ''}
+                          </p>
+                        </div>
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                             dbSummary.Spreadsheet_Online

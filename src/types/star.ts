@@ -203,6 +203,8 @@ export interface SheetIzin {
 
 export interface SheetSettingSekolah {
   Nama_Sekolah: string;
+  Tahun_Ajaran: string;
+  Semester: 'Gasal' | 'Genap';
   Latitude_Sekolah: number;
   Longitude_Sekolah: number;
   Radius_Meter: number;

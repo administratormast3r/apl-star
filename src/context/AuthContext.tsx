@@ -17,6 +17,9 @@ interface AuthStatusResponse {
   needsBootstrap: boolean;
   hasUsers: boolean;
   schoolName: string;
+  tahunAjaran?: string;
+  semester?: 'Gasal' | 'Genap';
+  periodKey?: string;
   databaseConnected?: boolean;
   logoUrl?: string;
   bannerUrl?: string;

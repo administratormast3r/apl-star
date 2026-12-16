@@ -116,14 +116,17 @@ export function exportRekapExcel(params: {
 }): string {
   const safeKelas = params.kelas.replace(/\s+/g, '-');
   const safeBulan = params.bulanLabel.replace(/\s+/g, '_');
-  const fileName = `Rekap_Presensi_Kelas_${safeKelas}_Bulan_${safeBulan}.xlsx`;
+  const ta = params.setting.Tahun_Ajaran || '2025/2026';
+  const sem = params.setting.Semester || 'Gasal';
+  const safeTa = ta.replace(/[\/\\]/g, '-');
+  const fileName = `Rekap_Presensi_${safeTa}_${sem}_Kelas_${safeKelas}_Bulan_${safeBulan}.xlsx`;
 
   const isAll = isAllClassesScope(params.kelas);
   const sheetData: Array<Array<string | number>> = [
     [params.setting.Nama_Sekolah],
     [params.setting.Alamat_Sekolah],
-    ['REKAPITULASI PRESENSI SISWA - STAR'],
-    ['Kelas', params.kelas, '', 'Bulan', params.bulanLabel],
+    [`REKAPITULASI PRESENSI SISWA - STAR (TP ${ta} · Semester ${sem})`],
+    ['Kelas', params.kelas, '', 'Bulan', params.bulanLabel, '', 'Tahun Ajaran', `${ta} (${sem})`],
     [],
     ['No', 'NISN', 'Nama Siswa', 'Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa', 'Persentase (%)'],
     ...params.rows.map((r, i) => [
@@ -281,13 +284,20 @@ export async function exportRekapPDF(params: {
   doc.setLineWidth(0.9);
   doc.line(14, 35, 196, 35);
 
+  const ta = params.setting.Tahun_Ajaran || '2025/2026';
+  const sem = params.setting.Semester || 'Gasal';
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
   doc.text('LAPORAN REKAPITULASI PRESENSI SISWA', 105, 43, { align: 'center' });
-  doc.setFontSize(9.5);
+  doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Kelas / Lingkup: ${params.kelas}   |   Periode: ${params.bulanLabel}   |   Dicetak: ${stamp}`, 105, 49, { align: 'center' });
+  doc.text(
+    `TP ${ta} (${sem})   |   Kelas / Lingkup: ${params.kelas}   |   Periode: ${params.bulanLabel}   |   Dicetak: ${stamp}`,
+    105,
+    49,
+    { align: 'center' }
+  );
 
   autoTable(doc, {
     startY: 55,
@@ -425,7 +435,8 @@ export async function exportRekapPDF(params: {
     }
   }
 
-  const fileName = `Laporan_STAR_${params.kelas.replace(/\s+/g, '-')}_${params.bulanLabel.replace(/\s+/g, '_')}.pdf`;
+  const safeTa = ta.replace(/[\/\\]/g, '-');
+  const fileName = `Laporan_STAR_${safeTa}_${sem}_${params.kelas.replace(/\s+/g, '-')}_${params.bulanLabel.replace(/\s+/g, '_')}.pdf`;
   doc.save(fileName);
   return fileName;
 }
@@ -471,8 +482,11 @@ export async function exportSuratPanggilanPDF(params: {
 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
+  const ta = params.setting.Tahun_Ajaran || '2025/2026';
+  const sem = params.setting.Semester || 'Gasal';
   const lines = [
     `Nomor: 421.3/STAR-WKS/${new Date().getFullYear()}`,
+    `Tahun Pelajaran: ${ta} (Semester ${sem})`,
     `Perihal: Panggilan Pembinaan Kedisiplinan Siswa`,
     '',
     'Yth. Bapak/Ibu Orang Tua / Wali dari:',
@@ -785,6 +799,8 @@ export function exportDatabaseExcelWorkbook(data: {
   const s = data.Setting_Sekolah;
   const settingHeaders = [
     'Nama_Sekolah',
+    'Tahun_Ajaran',
+    'Semester',
     'Alamat_Sekolah',
     'Latitude_Sekolah',
     'Longitude_Sekolah',
@@ -806,6 +822,8 @@ export function exportDatabaseExcelWorkbook(data: {
     ? [
         [
           s.Nama_Sekolah,
+          s.Tahun_Ajaran || '2025/2026',
+          s.Semester || 'Gasal',
           s.Alamat_Sekolah || '',
           s.Latitude_Sekolah,
           s.Longitude_Sekolah,
@@ -828,6 +846,8 @@ export function exportDatabaseExcelWorkbook(data: {
   const wsSetting = XLSX.utils.aoa_to_sheet([settingHeaders, ...settingRows]);
   wsSetting['!cols'] = [
     { wch: 34 },
+    { wch: 14 },
+    { wch: 12 },
     { wch: 34 },
     { wch: 16 },
     { wch: 16 },
@@ -943,7 +963,9 @@ export function exportDatabaseExcelWorkbook(data: {
   ];
   XLSX.utils.book_append_sheet(wb, wsAct, 'Log_Aktivitas');
 
-  const fileName = `STAR_Database_Spreadsheet_${wibTodayISO()}.xlsx`;
+  const safeTa = (s?.Tahun_Ajaran || '2025/2026').replace(/[\/\\]/g, '-');
+  const sem = s?.Semester || 'Gasal';
+  const fileName = `STAR_Database_Spreadsheet_${safeTa}_${sem}_${wibTodayISO()}.xlsx`;
   XLSX.writeFile(wb, fileName);
   return fileName;
 }
@@ -1024,7 +1046,7 @@ export async function exportBukuPanduanPDF(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.2.9 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
+  doc.text('Kedisiplinan yang Terdata dengan Presisi. | Versi 1.3.0 - 2026 | Pengembang: Antonius Seno Pratomo', 38, 27);
   doc.setDrawColor(212, 175, 55);
   doc.setLineWidth(0.8);
   doc.line(14, 33, 196, 33);
@@ -1079,7 +1101,7 @@ export async function exportBukuPanduanPDF(params: {
   const safeRole = params.roleLabel
     ? `_${params.roleLabel.replace(/[^a-zA-Z0-9]+/g, '_')}`
     : '';
-  const fileName = `Buku_Panduan_STAR${safeRole}_v1.2.9_${wibTodayISO()}.pdf`;
+  const fileName = `Buku_Panduan_STAR${safeRole}_v1.3.0_${wibTodayISO()}.pdf`;
   doc.save(fileName);
   return fileName;
 }

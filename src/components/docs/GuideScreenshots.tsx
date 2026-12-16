@@ -88,7 +88,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
     <figure className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm">
       <div className="p-3 bg-slate-100/70 dark:bg-slate-950/60">
         {variant === 'login' && (
-          <WindowFrame url="tarakanita.ddns.net/star/login" badge="Auto-DB 13-Sheet">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/login" badge="Auto-DB 13-Sheet · TP Aktif">
             <div className="mx-auto max-w-[330px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 shadow-sm space-y-2.5">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E3A8A] text-[#D4AF37] font-bold text-xs">
@@ -107,7 +107,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
                 <span className="inline-flex items-center gap-1">
                   <Cloud className="h-3 w-3" />
-                  Database Terpusat &amp; Sheets (v1.2.9)
+                  Database Terpusat &amp; Sheets (v1.3.0)
                 </span>
                 <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-[8px] text-white">Online</span>
               </div>
@@ -132,7 +132,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'header_sync' && (
-          <WindowFrame url="tarakanita.ddns.net/star/dashboard" badge={roleLabel}>
+          <WindowFrame url="tarakanita.ddns.net:7410/star/dashboard" badge={roleLabel}>
             <div className="grid grid-cols-12 gap-2.5">
               {/* Mini Sidebar */}
               <div className="col-span-4 rounded-xl bg-[#0F2454] p-2.5 text-white space-y-2">
@@ -206,7 +206,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'master_siswa' && (
-          <WindowFrame url="tarakanita.ddns.net/star/data-siswa" badge="Biometrik & Excel">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/data-siswa" badge="Biometrik & Excel">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5">
@@ -264,7 +264,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'fingerprint_absen' && (
-          <WindowFrame url="tarakanita.ddns.net/star/dashboard" badge="Hardware Sensor + Barcode">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/dashboard" badge="Hardware Sensor + Barcode">
             <div className="grid grid-cols-12 gap-2.5">
               {/* Left: Dark Hardware Fingerprint Attendance Scanner */}
               <div className="col-span-7 rounded-xl bg-[#0B1528] p-3 text-white border border-slate-800 space-y-2.5">
@@ -333,7 +333,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'laporan_ttd' && (
-          <WindowFrame url="tarakanita.ddns.net/star/laporan" badge="Export + 3 TTD Barcode">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/laporan" badge="Export + 3 TTD Barcode">
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1 text-[9px]">
@@ -385,7 +385,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'dashboard_eksekutif' && (
-          <WindowFrame url="tarakanita.ddns.net/star/dashboard" badge="Rekap Tingkat & Disiplin">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/dashboard" badge="Rekap Tingkat & Disiplin">
             <div className="space-y-2.5">
               <div className="grid grid-cols-4 gap-1.5 text-center">
                 {[
@@ -447,7 +447,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'backup_users' && (
-          <WindowFrame url="tarakanita.ddns.net/star/backup-restore" badge="13-Sheet & 7 Role">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/backup-restore" badge="13-Sheet & 7 Role">
             <div className="space-y-2">
               <div className="grid grid-cols-3 gap-1.5 text-[9px]">
                 <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
@@ -481,7 +481,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'pengaturan_peta' && (
-          <WindowFrame url="tarakanita.ddns.net/star/pengaturan-sekolah" badge="Geofencing 100m">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/pengaturan-sekolah" badge="Geofencing 100m">
             <div className="grid grid-cols-12 gap-2.5 text-[9px]">
               <div className="col-span-6 space-y-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2">
                 <p className="font-bold text-slate-900 dark:text-white">SMA Tarakanita Citra Raya</p>
@@ -511,12 +511,12 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'database_sync' && (
-          <WindowFrame url="tarakanita.ddns.net/star/database-fonnte" badge="Code.gs v1.2.9 · Ping 1m">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/database-fonnte" badge="Code.gs v1.3.0 · Sheet Per TP">
             <div className="space-y-2 text-[9px]">
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
                   <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <span>Online (Cek 1m) · 13 Sheet</span>
+                  <span>Online (Cek 1m) · 13 Sheet / Periode</span>
                 </div>
                 <div className="flex gap-1 text-[8px]">
                   <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 font-bold text-white">
@@ -553,7 +553,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
               </div>
 
               <div className="flex items-center justify-between rounded-lg bg-slate-900 px-2.5 py-1.5 font-mono text-[8px] text-emerald-300">
-                <span>Code.gs v1.2.9 · Fast Ping + Shared DB</span>
+                <span>Code.gs v1.3.0 · Sheet Terpisah Per TP/Sem</span>
                 <span className="rounded bg-[#D4AF37] px-1.5 py-0.5 font-sans font-bold text-[#11295B]">
                   Salin Script
                 </span>
@@ -563,7 +563,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'mobile_pwa' && (
-          <WindowFrame url="tarakanita.ddns.net/star (Mobile HP)" badge="Responsif + PDF">
+          <WindowFrame url="tarakanita.ddns.net:7410/star (Mobile HP)" badge="Responsif + PDF">
             <div className="mx-auto max-w-[210px] rounded-2xl border-2 border-slate-700 bg-white dark:bg-slate-900 p-2.5 shadow-md space-y-2">
               <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
                 <Menu className="h-3.5 w-3.5 text-slate-700 dark:text-slate-200" />
@@ -588,7 +588,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'walas_kelas' && (
-          <WindowFrame url="tarakanita.ddns.net/star/absensi-kelas" badge="Khusus Kelas Perwalian">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/absensi-kelas" badge="Khusus Kelas Perwalian">
             <div className="space-y-2 text-[9px]">
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex gap-1 text-[8px]">
@@ -630,7 +630,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'guru_mapel_scan' && (
-          <WindowFrame url="tarakanita.ddns.net/star/absensi-mapel" badge="Scan Gerbang & Mapel">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/absensi-mapel" badge="Scan Gerbang & Mapel">
             <div className="grid grid-cols-12 gap-2 text-[9px]">
               <div className="col-span-5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-center space-y-1.5">
                 <p className="font-bold text-slate-900 dark:text-white text-[8px]">Scan QR / Barcode Mapel</p>
@@ -658,7 +658,7 @@ export const GuideScreenshotCard: React.FC<GuideScreenshotCardProps> = ({
         )}
 
         {variant === 'siswa_dashboard_chart' && (
-          <WindowFrame url="tarakanita.ddns.net/star/dashboard" badge="Validasi & Grafik Bulanan">
+          <WindowFrame url="tarakanita.ddns.net:7410/star/dashboard" badge="Validasi & Grafik Bulanan">
             <div className="space-y-2 text-[9px]">
               {/* Instant Daily Validation Alert */}
               <div className="flex items-center justify-between rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5">
